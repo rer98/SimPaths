@@ -76,6 +76,28 @@ test('a completion between status and section reads refreshes once and returns t
   assert.deepEqual(rows.map(r=>r.scenario),['baseline','scenario_1']);
   assert.equal(f.source.catalogue.publication,'2'.repeat(64));f.source.close();
 });
+test('busy opening and chart reads recover without a click or an extra publication refresh',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const f=fixture(),original=f.source.fetcher,paths=[];
+  f.source.fetcher=async(url,options)=>{
+    const path=url.split('?')[0];paths.push(path);
+    if(path===f.source.url&&paths.length===1)return response({error:'Visualiser results are busy. Try again shortly.'},409);
+    if(path.endsWith('/view')&&paths.filter(item=>item===path).length===1)
+      return new Response('Busy',{status:429,headers:{'Retry-After':'2'}});
+    return original(url,options);
+  };
+  try{
+    const loading=f.source.load(selection);
+    await new Promise(setImmediate);assert.deepEqual(paths,[f.source.url]);
+    t.mock.timers.tick(1000);await new Promise(setImmediate);
+    const attempts=[f.source.url,f.source.url,f.source.url+'/catalogue',f.source.url+'/view'];
+    assert.deepEqual(paths,attempts);
+    t.mock.timers.tick(1999);await new Promise(setImmediate);assert.deepEqual(paths,attempts);
+    t.mock.timers.tick(1);
+    assert.deepEqual((await loading).map(row=>row.scenario),['scenario_1']);
+    assert.deepEqual(paths,[...attempts,f.source.url+'/view']);
+  }finally{f.source.close();}
+});
 test('expiry removes ready charts and access loss clears all cached data and invalidates the open page',async()=>{
   let invalidated=0;
   const f=fixture({onInvalidated:()=>invalidated++});await f.source.load(selection);f.stage(0);

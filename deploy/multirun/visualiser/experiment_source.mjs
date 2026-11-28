@@ -3,7 +3,7 @@
  * Status refreshes never request preparation or recalculate scientific results.
  * @author ross richardson
  */
-import {SectionSource,boundedJSON,validateCatalogue} from './section_source.mjs';
+import {SectionSource,boundedJSON,busyRead,validateCatalogue} from './section_source.mjs';
 import {selectionQuery,validateSelection} from './experiment_choices.mjs';
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -74,7 +74,10 @@ export class ExperimentSource extends SectionSource{
     this.pinPublication=true;this.status=null;this.onUpdated=onUpdated;this.onStatus=onStatus;
     this.refreshing=null;
   }
-  async refresh(signal){
+  refresh(signal,{background=false}={}){
+    return this.whileBusy(()=>this.sharedRefresh(signal),signal,background);
+  }
+  async sharedRefresh(signal){
     if(this.closed||signal?.aborted)throw new DOMException('Chart source closed.','AbortError');
     if(!this.refreshing){
       // A cancelled chart must not cancel another chart or the page's status
@@ -134,13 +137,13 @@ export class ExperimentSource extends SectionSource{
       this.catalogue=catalogue;this.stats.catalogueRequests++;
       this.onUpdated(catalogue);return catalogue;
     }catch(error){
-      if(error.status===409&&retry)return this.refreshOnce(signal,false);
+      if(error.status===409&&retry&&!busyRead(error))return this.refreshOnce(signal,false);
       if([401,403,404].includes(error.status))this.invalidate();
       throw error;
     }
   }
-  async metadata(signal){
-    const catalogue=await this.refresh(signal);
+  async metadata(signal,options){
+    const catalogue=await this.refresh(signal,options);
     if(!catalogue)throw Error('Charts will appear here as configuration preparation finishes.');
     return catalogue;
   }
@@ -148,7 +151,7 @@ export class ExperimentSource extends SectionSource{
     const previous=this.catalogue?.publication;
     try{return await super.load(selection,signal);}
     catch(error){
-      if(error.status!==409)throw error;
+      if(error.status!==409||busyRead(error))throw error;
       await this.refresh(signal);
       if(this.catalogue?.publication===previous)throw error;
       return super.load(selection,signal);

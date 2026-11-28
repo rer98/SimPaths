@@ -19,6 +19,22 @@ const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const keys=(value,expected)=>value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).sort().join('|')===[...expected].sort().join('|');
 function aborted(signal){if(signal?.aborted)throw new DOMException('Chart request cancelled.','AbortError');}
+export function busyRead(error){
+  return error.status===429||([400,409].includes(error.status)&&error.message==='Visualiser results are busy. Try again shortly.');
+}
+function waitForReader(delay,signal,lifetime){
+  aborted(signal);aborted(lifetime);
+  return new Promise((resolve,reject)=>{
+    function finish(){
+      clearTimeout(timer);
+      signal?.removeEventListener('abort',finish);lifetime.removeEventListener('abort',finish);
+      if(signal?.aborted||lifetime.aborted)reject(new DOMException('Chart request cancelled.','AbortError'));
+      else resolve();
+    }
+    const timer=setTimeout(finish,delay);
+    signal?.addEventListener('abort',finish,{once:true});lifetime.addEventListener('abort',finish,{once:true});
+  });
+}
 export function validateRows(rows,selection,configuration){
   if(!Array.isArray(rows)||rows.length>VIEW_ROWS)throw Error('Invalid cached chart rows.');
   for(const row of rows){
@@ -58,14 +74,15 @@ export async function boundedJSON(response,maximum,signal,onBytes=()=>{}){
     if(bytes>maximum)throw Error('The chart response exceeds its size limit.');
   }
   aborted(signal);
-  let value;
+  let value,message;
   try{value=JSON.parse(content);}catch{
-    const message=[401,403].includes(response.status)?'Your session has changed. Return to My Jobs and sign in again.':
+    message=[401,403].includes(response.status)?'Your session has changed. Return to My Jobs and sign in again.':
       response.status===404?'These results are unavailable.':
       'The service did not return a response we could read. Please retry.';
-    throw Object.assign(Error(message),{status:response.status});
   }
-  if(!response.ok){const error=Error(typeof value?.error==='string'?value.error:'Online results are unavailable.');
+  if(!response.ok||message){const error=Error(message||(typeof value?.error==='string'?value.error:'Online results are unavailable.'));
+    const after=response.headers?.get('retry-after');
+    if(after)error.retryAfterMs=/^\d+$/.test(after)?Number(after)*1000:Date.parse(after)-Date.now();
     error.status=response.status;throw error;}
   return {value,bytes:new TextEncoder().encode(content).length};
 }
@@ -115,6 +132,7 @@ export class SectionSource{
     this.comparison=key;this.url='/api/visualiser/'+key;this.fetcher=fetcher;this.cache=new Map();this.cacheBytes=cacheBytes;
     this.cacheEntries=cacheEntries;this.used=0;this.catalogue=null;this.generation=0;this.closed=false;
     this.scope=null;this.diskActive=false;this.onInvalidated=onInvalidated;
+    this.lifetime=new AbortController();
     this.disk=persistentCache===null?null:persistentCache||new SectionCache({onDelete:()=>this.invalidate()});
     this.environment=environment;this.prefetchEnabled=prefetch;this.foreground=0;this.background=null;
     this.hintTimer=null;this.hintSelection=null;this.lastSelection=null;this.prefetchCount=0;this.prefetchedBytes=0;
@@ -133,16 +151,34 @@ export class SectionSource{
   }
   clear({persistent=true}={}){this.cancelHint();this.cache.clear();this.used=0;this.generation++;
     return persistent?this.disk?.remove(this.comparison):undefined;}
-  close(){this.clear({persistent:false});this.catalogue=null;this.closed=true;this.disk?.close();
+  close(){this.lifetime.abort();this.clear({persistent:false});this.catalogue=null;this.closed=true;this.disk?.close();
     this.channel?.close();this.environment.document?.removeEventListener?.('visibilitychange',this.visibility);
     this.environment.navigator?.connection?.removeEventListener?.('change',this.visibility);}
   invalidate(){if(this.closed)return;this.close();this.onInvalidated('Sign in again to view online results.');}
-  async metadata(signal){
+  async whileBusy(read,signal,background=false){
+    const deadline=Date.now()+30000;
+    for(let backoff=1000;;backoff=Math.min(backoff*2,5000)){
+      aborted(signal);aborted(this.lifetime.signal);
+      try{return await read();}
+      catch(error){
+        if(background||!busyRead(error))throw error;
+        const delay=Math.max(backoff,error.retryAfterMs||0);
+        if(Date.now()+delay>deadline)throw error;
+        await waitForReader(delay,signal,this.lifetime.signal);
+      }
+    }
+  }
+  readJSON(url,maximum,signal,background,onBytes){
+    return this.whileBusy(async()=>{
+      const response=await this.fetcher(url,{credentials:'same-origin',cache:'no-store',signal});
+      return {response,...await boundedJSON(response,maximum,signal,onBytes)};
+    },signal,background);
+  }
+  async metadata(signal,{background=false}={}){
     aborted(signal);if(this.closed)throw new DOMException('Chart source closed.','AbortError');
     try{
       this.stats.catalogueRequests++;
-      const response=await this.fetcher(this.url+'/catalogue',{credentials:'same-origin',cache:'no-store',signal});
-      const {value,bytes}=await boundedJSON(response,CATALOGUE_BYTES,signal);
+      const {response,value,bytes}=await this.readJSON(this.url+'/catalogue',CATALOGUE_BYTES,signal,background);
       const catalogue=validateCatalogue(value);this.stats.bytes+=bytes;aborted(signal);
       if(this.closed)throw new DOMException('Chart source closed.','AbortError');
       if(this.catalogue&&this.catalogue.publication!==catalogue.publication){
@@ -156,7 +192,7 @@ export class SectionSource{
       if(this.closed)throw new DOMException('Chart source closed.','AbortError');
       this.catalogue??=catalogue;
       return this.catalogue;
-    }catch(error){if(error.name!=='AbortError'){
+    }catch(error){if(error.name!=='AbortError'&&!busyRead(error)){
       await this.clear();if([401,403,404].includes(error.status))this.invalidate();
     }throw error;}
   }
@@ -180,12 +216,16 @@ export class SectionSource{
       const selection={variable,stratifier,kind,scenarios:[...scenarios]};
       const rows=await this.loadSelection(selection,signal);
       this.lastSelection=selection;return rows;
-    }catch(error){if(error.name!=='AbortError')await this.clear();throw error;}
+    }catch(error){
+      if(error.name!=='AbortError'&&!busyRead(error))await this.clear();
+      if([401,403,404].includes(error.status))this.invalidate();
+      throw error;
+    }
     finally{this.foreground--;}
   }
   async loadSelection({variable,stratifier,kind,scenarios},signal,{background=false}={}){
     // Even a cache hit checks ownership, source availability and expiry.
-    const catalogue=await this.metadata(signal),generation=this.generation;
+    const catalogue=await this.metadata(signal,{background}),generation=this.generation;
     if(!text(variable)||!text(stratifier)||!kinds.has(kind)||!Array.isArray(scenarios)||
         new Set(scenarios).size!==scenarios.length||scenarios.some(s=>!catalogue.configurations.some(c=>c.key===s)))
       throw Error('Invalid chart selection.');
@@ -212,8 +252,8 @@ export class SectionSource{
       missing.forEach(c=>params.append('configuration',c.id));
       this.stats.viewRequests++;
       if(background)this.stats.prefetchRequests++;
-      const response=await this.fetcher(this.url+'/view?'+params,{credentials:'same-origin',cache:'no-store',signal});
-      const {value,bytes}=await boundedJSON(response,background?Math.min(PREFETCH_BYTES,PREFETCH_TOTAL-this.prefetchedBytes):VIEW_BYTES,signal,
+      const {value,bytes}=await this.readJSON(this.url+'/view?'+params,
+        background?Math.min(PREFETCH_BYTES,PREFETCH_TOTAL-this.prefetchedBytes):VIEW_BYTES,signal,background,
         count=>{if(background){this.prefetchedBytes+=count;this.stats.prefetchBytes+=count;}});
       if(!keys(value,['format','publication','selection','series'])||value.format!==VIEW_FORMAT||
           value.publication!==catalogue.publication||!keys(value.selection,['variable','stratifier','kind','configurations'])||

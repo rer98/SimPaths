@@ -83,6 +83,8 @@ test('the '+(edition?edition.revision.slice(0,8):'current')+' reader draws the p
     const configs=[{id:'base',role:'Baseline',name:'Reference'},{id:'a',role:'Scenario',name:'Policy A'},
       {id:'b',role:'Scenario',name:'Policy B <img src="canary">'}];
     let denied=false;
+    const testBusyRead=deleted===0;
+    let readerBusy=testBusyRead;
     const metadata={format:'simpaths.visualiser.catalogue.v1',publication:'b'.repeat(64),
       configurations:configs.map((c,i)=>({...c,key:i?'scenario_'+i:'baseline'})),seeds:['606','607','608'],
       comparison_available:true,notice:'Fictional paired results',limits:{response_bytes:8*1024**2,response_rows:20000},
@@ -109,6 +111,10 @@ test('the '+(edition?edition.revision.slice(0,8):'current')+' reader draws the p
       assert.ok(url.startsWith('/api/visualiser/'+key+'/'));
       if(denied)return new Response(JSON.stringify({error:'Sign in with an approved email'}),{status:403});
       if(url.endsWith('/catalogue'))return new Response(JSON.stringify(metadata));
+      if(readerBusy&&url.includes('/view?')){
+        readerBusy=false;
+        return Response.json({error:'Visualiser results are busy. Try again shortly.'},{status:400});
+      }
       const params=new URL(url,'http://localhost').searchParams;
       const ids=params.getAll('configuration');
       return new Response(JSON.stringify({format:'simpaths.visualiser.view.v1',publication:metadata.publication,
@@ -161,13 +167,18 @@ test('the '+(edition?edition.revision.slice(0,8):'current')+' reader draws the p
     Array.from(doc.querySelectorAll('button')).find(b=>/^Health\s*▼$/.test(b.textContent.trim())).click();
     await waitFor(()=>button('Mental Component Summary (MCS)'));
     button('Mental Component Summary (MCS)').click();
+    if(testBusyRead){
+      await waitFor(()=>!readerBusy);
+      assert.equal(button('Retry chart'),undefined);
+      assert.equal(button('Retry connection'),undefined);
+    }
     await waitFor(()=>doc.querySelectorAll('svg path[fill="none"][stroke-dasharray]:not([stroke-dasharray="none"])').length===2);
     assert.ok(doc.body.textContent.includes('Policy A'));
     assert.ok(tab('interpreting-results') || doc.querySelector('a[href="/visualiser-assets/Interpreting-results.html"]'));
     assert.equal(doc.querySelector('img[src="canary"]'),null);
     button('Δ Baseline → Scenario').click();
     await waitFor(()=>doc.body.textContent.includes('uncertainty intervals use paired run differences'));
-    assert.equal(requests.filter(url=>url.includes('/view?')).length,1);
+    assert.equal(requests.filter(url=>url.includes('/view?')).length,testBusyRead?2:1);
     assert.ok(requests.every(url=>!url.endsWith('/data')));
     if(tab('interpreting-results')){
       tab('interpreting-results').click();

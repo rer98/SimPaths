@@ -61,6 +61,34 @@ test('adding scenarios reuses the baseline and requests only missing configurati
  const view=f.requests.filter(r=>r.url.includes('/view?'));
  assert.deepEqual(new URL(view[1].url,'http://localhost').searchParams.getAll('configuration'),['b']);
 });
+const busy=()=>response({error:'Visualiser results are busy. Try again shortly.'},400);
+test('a continuously busy reader returns to manual retry after bounded backoff',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  let attempts=0;
+  const {source}=fixture({fetcher:async()=>{attempts++;return busy();}});
+  try{
+    const error=assert.rejects(source.metadata(),/Visualiser results are busy/);
+    for(const delay of [1000,2000,4000,5000,5000,5000,5000]){
+      await new Promise(setImmediate);t.mock.timers.tick(delay);
+    }
+    await error;assert.equal(attempts,8);
+  }finally{source.close();}
+});
+test('cancelling, closing or prefetching does not retry a busy chart',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  for(const action of ['abort','close','prefetch']){
+    let attempts=0;
+    const {source}=fixture({fetcher:async()=>{attempts++;return busy();}});
+    const controller=new AbortController();
+    const result=source.metadata(controller.signal,{background:action==='prefetch'});
+    const failed=assert.rejects(result,action==='prefetch'?/Visualiser results are busy/:{name:'AbortError'});
+    await new Promise(setImmediate);
+    if(action==='abort')controller.abort();
+    if(action==='close')source.close();
+    t.mock.timers.tick(30000);await failed;
+    assert.equal(attempts,1);source.close();
+  }
+});
 test('cache accounting and entry count stay bounded through repeated navigation',async()=>{
  const f=fixture({cacheBytes:1200,cacheEntries:1});
  for(let i=0;i<8;i++)await f.source.load({...selection,variable:i%2?'First':'Next'});

@@ -9,6 +9,7 @@ from uuid import UUID
 from .. import update_package as package
 from .bundle_installation import FORMAT, checked_bundle, manifest_digest
 from .stage_bundle import sync_directory
+from . import browser_assets
 
 
 def read_plan(bundle, digest):
@@ -45,6 +46,7 @@ def expire_one(queue, live):
         # The directory was atomically detached after validation. Retry interrupted removal here.
         shutil.rmtree(expired)
         sync_directory(directory)
+    browser_assets.discard(live, directory.name)
     with queue._connection() as c:
         c.execute("""UPDATE visualiser_installations SET rollback_pruned_at=clock_timestamp()
             WHERE pool_id=%s AND bundle=%s AND plan=%s AND state=%s AND rollback_pruned_at IS NULL""",

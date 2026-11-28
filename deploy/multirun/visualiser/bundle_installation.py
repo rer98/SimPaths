@@ -4,6 +4,7 @@ Install and restore a staged Visualiser directory under the MultiRun update coor
 """
 import ctypes
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ from uuid import UUID
 from .. import update_package as package
 from ..visualiser_backend import VisualiserBackend
 from ..visualiser_editions import CALCULATOR_FILES, historical_editions
+from . import browser_assets
 
 
 FORMAT = 'simpaths.visualiser.install.v1'
@@ -49,6 +51,13 @@ def checked_bundle(directory, expected):
         if path.stat().st_size > MAX_ASSET or package.digest(path.read_bytes()) != digest:
             raise ValueError('Visualiser asset differs from the manifest: ' + name)
     historical_editions(manifest)
+    if 'asset_urls' in manifest:
+        if manifest['asset_urls'] != 'sha256-v1':
+            raise ValueError('Unknown Visualiser asset URL format')
+        launch = (directory/'index.html').read_bytes()
+        for name in browser_assets.NAMES:
+            if f'"/visualiser-assets/{name}?v={files[name]}"'.encode() not in launch:
+                raise ValueError('Visualiser launch page does not reference the verified browser asset')
     return manifest
 
 
@@ -74,19 +83,35 @@ def exchange_directories(first, second):
         os.close(first_parent)
 
 
+def verify_asset(options, route, digest, *, versioned=False):
+    body = subprocess.check_output([
+        'curl', '--disable', '--noproxy', '*', '--silent', '--show-error', '--fail',
+        *(['--write-out', '\\n%header{cache-control}'] if versioned else []),
+        '--max-time', '15', '--max-filesize', str(MAX_ASSET), options.origin + route
+    ], timeout=20, env={'PATH': os.defpath, 'LANG': 'C.UTF-8'})
+    if versioned:
+        body, _, header = body.rpartition(b'\n')
+        directives = {value.strip().lower() for value in header.split(b',')}
+        if directives != {b'private', b'immutable', b'max-age=31536000'}:
+            raise ValueError('HTTPS did not enable browser caching for the verified Visualiser asset')
+    if package.digest(body) != digest:
+        raise ValueError('HTTPS served a different Visualiser asset: ' + route)
+
+
+def verify_versioned_assets(options, manifest):
+    for name in browser_assets.NAMES:
+        digest = manifest['files'][name]
+        verify_asset(options, f'/visualiser-assets/{name}?v={digest}', digest, versioned=True)
+
+
 def verify_assets(options, manifest):
-    paths = {'/visualiser/' + '0' * 64: 'index.html'}
-    for name in manifest['files']:
+    verify_asset(options, '/visualiser/' + '0' * 64, manifest['files']['index.html'])
+    for name, digest in manifest['files'].items():
         if name != 'index.html' and (name in VisualiserBackend.APPLICATION_ASSETS or
                 re.fullmatch(r'\d+\.visualiser\.js', name)):
-            paths['/visualiser-assets/' + name] = name
-    for route, name in paths.items():
-        body = subprocess.check_output([
-            'curl', '--disable', '--noproxy', '*', '--silent', '--show-error', '--fail',
-            '--max-time', '15', '--max-filesize', str(MAX_ASSET), options.origin + route
-        ], timeout=20, env={'PATH': os.defpath, 'LANG': 'C.UTF-8'})
-        if package.digest(body) != manifest['files'][name]:
-            raise ValueError('HTTPS served a different Visualiser asset: ' + name)
+            verify_asset(options, '/visualiser-assets/' + name, digest)
+    if manifest.get('asset_urls') == 'sha256-v1':
+        verify_versioned_assets(options, manifest)
 
 
 class BundleInstallation(package.Installation):
@@ -123,13 +148,16 @@ class BundleInstallation(package.Installation):
     def check_visualiser_calculation(self):
         old = checked_bundle(self.live, self.before)
         new = checked_bundle(self.slot, self.after)
+        if new.get('asset_urls') == 'sha256-v1' and not self.public_stopped:
+            verify_versioned_assets(self.options, old)
         if self.live.stat().st_dev != self.slot.stat().st_dev:
             raise ValueError('Stage the Visualiser on the installed filesystem')
         self.check_retained_calculations(old, new, historical_editions(old), historical_editions(new))
 
     def publish_programs(self):
-        checked_bundle(self.live, self.before)
+        previous = checked_bundle(self.live, self.before)
         checked_bundle(self.slot, self.after)
+        browser_assets.preserve(self.live, previous, self.source.name)
         exchange_directories(self.live, self.slot)
 
     def restore_programs(self):
@@ -139,11 +167,20 @@ class BundleInstallation(package.Installation):
             if manifest_digest(self.live) != self.after:
                 raise ValueError('The installed Visualiser differs from this transaction')
             checked_bundle(self.slot, self.before)
+            outgoing = json.loads((self.live / 'build.json').read_bytes())
+            try:
+                browser_assets.preserve(self.live, outgoing, self.source.name, recovering=True)
+            except (OSError, ValueError) as error:
+                # Restore the verified predecessor even if disk trouble also affects the public cache.
+                logging.getLogger(__name__).warning('Could not preserve outgoing Visualiser assets on rollback: %s',
+                                                    type(error).__name__)
             exchange_directories(self.live, self.slot)
         checked_bundle(self.live, self.before)
 
     def verify(self):
-        checked_bundle(self.slot, self.before)
+        previous = checked_bundle(self.slot, self.before)
+        if previous.get('asset_urls') == 'sha256-v1':
+            verify_versioned_assets(self.options, previous)
         return super().verify()
 
     def verify_common(self):

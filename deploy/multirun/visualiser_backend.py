@@ -75,6 +75,8 @@ class VisualiserBackend:
         if 'Interpreting-results.html' in self.assets:
             self.assets['interpreting-results.html']=self.assets['Interpreting-results.html']
         self.manifest=manifest
+        from .visualiser.browser_assets import retained_index
+        self.retained_browser_files=retained_index(self.build)
         self.supports_summary_cache=(b'simpaths.visualiser.role-independent-metrics.v1'
                                      in (self.build/'runner.cjs').read_bytes())
         self.supports_file_outputs=b'if(request.outputs)' in (self.build/'runner.cjs').read_bytes()
@@ -113,6 +115,19 @@ class VisualiserBackend:
                 archived.archive_prefix=prefix
                 calculators.append(archived)
         self.historical_calculators=tuple(calculators)
+
+    def retained_browser_asset(self, digest, name):
+        from jasmine_web.batch.results import open_output
+        from .visualiser.browser_assets import MAX_BYTES
+        for file in self.retained_browser_files.get(digest+'.'+name, ()):
+            try:
+                with open_output(file.parent,file.name) as stream:
+                    body=stream.read(MAX_BYTES+1)
+            except FileNotFoundError:
+                continue
+            if len(body)<=MAX_BYTES and hashlib.sha256(body).hexdigest()==digest:
+                return body
+        return None
 
     def in_workspace(self,work):
         """Give this worker an isolated copy of the matched historical Node modules."""

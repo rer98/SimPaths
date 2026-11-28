@@ -465,3 +465,17 @@ check does not start an expiry period. Cleanup runs on idle installer ticks,
 pauses for installation and recovery, and leaves the installation records and
 small on-disk plans in place. Before deleting a bundle, the worker verifies that the immediate predecessor is intact.
 Current Visualiser files and experiment results are outside the rollback cleanup directory.
+
+## Browser caching across builds
+
+The launch page requests `visualiser.js` and `visualiser.css` with the SHA-256
+of each file in its URL. A browser can reuse either file across experiments and
+across releases with identical bytes. The launch page, sign-in responses and
+experiment APIs retain their HTTP `no-store` policy.
+
+Roll out the MultiRun asset endpoint, executor and host installer before
+publishing the first fingerprinted build. The installer checks both the bytes
+and the cache policy over HTTPS before stopping services. When a fingerprinted
+build is replaced, its script and stylesheet stay available alongside the live
+build until the corresponding rollback transaction expires. The same rule
+applies to an outgoing build on rollback.

@@ -88,7 +88,8 @@ const compile=(entry,filename,target)=>new Promise((resolve,reject)=>{
     output:{path:args.output,filename,...(target==='node'?{library:{type:'commonjs2'}}:{})},
     resolve:{modules:[args.dependencies,'node_modules'],extensions:['.js','.jsx']},
     optimization:{minimize:true},
-    plugins:[new webpack.DefinePlugin({'process.env.PUBLIC_URL':JSON.stringify('/visualiser-assets')})],
+    plugins:[new webpack.DefinePlugin({'process.env.PUBLIC_URL':JSON.stringify('/visualiser-assets')}),
+      ...(target==='web'?[new webpack.optimize.LimitChunkCountPlugin({maxChunks:1})]:[])],
   },(error,stats)=>{
     if(error||stats.hasErrors())reject(error||Error(stats.toString({all:false,errors:true})));
     else {
@@ -135,7 +136,6 @@ const compile=(entry,filename,target)=>new Promise((resolve,reject)=>{
   const baseCss=fs.readFileSync(path.join(args.source,'src/index.css'),'utf8');
   hashes['index.css']=sha(baseCss);
   fs.writeFileSync(path.join(args.output,'visualiser.css'),baseCss+'\n'+fs.readFileSync(path.join(__dirname,'visualiser.css'),'utf8'));
-  fs.copyFileSync(path.join(__dirname,'index.html'),path.join(args.output,'index.html'));
   for(const name of ['pmh_logo.png','UKRILogo.png','SimPaths-logo-transparent.png']){
     const content=fs.readFileSync(path.join(args.source,'public',name));
     hashes['public/'+name]=sha(content);
@@ -180,6 +180,14 @@ const compile=(entry,filename,target)=>new Promise((resolve,reject)=>{
     '<!-- (C) Copyright 2026, by Ross Richardson\nGenerated VM Visualiser build attribution.\n@author ross richardson\n-->\n\n'+
     '# Build attribution\n\nIntegration wrappers and generated build metadata: (C) Copyright 2026, by Ross Richardson.\n\n'+
     'The maintained Policy Impacts Visualiser application, guidance and logos retain their upstream attribution. The generated App adapter changes data sourcing, not ownership of the interface or scientific methods. Third-party packages retain their own licences, included in dependencies.LICENSE.txt and bundle licence notices. This attribution does not relicense upstream code.\n');
+  let launch=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+  for(const name of ['visualiser.js','visualiser.css']){
+    const digest=sha(fs.readFileSync(path.join(args.output,name)));
+    const url='/visualiser-assets/'+name;
+    if(!launch.includes('"'+url+'"'))throw Error('Missing launch asset: '+name);
+    launch=launch.replace('"'+url+'"','"'+url+'?v='+digest+'"');
+  }
+  fs.writeFileSync(path.join(args.output,'index.html'),launch);
   const files={};
   for(const name of fs.readdirSync(args.output).filter(name=>fs.statSync(path.join(args.output,name)).isFile())){
     fs.chmodSync(path.join(args.output,name),0o600);
@@ -192,7 +200,7 @@ const compile=(entry,filename,target)=>new Promise((resolve,reject)=>{
     dependencies[name]=pkg.version;
   }
   const identity={format:'simpaths.visualiser.build.v1',
-    revision:revision(),...history,
+    revision:revision(),asset_urls:'sha256-v1',...history,
     mode:'development-paired',transport:'simpaths.visualiser.catalogue.v1',source_hashes:hashes,dependencies,
     toolchain:{node:process.version,webpack:webpack.version,babel:babel.version},
     dependency_lock:dependencyState.record,emitted_packages:emitted,files};

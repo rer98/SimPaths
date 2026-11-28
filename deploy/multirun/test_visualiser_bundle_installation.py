@@ -10,12 +10,13 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from zipfile import ZipFile
 
 from . import update_package as package
 from .test_update_package import Host, Queue
-from .visualiser import bundle_installation as bundle, install_worker, rollback_storage, stage_bundle
+from .visualiser import browser_assets, bundle_installation as bundle, install_worker, rollback_storage, stage_bundle
 
 
 class BundleTests(unittest.TestCase):
@@ -51,19 +52,101 @@ class BundleTests(unittest.TestCase):
     def serve(self, command, **kwargs):
         url = command[-1]
         self.assertTrue(url.startswith('https://test.invalid/visualiser'))
-        name = 'index.html' if '/visualiser/' in url else url.rsplit('/', 1)[1]
-        return (self.live / name).read_bytes()
+        route = urlsplit(url)
+        name = 'index.html' if '/visualiser/' in route.path else route.path.rsplit('/', 1)[1]
+        if not route.query:
+            return (self.live / name).read_bytes()
+        from jasmine_web.batch.visualiser import browser_asset
+        backend = bundle.VisualiserBackend.__new__(bundle.VisualiserBackend)
+        backend.assets = {name: (self.live / name).read_bytes()}
+        backend.retained_browser_files = browser_assets.retained_index(self.live)
+        digest, = parse_qs(route.query)['v']
+        self.assertIn('--write-out', command)
+        return browser_asset(backend, digest + '/' + name) + b'\nprivate, max-age=31536000, immutable'
 
-    def write_bundle(self, directory, label, chunk):
+    def write_bundle(self, directory, label, chunk, *, versioned=False):
         files = {}
         for name in bundle.REQUIRED | {chunk}:
             data = name.encode() if name.endswith('.cjs') else label + name.encode()
             (directory / name).write_bytes(data)
             files[name] = package.digest(data)
-        body = json.dumps(dict(format='simpaths.visualiser.build.v1', mode='development-paired',
-                               revision='b'*40, files=files, toolchain=dict(node='v22.23.1'))).encode()
+        manifest = dict(format='simpaths.visualiser.build.v1', mode='development-paired',
+                        revision='b'*40, files=files, toolchain=dict(node='v22.23.1'))
+        if versioned:
+            launch = '\n'.join(f'"/visualiser-assets/{name}?v={files[name]}"' for name in browser_assets.NAMES)
+            (directory / 'index.html').write_text(launch)
+            files['index.html'] = package.digest(launch.encode())
+            manifest['asset_urls'] = 'sha256-v1'
+        body = json.dumps(manifest).encode()
         (directory / 'build.json').write_bytes(body)
         return package.digest(body)
+
+    def versioned_bundles(self):
+        self.before = self.write_bundle(self.live, b'old', '1.visualiser.js', versioned=True)
+        self.after = self.write_bundle(self.slot, b'new', '2.visualiser.js', versioned=True)
+        self.plan = self.write_plan()
+
+    def test_versioned_files_remain_available_across_publication_rollback_and_retry(self):
+        self.versioned_bundles()
+        old = bundle.checked_bundle(self.live, self.before)
+        new = bundle.checked_bundle(self.slot, self.after)
+        installer = self.installation()
+        installer.install()
+        installer.verify()
+        archived = browser_assets.retained_index(self.live)
+        self.assertEqual(set(archived), {old['files'][name] + '.' + name for name in browser_assets.NAMES})
+        self.installation().restore_and_verify()
+        self.installation().restore_and_verify()
+        for manifest in (old, new):
+            bundle.verify_versioned_assets(self.options, manifest)
+
+    def test_damaged_new_asset_does_not_block_rollback_or_enter_immutable_storage(self):
+        self.versioned_bundles()
+        candidate = bundle.checked_bundle(self.slot, self.after)
+        self.installation().install()
+        (self.live / 'visualiser.js').write_bytes(b'damaged')
+        self.installation().restore_and_verify()
+        self.assert_active(self.before, '1.visualiser.js')
+        archived = browser_assets.retained_index(self.live)
+        self.assertNotIn(candidate['files']['visualiser.js'] + '.visualiser.js', archived)
+        self.assertIn(candidate['files']['visualiser.css'] + '.visualiser.css', archived)
+
+    def test_upgrade_checks_cache_policy_on_the_old_host_before_stopping_services(self):
+        self.after = self.write_bundle(self.slot, b'new', '2.visualiser.js', versioned=True)
+        self.plan = self.write_plan()
+        self.http.side_effect = lambda command, **opts: self.serve(command, **opts).replace(
+            b'private, max-age=31536000, immutable', b'no-store')
+        with self.assertRaisesRegex(ValueError, 'browser caching'):
+            self.installation().install()
+        self.assertFalse(any(c[:2] == ('systemctl', 'stop') for c in self.host.calls))
+
+    def test_first_fingerprinted_build_can_be_rolled_back_to_an_unversioned_release(self):
+        self.after = self.write_bundle(self.slot, b'new', '2.visualiser.js', versioned=True)
+        self.plan = self.write_plan()
+        new = bundle.checked_bundle(self.slot, self.after)
+        installer = self.installation()
+        installer.install()
+        installer.verify()
+        self.installation().restore_and_verify()
+        self.assert_active(self.before, '1.visualiser.js')
+        bundle.verify_versioned_assets(self.options, new)
+
+    def test_public_cache_write_failure_during_rollback_still_restores_the_verified_predecessor(self):
+        self.versioned_bundles()
+        self.installation().install()
+        with patch.object(browser_assets, 'preserve', side_effect=OSError('no space')), self.assertLogs(bundle.__name__):
+            self.installation().restore_and_verify()
+        self.assert_active(self.before, '1.visualiser.js')
+
+    def test_packaging_rejects_incorrect_launcher_digest(self):
+        self.versioned_bundles()
+        launch = self.slot / 'index.html'
+        launch.write_text(launch.read_text().replace('visualiser.js?v=', 'visualiser.js?stale='))
+        manifest = json.loads((self.slot / 'build.json').read_bytes())
+        manifest['files']['index.html'] = package.digest(launch.read_bytes())
+        (self.slot / 'build.json').write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'launch page'):
+            bundle.checked_bundle(self.slot, bundle.manifest_digest(self.slot))
 
     def write_plan(self):
         body = json.dumps(dict(format=bundle.FORMAT, before=self.before, after=self.after)).encode()
@@ -94,9 +177,12 @@ class BundleTests(unittest.TestCase):
     def test_expiry_validates_the_predecessor_and_resumes_after_partial_removal(self):
         from jasmine_web.batch import visualiser_deployments as ledger
         import shutil
+        self.versioned_bundles()
         self.installation().install()
         keep=self.source.with_name(str(uuid4()))
         shutil.copytree(self.source,keep)
+        archive = browser_assets.store(self.live)
+        shutil.copytree(archive / self.source.name, archive / keep.name)
         row = dict(plan=self.plan,bundle=self.source.name,state='installed',live='c'*64,
                    keep_bundle=keep.name,keep_plan=self.plan)
         with patch.object(ledger,'expired_rollback',return_value=row), patch.object(self.queue,'_connection') as db:
@@ -125,6 +211,8 @@ class BundleTests(unittest.TestCase):
             (expired/'index.html').unlink()
             rollback_storage.expire_one(self.queue,self.live)
             self.assertFalse(expired.exists())
+            self.assertFalse((archive / self.source.name).exists())
+            self.assertEqual(len(list((archive / keep.name).iterdir())), 2)
             self.assertEqual(plan.read_bytes(),original)
             self.assertTrue((self.source/'install-progress.json').exists())
             self.assert_active(self.after,'2.visualiser.js')

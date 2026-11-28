@@ -3,6 +3,7 @@ Open the pinned Visualiser in Chromium with fictional prepared results and the h
 @author ross richardson
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -33,6 +34,7 @@ def row(identifier,year):
 def check(build):
     from playwright.sync_api import sync_playwright, expect
     issues=[]
+    manifest=json.loads((build/'build.json').read_text())
     revision=None
     deleted=0
     def serve(route):
@@ -45,6 +47,11 @@ def check(build):
                 if name=='interpreting-results.html':
                     name='Interpreting-results.html'
                 if re.fullmatch(r'[A-Za-z0-9_.-]+',name) and (build/name).is_file():
+                    if manifest.get('asset_urls')=='sha256-v1' and name in ('visualiser.js','visualiser.css'):
+                        digest=hashlib.sha256((build/name).read_bytes()).hexdigest()
+                        if url.query!='v='+digest:
+                            issues.append('Wrong fingerprint for '+name)
+                            return route.abort()
                     return route.fulfill(path=build/name)
             if url.path=='/static/batch_theme.js':
                 return route.fulfill(body='',content_type='application/javascript')
@@ -88,7 +95,6 @@ def check(build):
             page.get_by_role('tab',name='Funders & Partners').click()
             expect(page.locator('.sp-page[data-page="funders.html"] img[src$="UKRILogo.png"]')).to_be_visible()
             expect(page.get_by_text('These charts use an earlier calculation method.')).to_have_count(0)
-            manifest=json.loads((build/'build.json').read_text())
             for edition in manifest['historical_editions']:
                 revision=edition['revision']
                 deleted=0

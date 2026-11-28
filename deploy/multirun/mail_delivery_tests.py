@@ -161,6 +161,9 @@ class MailDeliveryTests(unittest.TestCase):
         first, work = f.r.finish()
         failed, _ = f.r.finish(outcome='model')
         f.tick(); self.drain(f)
+        self.assertFalse(any(failed.job_id in plain_body(m) for m in self.messages(f.retention.origin)))
+        f.now += timedelta(minutes=10)
+        self.drain(f)
         self.assertIsNone(f.record('output', first.attempt_id)['expires_at'])
         notices = [m for m in self.messages(f.retention.origin) if failed.job_id in plain_body(m)]
         self.assertEqual(len(notices), 1)

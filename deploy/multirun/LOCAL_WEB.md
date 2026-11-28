@@ -1093,8 +1093,10 @@ test files.
 
 Expiry warnings are scheduled 96 hours before deletion, with a final reminder
 24 hours before it. The second reminder neither extends retention nor shortens
-the first warning period. Unresolved jobs receive an immediate notice and the
-same reminder intervals before their recovery deadline. Viewing the page does
+the first warning period. The service collects initial job attention notices for
+ten minutes per owner and experiment. The email lists each configuration still
+needing attention and its recovery deadline. Later reminders follow the
+same intervals before each job's recovery deadline. Viewing the page does
 not extend the deadline; retry remains subject to existing attempt/time budgets.
 Expiry warnings identify an item by the reference shown on the page and give its
 deadline in UTC. Changed deadlines supersede earlier notices for that same item;

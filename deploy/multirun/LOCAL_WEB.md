@@ -330,8 +330,11 @@ recorded policy. Cancellation stops further work, subject to confirmed terminati
 
 Resource incidents are recorded for the owner and administrator. Email notices
 use the service's optional delivery setting; the laptop records notices without
-sending them by default. A recovery notice describes an event, not a guarantee of
-successful completion. Check the configuration's current status and attempt count.
+sending them by default. After ten minutes, each owner receives a digest for each
+affected experiment. Administrators receive one service-wide digest with outstanding
+configuration references, totals by resource, and a link to Service status.
+A failed attempt covered by a job-attention email includes its recovery reason there.
+Capacity-monitor warnings and their recovery confirmations take priority.
 
 If failures repeat or recovery reaches a ceiling, use **Copy to New Experiment**
 to try a smaller population, shorter period or less recorded output where the
@@ -1201,8 +1204,9 @@ stays off. The existing administrator alert still uses five minutes.
 These notices require batch migration 026. A warning is suppressed if the job
 starts before delivery; a start update is sent only after a warning was delivered.
 Both messages identify the job and direct the owner to My Jobs for current status.
-The follow-up records the confirmed start and current status, including an already
-completed job. Normal queue age, input preparation and simulation runtime do not
+Confirmed starts within ten minutes share one follow-up per owner and experiment.
+The email lists each configuration's start time and current status, including an
+already completed job. Normal queue age, input preparation and simulation runtime do not
 count toward the storage-delay threshold. Retention dates remain independent.
 No messages are sent by the fictional notification tests.
 

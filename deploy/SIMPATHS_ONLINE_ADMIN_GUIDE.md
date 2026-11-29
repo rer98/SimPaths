@@ -5,7 +5,7 @@ Practical administration of SimPaths Online SingleRun and MultiRun.
 
 # SimPaths Online: administrator guide
 
-Ross Richardson · 12 November 2026
+Ross Richardson · 29 November 2026
 
 This guide explains how to administer SimPaths Online, manage account permissions
 and perform everyday checks. Scientific outputs are still experimental. The
@@ -251,14 +251,91 @@ also reveals outages, background load and storage pressure when no models run.
 Missing measurements are not proof of zero use. Review sampled peaks alongside
 failure receipts: a brief burst can occur between samples.
 
-The configured administrator performance record is sent periodically and can
-arrive as several parts. Attachments contain numeric operational history, not
-raw scientific data or user addresses. Parts contain changes to cumulative
-records; their totals must not simply be added together. Save all parts and use
-the [performance export importer](multirun/MONITORING_EXPORTS.md) to deduplicate
-and check missing parts. A test email proves that one delivery worked, not that
-later exports were delivered. Check the last successful send and pending/error
-state in the operator report.
+With database migration 059 installed, open **MultiRun Admin → Service status →
+Performance records** to check the last
+archive, the last batch fully sent by email and any parts awaiting delivery.
+Choose the UTC dates when the records were archived. Expand a batch to read
+its measurements or download all retained batches in that range as one
+compressed JSON Lines file. The range initially covers the last seven calendar
+days. The dates of individual measurements can be earlier than their archive date.
+
+The periodic performance records, including their numbered attachments, go to
+`[notifications].admin_email`. Every address in `[administration].emails` with
+active MultiRun access receives a separate **health alert** if the archive
+worker stops reporting, archiving or email delivery repeatedly fails or falls
+behind, or an archive allowance approaches capacity. The panel shows active
+warnings even during a mail outage. The last email time records acceptance
+by the configured mail transport.
+
+#### Combining emailed records and downloads
+
+On your laptop, create a private folder for the compressed files.
+
+```bash
+mkdir -p -m 700 "$HOME/simpaths-monitoring-mail"
+```
+
+Save the numbered `.json.gz` attachments and any `.jsonl.gz` date-range
+downloads in that folder. Leave them compressed. From local checkouts that
+include the date-range importer, run the following command.
+
+```bash
+cd "$HOME/git/SimPathsWeb/SimPaths" &&
+python3 -B deploy/multirun/monitoring_exports.py \
+  --frontend "$HOME/git/JAS-mine/JAS-mine-web" merge \
+  --folder "$HOME/simpaths-monitoring-mail" \
+  --database "$HOME/simpaths-monitoring.sqlite" \
+  --html "$HOME/simpaths-monitoring.html" \
+  --csv "$HOME/simpaths-monitoring-versions.csv"
+```
+
+Open `simpaths-monitoring.html` in your home folder for the readable report.
+The SQLite file holds the combined history and the CSV contains its revisions.
+Rerun the same command after adding more files. A measurement appearing in both
+Monday’s email and a weekly download counts once. The importer checks record
+identities and checksums. Exit status 2 means the report identifies a gap or a
+rejected file. Read the coverage details before relying on that period.
+
+#### Responding to a performance storage alert
+
+The alert reports three allowances. **Journal rows** and **journal bytes**
+measure observations waiting to be archived. **Archive bytes** measure retained
+batches. At 85% of any allowance, open **Service status → Performance records**,
+check when the last batch was archived and emailed, and look at how many parts
+are awaiting email. Use the following steps to identify what needs attention.
+
+- **Journal filling, archives delayed.** If fresh batches are appearing and the
+  pending journal is shrinking, check the next archiving cycle. If the last
+  archive time stays fixed, have the host operator check the exporter’s status
+  and the executor journal for packing failures. After fixing the cause,
+  verify that the archive time advances and pending rows and bytes fall.
+- **Archive filling, mail overdue.** Compare the oldest pending batch with the
+  configured delivery interval. If pending parts keep accumulating, check the
+  mail settings and SMTP delivery. Verify that the last fully emailed batch
+  advances and the backlog drains. A download gives you a copy. Email delivery
+  remains pending until the mail transport accepts the parts.
+- **Archive filling, mail on schedule.** Check how much space is available on
+  the PostgreSQL filesystem. If there is room, the host operator can increase
+  `archive_mib`. Alternatively, download the period you need to preserve and
+  verify it with the importer before shortening `archive_days`. Delivered
+  batches are retained for 30 days by default. Undelivered batches are retained
+  until sent.
+
+For the underlying readings, the host operator can run these read-only checks
+on the VPS. The first command reports the configured allowances, usage and
+delivery counters. The second shows recent executor messages.
+
+```bash
+cd /opt/simpaths-online/SimPaths &&
+sudo -u simpaths-online /opt/simpaths-online/venv/bin/python -B \
+  -m deploy.multirun.monitoring_exports \
+  --config /etc/simpaths-online/multirun.toml status
+sudo journalctl -u simpaths-executor.service --since '2 hours ago' --no-pager
+```
+
+After recovery, the storage alert rearms once usage falls below 80% and the
+next batch can fit. For changes to the live allowances or retention settings,
+see the [monitoring export runbook](multirun/MONITORING_EXPORTS.md#configuration-and-live-controls).
 
 The independent [host capacity monitor](multirun/HOST_CAPACITY.md) checks mounted
 filesystems and inodes about every five minutes. It warns at 85% and clears below

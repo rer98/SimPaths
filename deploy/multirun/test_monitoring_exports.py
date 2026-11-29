@@ -63,6 +63,22 @@ class MonitoringExportCommandTests(unittest.TestCase):
         self.assertIn('rejected_attachment',(self.root/'report.html').read_text())
         self.assertIn('Working RAM GiB',(self.root/'report.html').read_text())
 
+    def test_date_range_file_imports_alone_and_deduplicates_against_email(self):
+        import gzip
+        from jasmine_web.batch.performance_records import FORMAT
+        header=dict(format=FORMAT,start='2026-10-20',end='2026-10-20',batches=1)
+        part=self.archive.read_part(self.parts[0])
+        lines=[header,dict(manifest=self.manifest),*part['records']]
+        report=self.folder/'performance-2026-10-20-to-2026-10-20.jsonl.gz'
+        report.write_bytes(gzip.compress(('\n'.join(self.archive.canonical(line) for line in lines)+'\n').encode()))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(self.arguments()),0)
+            cli.save_part(self.folder,self.name,self.parts[0])
+            self.assertEqual(cli.main(self.arguments()),0)
+        db=self.archive.connect(self.root/'combined.sqlite')
+        try:self.assertEqual(self.archive.completeness(db)['observations'],1)
+        finally:db.close()
+
     def test_live_controls_need_no_database_and_no_running_jobs_change(self):
         from jasmine_web.batch import performance_exports as exports
         args=['--frontend',str(frontend_path()),'--state',str(self.root)]

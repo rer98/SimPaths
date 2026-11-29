@@ -12,7 +12,8 @@ summaries, pack them hourly, and email numbered compressed attachments daily.
 The administrator can combine saved attachments into a SQLite record and labelled
 HTML/CSV views. The ordinary 2,000-row report remains a bounded recent view.
 
-This is host Python code plus additive JAS-mine-web migration **032**. It requires
+The original archive uses JAS-mine-web migration **032**. Administrator history
+and monitoring alerts also require migration **059**. It requires
 the updated application release and database migration, without changing the model
 images, JARs or scientific settings. Deploy through the documented update/backup
 procedure; existing older application versions reject the additional migration.
@@ -38,8 +39,8 @@ part_mib = 2
 
 Mail also requires `[notifications].enabled = true`, its private `admin_email`,
 and the existing SMTP environment. Recipients and credentials never appear in the
-attachments. There is no browser endpoint for changing recipients or exporting
-these private measurements. The service seeds a private control file from TOML
+attachments. Recipient and delivery settings are managed on the host. Signed-in
+MultiRun administrators can read and download retained performance records. The service seeds a private control file from TOML
 only when that file is absent; a later restart preserves live overrides.
 
 After installation, run controls as the private executor's Unix account, using
@@ -138,6 +139,38 @@ pending/failed parts, oldest pending time and error categories. Private
 No exception bodies or credentials are retained. Size/restart/collection failure
 does not silently turn an incomplete record into a complete one.
 
+## Reading the performance history
+
+In **MultiRun Admin → Service status → Performance records**, select the first
+and last UTC archive dates, inclusive. Each entry summarises one verified batch.
+An archived batch can contain earlier observations or changes to cumulative
+measurements. The page shows 20 batches at a time. **Download complete date
+range** streams all retained batches for the dates in one `.jsonl.gz` file,
+including each batch manifest and its original records. Downloading a copy
+leaves email delivery pending until the mail transport accepts it.
+
+The panel shows the last archive, last fully emailed batch, pending mail and
+known collection interruptions. Each configured MultiRun administrator with
+active account approval receives a health alert for the following conditions.
+Periodic performance records and their attachments go to `[notifications].admin_email`.
+
+- The exporter has missed five minutes of status updates while archiving is enabled.
+- Three consecutive archive cycles fail, or a new batch or pending journal
+  change is overdue by an hour beyond the configured packing interval.
+- The journal reaches 85% of its row or byte allowance, the archive reaches 85%
+  of its byte allowance, or the next batch will not fit. The usage alert rearms
+  below 80%.
+- A mail part fails three times, three consecutive delivery operations raise
+  errors, or an unsent batch is older than the delivery interval plus one hour.
+  The delivery checks apply when performance record emails are enabled.
+- The exporter settings cannot be read.
+
+Each administrator’s delivery is tracked and retried independently. A recurrence after recovery can
+send a fresh alert. The operator outbox can send alerts when archive processing
+is blocked. A failure of the shared SMTP service also delays alert emails.
+For the response to a filling journal or archive, see the
+[85% response instructions in the administrator guide](../SIMPATHS_ONLINE_ADMIN_GUIDE.md#responding-to-a-performance-storage-alert).
+
 ## Email contents and size
 
 The email contains readable summaries of preserved changes: successful/failed
@@ -164,12 +197,12 @@ available. Treat these operational records and attachments as private.
 
 ## Offline collation
 
-Save all gzip attachments into one folder. No VM connection, database credentials,
+Save the date-range downloads, email attachments or both in one folder. No VM connection, database credentials,
 Docker or networking is needed. Use a local copy of the application code:
 
 ```bash
 cd ~/git/SimPathsWeb/SimPaths &&
-~/simpaths-browser-tests/venv/bin/python deploy/multirun/monitoring_exports.py \
+python3 -B deploy/multirun/monitoring_exports.py \
   --frontend "$HOME/git/JAS-mine/JAS-mine-web" merge \
   --folder "$HOME/simpaths-monitoring-mail" \
   --database "$HOME/simpaths-monitoring.sqlite" \

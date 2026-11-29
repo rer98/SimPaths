@@ -461,6 +461,8 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
     if not (state/'performance-exports.json').exists():export_control(state,**asdict(export_settings))
     service.performance_exports=PerformanceExports(q,state,recipient=args.admin_email,
         sender=export_sender(os.environ['SMTP_FROM_EMAIL']) if args.notification_emails else None)
+    if administration['enabled']:
+        service.administration.performance_health_reader=service.performance_exports.health
     if getattr(args,'operational_metrics',False):
         from jasmine_web.batch.observability import OperationalMonitor, Settings, model_reader
         service.monitor=OperationalMonitor(q,state,settings=Settings(

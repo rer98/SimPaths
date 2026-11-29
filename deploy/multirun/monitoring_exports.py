@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 
@@ -47,19 +48,23 @@ def save_part(folder,name,data):
 
 def merge(args):
     from jasmine_web.batch import performance_archive as archive
+    from jasmine_web.batch.performance_records import import_history
     c=archive.connect(args.database)
     try:
         issues=[];count=0
         # Bound one attachment in memory; keep the combined record on disk.
-        for path in sorted(args.folder.glob('*.json.gz')):
+        for path in sorted((*args.folder.glob('*.json.gz'), *args.folder.glob('*.jsonl.gz'))):
             try:
                 fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
                 import stat
                 with os.fdopen(fd,'rb') as stream:
                     if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError('Not a regular attachment')
-                    data=stream.read(archive.MAX_COMPRESSED+1)
-                archive.import_part(c,data);count+=1
-            except (OSError,ValueError,TypeError,KeyError,EOFError,RecursionError) as error:
+                    if path.name.endswith('.jsonl.gz'):
+                        import_history(c,stream)
+                    else:
+                        archive.import_part(c,stream.read(archive.MAX_COMPRESSED+1))
+                count+=1
+            except (OSError,ValueError,TypeError,KeyError,EOFError,RecursionError,zlib.error) as error:
                 issues.append(dict(kind='rejected_attachment',file=path.name,error=type(error).__name__))
         if not count:issues.append(dict(kind='no_valid_attachments_in_folder'))
         result=archive.write_report(c,args.html,args.csv,since=args.since,until=args.until,additional_problems=issues)

@@ -1092,11 +1092,27 @@ for the current laptop acceptance run; it captures mail and deletes only disposa
 test files.
 
 Expiry warnings are scheduled 96 hours before deletion, with a final reminder
-24 hours before it. The second reminder neither extends retention nor shortens
-the first warning period. The service collects initial job attention notices for
+24 hours before it. When an upload first reaches its four-day warning, MultiRun
+includes that user’s other uploads due for a warning in the next ten minutes.
+Final upload reminders are collected separately for ten minutes. Both emails
+list each filename and Storage reference under its UTC deletion time and link
+to Storage → Uploads. Renewed or removed files drop out before delivery. A
+correction to a previously announced deadline is sent individually. The second
+reminder neither extends retention nor shortens the first warning period.
+
+For prepared input datasets and configuration outputs, both deletion reminders
+go out when the earliest item is due and include items reaching that stage in
+the next ten minutes. Each user receives a dataset list or a separate output
+list for each experiment, including configurations added later. Each item has
+its own UTC deadline and reference. MultiRun rechecks the list before sending.
+
+The service collects initial job attention notices for
 ten minutes per owner and experiment. The email lists each configuration still
-needing attention and its recovery deadline. Later reminders follow the
-same intervals before each job's recovery deadline. Viewing the page does
+needing attention and its recovery deadline. The four-day recovery warning and
+the final 24-hour reminder are also grouped by owner and experiment, including
+configurations added later. When the first reminder is due, the email lists all
+configurations reaching that same reminder in the next ten minutes, with each
+configuration’s own UTC deadline. Viewing the page does
 not extend the deadline; retry remains subject to existing attempt/time budgets.
 Expiry warnings identify an item by the reference shown on the page and give its
 deadline in UTC. Changed deadlines supersede earlier notices for that same item;

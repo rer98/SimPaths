@@ -46,7 +46,7 @@ def check_message(message, origin, *, forbidden=()):
     if any(value and value in text for value in forbidden):
         raise AssertionError('Private fixture canary appeared in an email')
     for link in re.findall(r'https?://[^\s<>]+', body):
-        if not re.fullmatch(re.escape(origin)+r'/(?:results/[a-f0-9-]{36})?', link):
+        if not re.fullmatch(re.escape(origin)+r'/(?:results/[a-f0-9-]{36}|storage/uploads)?', link):
             raise AssertionError('Email link is not a controlled authenticated route')
     if message['Subject'] == 'Your SimPaths Online sign-in code':
         if not re.search(r'Your sign-in code is [0-9]{6}\. It expires in 10 minutes\.', body):

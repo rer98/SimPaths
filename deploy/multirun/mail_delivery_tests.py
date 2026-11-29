@@ -87,11 +87,13 @@ class MailDeliveryTests(unittest.TestCase):
         warning = [m for m in self.messages(f.retention.origin, forbidden=(str(f.f.root), 'private diagnostics'))
                    if first.attempt_id in plain_body(m)]
         self.assertEqual(len(warning), 1)
-        self.assertIn('scheduled data deletion', warning[0]['Subject'])
+        self.assertIn('scheduled data deletion for 2 configuration outputs', warning[0]['Subject'])
+        self.assertIn(second.attempt_id, plain_body(warning[0]))
         f.tick(3); self.drain(f)
         notices = [m for m in self.messages(f.retention.origin) if first.attempt_id in plain_body(m)]
         self.assertEqual(len(notices), 2)
-        self.assertIn('final data deletion reminder', notices[1]['Subject'])
+        self.assertIn('final data deletion reminder for 2 configuration outputs', notices[1]['Subject'])
+        self.assertIn(second.attempt_id, plain_body(notices[1]))
         f.tick(1.1)
         with output_locks(f.r.executor.root, [first.execution_key]):
             f.retire()
@@ -104,6 +106,50 @@ class MailDeliveryTests(unittest.TestCase):
         self.assertTrue((work/'private.log').exists())
         self.assertEqual(f.record('output', first.attempt_id)['state'], 'deleted')
         self.assertEqual(f.q.inspect(f.f.owner, f.experiment)['jobs'][0]['state'], 'succeeded')
+
+    def test_initial_upload_digest_lists_each_reference_and_deadline(self):
+        f = self.fixture()
+        first, = f.prepare_upload_warnings(['uk_2011_std.txt'])
+        second, = f.prepare_upload_warnings(['uk_2012_std.txt'], offset_minutes=5)
+        first_deadline = f.record('upload',first)['expires_at']
+        second_deadline = f.record('upload',second)['expires_at']
+        f.now = first_deadline - NOTICE
+        self.drain(f)
+        warnings = [m for m in self.messages(f.retention.origin) if first in plain_body(m)]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]['Subject'], 'MultiRun: scheduled data deletion for 2 uploaded files')
+        body = plain_body(warnings[0])
+        self.assertIn(f'uk_2011_std.txt (reference {first})', body)
+        self.assertIn(f'uk_2012_std.txt (reference {second})', body)
+        self.assertLess(body.index(first_deadline.strftime('%Y-%m-%d %H:%M UTC')),
+                        body.index(second_deadline.strftime('%Y-%m-%d %H:%M UTC')))
+        self.assertIn(f.retention.origin+'/storage/uploads', body)
+
+    def test_dataset_warning_and_final_digests_can_arrive_together_for_different_datasets(self):
+        f = self.fixture()
+        start = f.now+timedelta(hours=1)
+        f.sql('UPDATE dataset_lifecycle SET last_used_at=%s WHERE dataset_id=%s',(start+WINDOW,f.r.dataset))
+        for offset in (0,8):
+            f.prepared_for_expiry(f'older-{offset}',f'Old dataset {offset}',start+timedelta(minutes=offset))
+            f.prepared_for_expiry(f'newer-{offset}',f'New dataset {offset}',start+timedelta(days=3,minutes=offset))
+        f.now = start+WINDOW-NOTICE
+        self.drain(f)
+        self.before = len(self.capture.messages())
+        f.now += timedelta(days=3)
+        self.drain(f)
+        messages = self.messages(f.retention.origin)
+        self.assertEqual(len(messages),2)
+        final, = [m for m in messages if 'final data deletion reminder' in m['Subject']]
+        warning, = [m for m in messages if 'scheduled data deletion' in m['Subject']]
+        self.assertNotEqual(final['Message-ID'],warning['Message-ID'])
+        for offset in (0,8):
+            for message,prefix in ((final,'older'),(warning,'newer')):
+                key = f'{prefix}-{offset}'
+                deadline = f.record('dataset',key)['expires_at']
+                self.assertIn(f'Scheduled deletion: {deadline:%Y-%m-%d %H:%M UTC}. Reference: {key}.',
+                              plain_body(message))
+            self.assertNotIn(f'older-{offset}',plain_body(warning))
+            self.assertNotIn(f'newer-{offset}',plain_body(final))
 
     def test_temporary_smtp_rejection_retries_same_retention_identifier_without_extending_deadline(self):
         f = self.fixture()
@@ -181,6 +227,30 @@ class MailDeliveryTests(unittest.TestCase):
         self.assertTrue((work/'output-606.csv').exists())
         self.assertTrue(jobs[1]['attempts'])
 
+    def test_recovery_digests_identify_separate_experiments_even_with_the_same_name(self):
+        f = self.fixture()
+        f.q.grant_dataset(f.f.owner,'public-v1')
+        experiments = [f.f.fixture.submit(f.f.owner,count=2,label='Policy study') for _ in range(2)]
+        jobs = {experiment: [str(row['id']) for row in f.sql(
+            "UPDATE jobs SET state='blocked' WHERE experiment_id=%s RETURNING id",(experiment,))]
+            for experiment in experiments}
+        f.tick()
+        f.now += timedelta(minutes=10)
+        self.drain(f)
+        for stage,days in (('four-day recovery warning',3.1),('final 24-hour recovery reminder',3)):
+            with self.subTest(stage=stage):
+                f.tick(days)
+                self.drain(f)
+                messages = [m for m in self.messages(f.retention.origin) if stage in m['Subject']]
+                self.assertEqual(len(messages),2)
+                self.assertEqual(len({m['Message-ID'] for m in messages}),2)
+                for experiment in experiments:
+                    message, = [m for m in messages if experiment in plain_body(m)]
+                    self.assertEqual(message['To'],'alice@example.org')
+                    self.assertIn('2 configurations — Policy study',message['Subject'])
+                    for other,refs in jobs.items():
+                        for ref in refs:self.assertEqual(ref in plain_body(message),other==experiment)
+
     def test_preview_then_enabling_cleanup_preserves_full_grace_and_reclaims_upload_quota(self):
         f = self.fixture()
         f.retention.cleanup_enabled = False
@@ -190,13 +260,18 @@ class MailDeliveryTests(unittest.TestCase):
         f.now += timedelta(hours=1)
         f.retire(enabled=True); self.drain(f)
         self.assertGreaterEqual(f.record('upload', key)['expires_at'], f.now+NOTICE)
-        f.tick(3.1); self.drain(f)
+        f.tick(3.1)
+        f.now += timedelta(minutes=10)
+        self.drain(f)
         f.tick(1); f.retire()
         self.assertFalse((f.s.datasets.root/key).exists())
         self.assertEqual(f.sql('SELECT reserved_bytes FROM uploads WHERE id=%s', (key,)), [])
         self.assertEqual(f.record('upload', key)['state'], 'deleted')
-        notices = [m for m in self.messages(f.retention.origin, forbidden=('unused.csv',)) if key in plain_body(m)]
-        self.assertTrue(any('final data deletion reminder' in m['Subject'] for m in notices))
+        notices = [m for m in self.messages(f.retention.origin) if key in plain_body(m)]
+        finals = [m for m in notices if 'final deletion reminder' in m['Subject']]
+        self.assertEqual(len(finals), 1)
+        self.assertIn('unused.csv', plain_body(finals[0]))
+        self.assertIn(f.retention.origin+'/storage/uploads', plain_body(finals[0]))
 
     def test_operator_and_owner_incidents_route_separately_and_resolved_incidents_stop_sending(self):
         f = test_storage.StorageServiceTests()

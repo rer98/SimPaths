@@ -540,6 +540,46 @@ class VMRuntimeTests(unittest.TestCase):
         self.assertFalse({'candidate_storage','cpu_rebalance','final_cpu_rebalance','claim'} & stages)
 
     @patch('jasmine_web.batch.worker.scheduler_timings_enabled', new=lambda: True)
+    def test_idle_cleanup_deadline_preserves_admission_and_completion(self):
+        from jasmine_web.batch.preparation_scheduler import PreparationScheduler
+        dataset = self.dataset(provider=True)
+        app = self.app()
+        service = app.state.submissions
+        visualiser = idle_visualiser()
+        service.visualiser = visualiser
+        service.preparation_scheduler = PreparationScheduler(self.q, visualiser)
+        clock = Mock(return_value=100)
+        passes = []
+        handovers = []
+        visualiser.completion_handover.side_effect = lambda *args: handovers.append(len(passes))
+
+        def record(timing, last_idle):
+            passes.append(timing)
+            if len(passes) == 2:
+                clock.return_value += runtime.DISPATCH_HOUSEKEEPING_SECONDS
+            return last_idle
+
+        with patch.object(runtime, 'time', SimpleNamespace(monotonic=clock)), \
+                patch.object(runtime.AdmissionTiming, 'publish', new=record), TestClient(app, base_url=self.origin):
+            until(lambda: len(passes) >= 4)
+            self.assertEqual(['cleanup' in p.stages for p in passes[:4]], [True, False, True, False])
+            self.assertEqual(['retention' in p.stages for p in passes[:4]], [True, False, True, False])
+            self.assertTrue(all({'poll_running', 'visualiser_completions', 'claim'} <= p.stages.keys()
+                                for p in passes[:4]))
+
+            # Keep the cleanup clock frozen while a newly submitted job starts and finishes.
+            self.q.submit(self.owner, 'after-idle', label='After idle', model_digest=self.image,
+                          dataset_id=dataset, seed_plan=['606'], run_sets=[dict(id='model', parameters={})],
+                          resources=Resources(300,128,256))
+            until(lambda: handovers and len(passes) > handovers[0])
+            launch, = [p for p in passes if 'executor_start' in p.stages]
+            self.assertNotIn('cleanup', launch.stages)
+            finish = passes[handovers[0]]
+            self.assertEqual(finish.counts['finished_attempt_rows'], 1)
+            self.assertIn('retention', finish.stages)
+            visualiser.completion_handover.assert_called_once()
+
+    @patch('jasmine_web.batch.worker.scheduler_timings_enabled', new=lambda: True)
     def test_scheduled_dispatch_fills_capacity_while_historical_discovery_is_busy(self):
         from jasmine_web.batch.preparation_scheduler import PreparationScheduler
         dataset = self.dataset(provider=True)

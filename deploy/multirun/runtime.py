@@ -37,7 +37,7 @@ from jasmine_web.batch.submission_service import Submissions
 from jasmine_web.batch.worker import AdmissionTiming, Worker
 
 
-# Revisit routine retention during a sustained run of successful admissions.
+# Revisit routine cleanup during idle polling and sustained admissions.
 DISPATCH_HOUSEKEEPING_SECONDS = 60
 
 
@@ -347,20 +347,22 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             discovery = scheduler.historical_discovery() if scheduler is not None else nullcontext()
             with worker.open(), recall, discovery:
                 last_idle = None
+                next_housekeeping = 0
                 while not stop.is_set():
                     timing = AdmissionTiming()
-                    housekeeping_due = True
-                    next_housekeeping = 0
                     delay = 1
                     try:
                         with timing.stage('poll_running'):
-                            worker.tick(claim_new=False)
+                            completed = worker.tick(claim_new=False)
+                        if completed or worker.leases:
+                            next_housekeeping = 0
                         if service.stops_ready.is_set():
                             continue
-                        with timing.stage('cleanup'), worker.maintenance():
-                            # The difference from the outer time includes lease entry and exit.
-                            with timing.stage('cleanup_work'):
-                                retire_finished_work()
+                        housekeeping_due = time.monotonic() >= next_housekeeping
+                        if housekeeping_due:
+                            with timing.stage('cleanup'), worker.maintenance():
+                                with timing.stage('cleanup_work'):
+                                    retire_finished_work()
                         if scheduler is not None:
                             worker.admit_ready(max_claims=None, timing=timing, follow_running_only=True,
                                                stop_requested=stop.is_set)
@@ -375,6 +377,10 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                         print('Worker waiting for recovery: '+type(error).__name__,flush=True)
                         delay = 6
                     finally:
+                        # Only carry the deadline after a confirmed empty claim.
+                        # A blocked admission, interrupted pass or failure retries cleanup.
+                        if timing.decisions != {'no_eligible_candidate': 1}:
+                            next_housekeeping = 0
                         if scheduler is not None:
                             last_idle = timing.publish(last_idle)
                     if not stop.is_set():

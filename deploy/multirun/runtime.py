@@ -41,6 +41,54 @@ from jasmine_web.batch.worker import AdmissionTiming, Worker
 DISPATCH_HOUSEKEEPING_SECONDS = 60
 
 
+def notification_cycle(service, capacity_monitor, origin, stop):
+    """Refresh each queue and deliver its notices without blocking unrelated mail."""
+    def checked(stage, operation):
+        try:
+            return True, operation()
+        except Exception as error:
+            # Exception text can contain private mail, database or credential details.
+            print(f'Notification checks waiting for recovery: {type(error).__name__} ({stage})', flush=True)
+            return False, None
+
+    capacity_ok, _ = checked('capacity observation', capacity_monitor.tick)
+    # Notifications.reconcile also reconciles retention for newly failed jobs.
+    problems_ok, _ = checked('problem and retention reconciliation', service.notifications.reconcile)
+    completions_ok, _ = checked('completion reconciliation', service.completions.reconcile)
+    accounts_ok, _ = checked('account reconciliation', lambda: service.account_reminders.reconcile(timed=True))
+    checked('release retirement', service.release_retirement.tick)
+
+    deliveries = []
+    if problems_ok and capacity_ok:
+        deliveries.append(('problem delivery', service.notifications.deliver_one))
+    if problems_ok:
+        deliveries.append(('retention delivery', getattr(service.retention, 'deliver_pending', service.retention.deliver_one)))
+    else:
+        # A problem check may fail before retention is refreshed. Its standalone
+        # delivery path can discover and recheck notices independently.
+        deliveries.append(('retention delivery', service.retention.deliver_one))
+    if completions_ok:
+        deliveries.append(('completion delivery', service.completions.deliver_one))
+    if accounts_ok:
+        deliveries.append(('account delivery', service.account_reminders.deliver_one))
+    if getattr(service, 'administration', None) is not None:
+        from jasmine_web.batch.visualiser_updates import deliver_one
+        deliveries.append(('Visualiser update delivery', lambda: deliver_one(
+            service.administration, service.notifications.sender, origin)))
+
+    for _ in range(5):
+        if stop.is_set():
+            break
+        remaining = []
+        for stage, deliver in deliveries:
+            ok, sent = checked(stage, deliver)
+            if ok and sent:
+                remaining.append((stage, deliver))
+        if not remaining:
+            break
+        deliveries = remaining
+
+
 def maintenance_guard(operation):
     @wraps(operation)
     def guarded(args,q,state,*values,**settings):
@@ -362,27 +410,9 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             capacity_monitor=Monitor(q)
             while not stop.is_set():
                 try:
-                    capacity_monitor.tick()
-                    service.notifications.reconcile()
-                    service.retention.reconcile()
-                    service.completions.reconcile()
-                    service.account_reminders.reconcile(timed=True)
-                    service.release_retirement.tick()
-                    for _ in range(5):
-                        if stop.is_set():
-                            break
-                        problems=service.notifications.deliver_one()
-                        expiry=service.retention.deliver_one()
-                        completion=service.completions.deliver_one()
-                        renewal=service.account_reminders.deliver_one()
-                        review_notice = False
-                        if getattr(service,'administration',None) is not None:
-                            from jasmine_web.batch.visualiser_updates import deliver_one
-                            review_notice = deliver_one(service.administration,service.notifications.sender,origin)
-                        if not any((problems,expiry,completion,renewal,review_notice)):
-                            break
+                    notification_cycle(service, capacity_monitor, origin, stop)
                 except Exception as error:
-                    print('Notification checks waiting for recovery: '+type(error).__name__,flush=True)
+                    print('Notification checks waiting for recovery: '+type(error).__name__+' (poll setup)',flush=True)
                 stop.wait(5)
         def retries():
             from jasmine_web.batch.retries import process_experiment_retry

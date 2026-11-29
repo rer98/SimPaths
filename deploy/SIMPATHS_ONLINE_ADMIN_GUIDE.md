@@ -144,6 +144,30 @@ from one counted as **active**. Output validation can require review after the
 model stops, but waiting for Visualiser charts alone does not put a simulation
 into review. Chart preparation has its own status in the user's Results page.
 
+**Chart readiness checks need attention** groups outstanding notices by reason
+and shows the earliest wait and the most recent check. Each active administrator
+receives one email while the incident remains open.
+
+- **Processing charts** or **Processing baseline comparisons** means a worker
+  holds the task. An hour of observations without progress warrants checking
+  the executor service journal. The timer starts when the monitor first observes
+  processing and restarts when progress is observed.
+- **Chart work queued with processing capacity available** means repeated checks
+  over at least an hour found an eligible task waiting and capacity to start it.
+  If a check finds the slots occupied or capacity exhausted, the next observed
+  opportunity starts a fresh hour. Check the chart workers and processing
+  reservations in **Service status**.
+- A missing preparation receipt or a repeated readiness-check error has its own
+  reason. Check the executor journal around the time shown.
+
+Time spent waiting for CPU, RAM, a chart worker or paused admissions is excluded
+from both the processing and dispatch alerts. MultiRun also recognises waits
+for prerequisite summaries, simulations, a user selection or a requested retry.
+It checks an unchanged result after 30 seconds
+initially, after two minutes once ten minutes have elapsed, and after 15 minutes
+once an hour has elapsed. A ready notice can therefore be delivered after a
+later successful preparation even if the user already received an attention email.
+
 With the capacity-reporting update installed, this page also shows the last
 CPU/RAM capacity-check time, its freshness and recent capacity incidents. These
 checks normally run every five minutes; readings older than 15 minutes are

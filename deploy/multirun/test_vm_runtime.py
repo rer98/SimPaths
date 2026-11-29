@@ -67,6 +67,48 @@ def idle_visualiser():
         stop=stop, tick=Mock(return_value=False), retire=Mock(return_value=False), close=stop.set)
 
 
+class NotificationCycleTests(unittest.TestCase):
+    def setUp(self):
+        self.service = SimpleNamespace(**{name: Mock() for name in (
+            'notifications', 'retention', 'completions', 'account_reminders', 'release_retirement')})
+        for group in (self.service.notifications, self.service.retention, self.service.completions,
+                      self.service.account_reminders):
+            group.deliver_one.return_value = False
+        self.service.retention.deliver_pending.return_value = False
+        self.service.notifications.reconcile.side_effect = self.service.retention.reconcile
+        self.capacity = Mock()
+
+    def run_cycle(self):
+        runtime.notification_cycle(self.service, self.capacity, 'https://example.org', Event())
+
+    def test_idle_pass_reconciles_retention_once_and_drains_only_busy_queues(self):
+        self.service.account_reminders.deliver_one.return_value = True
+        self.run_cycle()
+        self.service.retention.reconcile.assert_called_once_with()
+        self.service.retention.deliver_pending.assert_called_once_with()
+        self.service.retention.deliver_one.assert_not_called()
+        self.assertEqual(self.service.account_reminders.deliver_one.call_count, 5)
+
+    def test_failures_are_isolated_and_retried_next_cycle(self):
+        self.service.release_retirement.tick.side_effect = RuntimeError('private context')
+        self.service.notifications.reconcile.side_effect = ValueError('private context')
+        self.service.completions.deliver_one.side_effect = RuntimeError('private context')
+        with patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.run_cycle()
+        self.assertNotIn('private context', output.getvalue())
+        self.assertIn('RuntimeError (release retirement)', output.getvalue())
+        self.service.notifications.deliver_one.assert_not_called()
+        self.service.retention.deliver_one.assert_called_once_with()
+        self.service.completions.deliver_one.assert_called_once_with()
+        self.service.account_reminders.deliver_one.assert_called_once_with()
+        self.service.release_retirement.tick.side_effect = None
+        self.service.notifications.reconcile.side_effect = self.service.retention.reconcile
+        self.service.completions.deliver_one.side_effect = None
+        self.run_cycle()
+        self.service.notifications.deliver_one.assert_called_once_with()
+        self.service.retention.deliver_pending.assert_called_once_with()
+
+
 @unittest.skipUnless(DSN, 'Use disposable PostgreSQL')
 class FinishedWorkspaceTests(unittest.TestCase):
     def setUp(self):

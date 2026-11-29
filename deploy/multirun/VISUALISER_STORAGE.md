@@ -101,7 +101,14 @@ persist for **five minutes** before it opens an incident, filtering temporary
 working spikes. A level resolves/re-arms after occupancy falls five percentage
 points below it. Resolved incidents can warn again on a later sustained crossing.
 
-Blocked preparation opens an immediate incident, held across short retry gaps to
+Once the first outstanding routine threshold qualifies, MultiRun collects other
+threshold advisories for ten minutes. The configured administrator receives one
+email listing each affected metric, its current measurements and the thresholds
+reached. A fresh storage check removes cleared advisories before sending. If all
+have cleared, the service suppresses the email.
+
+Blocked preparation and storage-check faults can alert the administrator immediately.
+A blocked preparation opens one incident, held across short retry gaps to
 avoid repeated mail. Summary dependency backpressure is included. Notices are
 deduplicated by metric and threshold in the existing database outbox. They go to
 the configured administrator, contain no user identities or scientific data, and

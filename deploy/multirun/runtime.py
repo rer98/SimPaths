@@ -54,21 +54,26 @@ def notification_cycle(service, capacity_monitor, origin, stop):
     capacity_ok, _ = checked('capacity observation', capacity_monitor.tick)
     # Notifications.reconcile also reconciles retention for newly failed jobs.
     problems_ok, _ = checked('problem and retention reconciliation', service.notifications.reconcile)
-    completions_ok, _ = checked('completion reconciliation', service.completions.reconcile)
+    completions_ok, full_event_page = checked('completion reconciliation', service.completions.reconcile)
     accounts_ok, _ = checked('account reconciliation', lambda: service.account_reminders.reconcile(timed=True))
     checked('release retirement', service.release_retirement.tick)
 
+    def pending(notifier):
+        # Earlier frontend versions provide only the standalone delivery method.
+        return getattr(notifier, 'deliver_pending', notifier.deliver_one)
+
     deliveries = []
     if problems_ok and capacity_ok:
-        deliveries.append(('problem delivery', service.notifications.deliver_one))
+        deliveries.append(('problem delivery', pending(service.notifications)))
     if problems_ok:
-        deliveries.append(('retention delivery', getattr(service.retention, 'deliver_pending', service.retention.deliver_one)))
+        deliveries.append(('retention delivery', pending(service.retention)))
     else:
         # A problem check may fail before retention is refreshed. Its standalone
         # delivery path can discover and recheck notices independently.
         deliveries.append(('retention delivery', service.retention.deliver_one))
     if completions_ok:
-        deliveries.append(('completion delivery', service.completions.deliver_one))
+        deliver = service.completions.deliver_one if full_event_page else pending(service.completions)
+        deliveries.append(('completion delivery', deliver))
     if accounts_ok:
         deliveries.append(('account delivery', service.account_reminders.deliver_one))
     if getattr(service, 'administration', None) is not None:

@@ -74,7 +74,9 @@ class NotificationCycleTests(unittest.TestCase):
         for group in (self.service.notifications, self.service.retention, self.service.completions,
                       self.service.account_reminders):
             group.deliver_one.return_value = False
-        self.service.retention.deliver_pending.return_value = False
+        for group in (self.service.notifications, self.service.retention, self.service.completions):
+            group.deliver_pending.return_value = False
+        self.service.completions.reconcile.return_value = False
         self.service.notifications.reconcile.side_effect = self.service.retention.reconcile
         self.capacity = Mock()
 
@@ -87,25 +89,43 @@ class NotificationCycleTests(unittest.TestCase):
         self.service.retention.reconcile.assert_called_once_with()
         self.service.retention.deliver_pending.assert_called_once_with()
         self.service.retention.deliver_one.assert_not_called()
+        for group in (self.service.notifications, self.service.completions):
+            group.reconcile.assert_called_once_with()
+            group.deliver_pending.assert_called_once_with()
+            group.deliver_one.assert_not_called()
         self.assertEqual(self.service.account_reminders.deliver_one.call_count, 5)
+
+    def test_full_completion_event_page_keeps_discovering_while_draining(self):
+        self.service.completions.reconcile.return_value = True
+        self.service.completions.deliver_one.side_effect = [True, False]
+        self.run_cycle()
+        self.assertEqual(self.service.completions.deliver_one.call_count, 2)
+        self.service.completions.deliver_pending.assert_not_called()
+
+    def test_earlier_notifiers_can_deliver_with_only_the_standalone_method(self):
+        for group in (self.service.notifications, self.service.completions):
+            del group.deliver_pending
+        self.run_cycle()
+        self.service.notifications.deliver_one.assert_called_once_with()
+        self.service.completions.deliver_one.assert_called_once_with()
 
     def test_failures_are_isolated_and_retried_next_cycle(self):
         self.service.release_retirement.tick.side_effect = RuntimeError('private context')
         self.service.notifications.reconcile.side_effect = ValueError('private context')
-        self.service.completions.deliver_one.side_effect = RuntimeError('private context')
+        self.service.completions.deliver_pending.side_effect = RuntimeError('private context')
         with patch('sys.stdout', new_callable=io.StringIO) as output:
             self.run_cycle()
         self.assertNotIn('private context', output.getvalue())
         self.assertIn('RuntimeError (release retirement)', output.getvalue())
-        self.service.notifications.deliver_one.assert_not_called()
+        self.service.notifications.deliver_pending.assert_not_called()
         self.service.retention.deliver_one.assert_called_once_with()
-        self.service.completions.deliver_one.assert_called_once_with()
+        self.service.completions.deliver_pending.assert_called_once_with()
         self.service.account_reminders.deliver_one.assert_called_once_with()
         self.service.release_retirement.tick.side_effect = None
         self.service.notifications.reconcile.side_effect = self.service.retention.reconcile
-        self.service.completions.deliver_one.side_effect = None
+        self.service.completions.deliver_pending.side_effect = None
         self.run_cycle()
-        self.service.notifications.deliver_one.assert_called_once_with()
+        self.service.notifications.deliver_pending.assert_called_once_with()
         self.service.retention.deliver_pending.assert_called_once_with()
 
 

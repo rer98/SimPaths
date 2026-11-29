@@ -157,6 +157,10 @@ Periodic performance records and their attachments go to `[notifications].admin_
 - The exporter has missed five minutes of status updates while archiving is enabled.
 - Three consecutive archive cycles fail, or a new batch or pending journal
   change is overdue by an hour beyond the configured packing interval.
+  A cycle can save a batch before a later collection step fails. For a cycle
+  failure the email names the operation and error class. Further archive
+  failures belong to the same incident until the exporter observes 30 minutes
+  of healthy cycles with no overdue work.
 - The journal reaches 85% of its row or byte allowance, the archive reaches 85%
   of its byte allowance, or the next batch will not fit. The usage alert rearms
   below 80%.

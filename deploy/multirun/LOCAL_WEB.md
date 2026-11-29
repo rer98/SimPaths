@@ -1099,15 +1099,19 @@ Expiry warnings are scheduled 96 hours before deletion, with a final reminder
 includes that user’s other uploads due for a warning in the next ten minutes.
 Final upload reminders are collected separately for ten minutes. Both emails
 list each filename and Storage reference under its UTC deletion time and link
-to Storage → Uploads. Renewed or removed files drop out before delivery. A
-correction to a previously announced deadline is sent individually. The second
-reminder neither extends retention nor shortens the first warning period.
+to Storage → Uploads. Renewed or removed files drop out before delivery.
+Both reminders use the same retention deadline.
 
 For prepared input datasets and configuration outputs, both deletion reminders
 go out when the earliest item is due and include items reaching that stage in
 the next ten minutes. Each user receives a dataset list or a separate output
 list for each experiment, including configurations added later. Each item has
 its own UTC deadline and reference. MultiRun rechecks the list before sending.
+
+Corrections to an announced deadline collect for ten minutes. Each owner gets a
+separate digest for uploads and prepared input datasets. Configuration output
+and failed-job recovery corrections each get a separate digest per experiment.
+Each item shows its latest deadline or postponed deletion status.
 
 The service collects initial job attention notices for
 ten minutes per owner and experiment. The email lists each configuration still
@@ -1196,8 +1200,9 @@ launcher's address. See JAS-mine-web `docs/batch-queue.md` for the delivery cont
 ### Optional storage-delay updates
 
 With real notification delivery configured, add `--storage-wait-emails` to enable
-one owner warning after six continuous hours waiting for server disk space and a
-follow-up when the configuration actually starts. `--storage-wait-hours 6` is the
+owner warnings after six continuous hours waiting for server disk space. MultiRun
+collects warnings for ten minutes per owner and experiment, including later
+additions. The email lists configurations that are still waiting. `--storage-wait-hours 6` is the
 default threshold; 1–720 whole hours are supported. The optional feature otherwise
 stays off. The existing administrator alert still uses five minutes.
 

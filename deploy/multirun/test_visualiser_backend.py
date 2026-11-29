@@ -22,6 +22,10 @@ from deploy._workflow import frontend_path
 from deploy.multirun.visualiser_backend import VisualiserBackend
 
 BUILD=os.environ.get('SIMPATHS_VISUALISER_TEST_BUILD')
+# Provide a year after the initial population and enough people in every run
+# for the overall mean and paired differences to be published.
+CHART_YEARS=(2019,2020)
+PEOPLE_PER_RUN=24
 
 
 class CalculationIdentityTests(unittest.TestCase):
@@ -63,7 +67,7 @@ def native_texts(value=10, *, category='White', regions=('UKI',), people_count=1
     return csv_text(people),csv_text(benefits)
 
 
-def sources(root, *, category='White', regions=('UKI',), alternatives=1, people_count=12, years=(2019,)):
+def sources(root, *, category='White', regions=('UKI',), alternatives=1, people_count=PEOPLE_PER_RUN, years=CHART_YEARS):
     result=[]
     groups=[('Baseline',0,'Baseline'),*[('Scenario',5*i,'Scenario' if alternatives==1 else 'Scenario_'+str(i))
                                       for i in range(1,alternatives+1)]]
@@ -161,7 +165,7 @@ class VisualiserBackendTests(unittest.TestCase):
                 and r['stratifier']=='Overall' and r['variable_value'] in ('Mean','Continuous Mean'))
             self.assertAlmostEqual(overall['mean_value'],expected)
             self.assertEqual(overall['n_runs'],3)
-            self.assertEqual(overall['total_sample'],36)
+            self.assertEqual(overall['total_sample'],3*PEOPLE_PER_RUN)
             if series['configuration']!='baseline':
                 self.assertEqual(overall['paired_n_runs'],3)
                 self.assertEqual(overall['paired_mean_delta'],expected-20)
@@ -184,7 +188,7 @@ class VisualiserBackendTests(unittest.TestCase):
         selected=sources(self.root)
         for index,run in enumerate(selected[1]['configuration']['runs']):
             item=next(f for f in selected[1]['files'] if f['name']==run['folder']+'/csv/Person.csv')
-            content=native_texts((index+1)*12)[0].encode()
+            content=native_texts((index+1)*12,people_count=PEOPLE_PER_RUN,years=CHART_YEARS)[0].encode()
             (self.root/item['path']).write_bytes(content)
             item.update(bytes=len(content),sha256=hashlib.sha256(content).hexdigest())
         published=self.backend.process(selected,self.work,self.command,lambda _:None)
@@ -198,8 +202,17 @@ class VisualiserBackendTests(unittest.TestCase):
         self.assertEqual(overall['paired_n_runs'],3)
         self.assertTrue({'wage_bin','income_bin','pyramid_bin'}<=
             {r['metric_type'] for r in published['rows']})
-        # Existing upstream suppression still hides pooled samples below 20.
-        self.assertTrue(all(r['mean_value'] is None for r in published['rows'] if r['total_sample']<20))
+
+    def test_small_samples_hide_the_overall_mean_and_its_interval(self):
+        selected=sources(self.root,people_count=6)
+        published=self.backend.process(selected,self.work,self.command,lambda _:None)
+        overall=next(row for row in published['rows'] if row['year']==2020 and row['scenario']=='baseline'
+            and row['variable']=='Mental Component Summary (MCS)' and row['stratifier']=='Overall'
+            and row['variable_value'] in ('Mean','Continuous Mean'))
+        self.assertEqual(overall['total_sample'],18)
+        for field in ('mean_value','lower_ci','upper_ci'):
+            self.assertIsNone(overall[field])
+        self.assertTrue(all(row['mean_value'] is None for row in published['rows'] if row['total_sample']<20))
 
     def test_older_verified_application_keeps_pair_support_without_offering_sets(self):
         legacy=self.root/'legacy-build'
@@ -238,7 +251,7 @@ class VisualiserBackendTests(unittest.TestCase):
                 and r['variable_value'] in ('Mean','Continuous Mean'))
             self.assertAlmostEqual(overall['mean_value'],mean)
             self.assertEqual(overall['n_runs'],3)
-            self.assertEqual(overall['total_sample'],36)
+            self.assertEqual(overall['total_sample'],3*PEOPLE_PER_RUN)
         # Unknown region text must still be blocked rather than becoming a
         # browser-visible label. The aliases are a fixed vocabulary, not a filter.
         with self.assertRaises(ValueError):
@@ -276,7 +289,7 @@ class VisualiserBackendTests(unittest.TestCase):
             text=self.backend.assets[name].decode()
             for blocked in ('<script','fonts.googleapis.com','fonts.gstatic.com','onerror='):
                 self.assertNotIn(blocked,text)
-            self.assertIn('/visualiser-assets/pmh_logo.png',text)
+            self.assertIn('href="/visualiser-assets/'+Path(name).stem+'.css"',text)
             self.assertIn('Return to SimPaths Online',text)
         self.assertNotIn('SimPaths_All_Aggregated_Outputs.csv',self.backend.assets)
         self.assertNotIn('build.json',self.backend.assets)

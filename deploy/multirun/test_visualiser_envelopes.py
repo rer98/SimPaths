@@ -23,17 +23,18 @@ class PublicationIdentityTests(unittest.TestCase):
             files={'runner.cjs':'a'*64,'calculation.cjs':'b'*64,'visualiser.js':'c'*64}),
             memory_mib=1792,node='v22.23.1',publication='own-and-public-preview-v1')
         self.v=Visualiser.__new__(Visualiser)
-        self.v.backend=SimpleNamespace(calculation_identity=VisualiserBackend.calculation_identity)
+        self.v.backend=SimpleNamespace(identity=self.identity,calculation_identity=VisualiserBackend.calculation_identity)
         self.v.publication_limits=LONG_LIMITS
-        self.v.identity=dict(self.identity,publication_limits=LONG_LIMITS.describe())
     def test_larger_delivery_budget_keeps_existing_default_publications_compatible(self):
         self.assertTrue(self.v._same_backend(self.identity))
-        self.assertEqual(self.v._calculation_identity(self.identity),self.v._calculation_identity(self.v.identity))
+        installed=self.v._publication_identity(self.v.backend)
+        self.assertEqual(installed['publication_limits'],LONG_LIMITS.describe())
+        self.assertEqual(self.v._calculation_identity(self.identity),self.v._calculation_identity(installed))
     def test_prior_nondefault_budget_is_compatible_when_current_budget_contains_it(self):
         earlier=dict(self.identity,publication_limits=AggregateLimits(32*1024**2,96*1024**2,80000,240000).describe())
         self.assertTrue(self.v._same_backend(earlier))
     def test_smaller_budget_does_not_authorise_a_larger_recorded_publication(self):
-        self.v.publication_limits=DEFAULT_LIMITS;self.v.identity=self.identity
+        self.v.publication_limits=DEFAULT_LIMITS
         self.assertFalse(self.v._same_backend(dict(self.identity,publication_limits=LONG_LIMITS.describe())))
     def test_calculation_runtime_and_scientific_identity_changes_are_still_rejected(self):
         for field in ('runner.cjs','calculation.cjs','node','memory_mib','publication'):

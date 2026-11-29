@@ -3,7 +3,7 @@ Long-horizon publications reuse pinned calculations and keep selected views boun
 Fictional annual summaries only: no scientific simulation or real user data.
 @author ross richardson
 """
-from contextlib import contextmanager
+from collections import Counter
 import hashlib
 import json
 import os
@@ -27,6 +27,12 @@ from jasmine_web.batch.policy import Resources
 
 BUILD=os.environ.get('SIMPATHS_VISUALISER_TEST_BUILD')
 FIXTURE=Path(__file__).parent/'visualiser/long_horizon_fixture.cjs'
+# The two earlier parseCore.js revisions publish the initial population year.
+# Identify the scientific source so a presentation-only rebuild keeps its expectation.
+INITIAL_YEAR_INCLUDED={
+    '5c8fa3e803dcc0bea78f1d6647cdb298fa8369d9df7788a9a37c5990bc4033a0',  # f6384fa6
+    'f68ef84dae92700eac8c423ec78fee9c306b90f00c5aece867b3a3ba34187994',  # e14ab818
+}
 
 
 @unittest.skipUnless(BUILD,'Use the qualified pinned test build')
@@ -59,7 +65,10 @@ class LongHorizonTests(unittest.TestCase):
             value=dict(rows=rows,notice=files.notice,comparison_available=files.comparison_available)
             with self.assertRaises(ValueError):validate_publication(value)
             self.assertIs(validate_publication(value,limits=LONG_LIMITS),value)
-            self.assertEqual(len(rows),fixture['rows'])
+            first_year=2019 if backend.manifest['source_hashes']['parseCore.js'] in INITIAL_YEAR_INCLUDED else 2020
+            expected_years=list(range(first_year,end+1))
+            self.assertEqual(Counter(row['year'] for row in rows),
+                             {year:fixture['annual_rows'] for year in expected_years})
             public=dict(format='simpaths.visualiser.v1',configurations=[dict(id='baseline',name='Reference',role='Baseline')],
                 seeds=[row['seed'] for row in fixture['metrics']],data=value)
             encoded=publication_bytes(public,limits=LONG_LIMITS)
@@ -72,7 +81,7 @@ class LongHorizonTests(unittest.TestCase):
             catalogue=json.loads((indexed/'index.json').read_bytes())['catalogue']
             self.assertEqual(catalogue['limits'],dict(response_bytes=VIEW_LIMIT,response_rows=VIEW_ROWS))
             mcs=next(variable for variable in catalogue['variables'] if variable['name']=='Mental Component Summary (MCS)')
-            self.assertEqual(mcs['years'][0],2019);self.assertEqual(mcs['years'][-1],end)
+            self.assertEqual(mcs['years'],expected_years)
             section=next(v for v in mcs['views'] if v['stratifier']=='Overall' and v['kind']=='levels')
             self.assertLess(section['bytes'],VIEW_LIMIT);self.assertLess(section['rows'],VIEW_ROWS)
             mean=next(row for row in rows if row['variable']=='Mental Component Summary (MCS)'

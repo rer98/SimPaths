@@ -75,6 +75,21 @@ within `cache_max_mib` or a subsequently approved live ceiling. Approval alone
 does not allocate disk or trigger immediate growth. The admitted limits persist
 in private `.storage-budget.json` and survive restart.
 
+During managed chart preparation, workers share a measurement of the cache.
+They refresh it after 30 seconds, or after one second when measured use plus
+pending summary writes and active writer allowances reaches 85% of the current
+budget. Admission and final publication take fresh measurements. Source access,
+helper deadlines and individual file limits continue to use their own checks.
+
+If a running chart measures use above the current allowance, it can draw on
+already approved growth. The executor checks outstanding commitments and
+credits the worker space already occupied by scratch and publication files.
+It can take a smaller growth step when that suffices to finish and fits the
+available disk. If the work still cannot fit, Results shows a storage wait.
+Completed seed summaries remain available for reuse. The task becomes eligible
+for automatic retry after 30 seconds, and its donated processor can be released
+once the helper group has stopped.
+
 Ordinary preparation checks the quota broker's remaining workspace promises,
 its filesystem reserve, extra configured service headroom and helper working
 space. A **total allowance increase** additionally leaves room for the entire

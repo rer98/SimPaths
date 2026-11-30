@@ -192,13 +192,13 @@ class VisualiserBackend:
             records=self.summary_cache.holds.load()
         return sorted({(r['owner'],r['experiment']) for r in records.values()})
 
-    def storage_snapshot(self,*,read_only=False):
+    def storage_snapshot(self,*,read_only=False,running=False):
         """Bounded numeric occupancy and missing-summary promises, without paths."""
         cache=self.summary_cache
         if cache is None:
             return dict(bytes=0,entries=0,maximum_bytes=0,maximum_entries=1,
                         promised_bytes=0,promised_entries=0,deferred=0)
-        with cache._lock('.cache.lock'):
+        with (cache.running_snapshot_lock() if running else cache._lock('.cache.lock')):
             entries=cache._entries(read_only=read_only);holds=cache.holds.load()
             promised,count,_=cache.holds.occupancy(holds,entries)
             return dict(bytes=sum(e[2] for e in entries),entries=len(entries),
@@ -209,6 +209,10 @@ class VisualiserBackend:
     def storage_readonly_snapshot(self):
         """Alert observations never remove interrupted files or update history."""
         return VisualiserBackend.storage_snapshot(self,read_only=True)
+
+    def running_storage_snapshot(self):
+        """An over-budget worker may already hold a source proof inside the summary cache."""
+        return VisualiserBackend.storage_snapshot(self,read_only=True,running=True)
 
     def check_summary_dependencies(self, selection):
         """Reject deferred comparisons before catalogue/source hash passes."""

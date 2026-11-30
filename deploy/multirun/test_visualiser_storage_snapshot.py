@@ -5,6 +5,7 @@ Fictional tiny files only; no calculation build, network, database or simulation
 @author ross richardson
 """
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -38,6 +39,15 @@ class StorageSnapshotTests(unittest.TestCase):
         self.assertEqual(result['deferred'],0)
         self.assertEqual(self.files(),before)
         self.assertEqual((self.cache.maximum_bytes,self.cache.maximum_entries),limits)
+
+    def test_running_check_reuses_own_source_lock_and_never_waits_for_another_worker(self):
+        expected=self.snapshot()
+        def running():return VisualiserBackend.running_storage_snapshot(self.backend)
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with self.cache._lock('.cache.lock'):
+                self.assertEqual(running(),expected)
+                with self.assertRaises(BlockingIOError):worker.submit(running).result(timeout=2)
+            self.assertEqual(worker.submit(running).result(timeout=2),expected)
 
     def test_incomplete_writer_directory_is_left_for_the_writer_to_clean(self):
         pending=self.cache.root/'.pending-fictional';pending.mkdir(mode=0o700)

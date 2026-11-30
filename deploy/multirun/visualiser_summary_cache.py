@@ -16,6 +16,7 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
 import time
 
 if __package__:
@@ -67,6 +68,7 @@ class SummaryCache:
         self.usage = CacheUsage(self.root)
         self.holds = SummaryHolds(self)
         self._read_budget = None
+        self._lock_owner = threading.local()
 
     def statistics(self):
         """Read cumulative numeric usage; the operator needs no raw-file access."""
@@ -144,14 +146,16 @@ class SummaryCache:
         return dict(seeds=len(keys))
 
     @contextmanager
-    def _lock(self, name, *, check=None):
+    def _lock(self, name, *, check=None, blocking=True):
         fd = os.open(self.root / name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                     or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077):
                 raise ValueError('Unsafe private summary lock')
-            if check is None:
+            if not blocking:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            elif check is None:
                 fcntl.flock(fd, fcntl.LOCK_EX)
             else:
                 while True:
@@ -161,9 +165,24 @@ class SummaryCache:
                         break
                     except BlockingIOError:
                         time.sleep(.05)
-            yield
+            if name=='.cache.lock':
+                self._lock_owner.cache=True
+            try:
+                yield
+            finally:
+                if name=='.cache.lock':
+                    self._lock_owner.cache=False
         finally:
             os.close(fd)
+
+    @contextmanager
+    def running_snapshot_lock(self):
+        """Read numeric commitments during a worker checkpoint, including a held source proof."""
+        if getattr(self._lock_owner,'cache',False):
+            yield
+        else:
+            with self._lock('.cache.lock',blocking=False):
+                yield
 
     @contextmanager
     def entry(self, identity, *, check=None, checkpoint=None):

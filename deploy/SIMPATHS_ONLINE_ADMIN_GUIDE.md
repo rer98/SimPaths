@@ -5,7 +5,7 @@ Practical administration of SimPaths Online SingleRun and MultiRun.
 
 # SimPaths Online: administrator guide
 
-Ross Richardson · 29 November 2026
+Ross Richardson · 1 December 2026
 
 This guide explains how to administer SimPaths Online, manage account permissions
 and perform everyday checks. Scientific outputs are still experimental. The
@@ -14,6 +14,7 @@ data needs separate host-security and disclosure-control acceptance.
 
 The user workflow is described in the [User Guide](SIMPATHS_ONLINE_USER_GUIDE.md).
 Use the [maintainer guide](MAINTAINER_GUIDE.md) for software and model releases.
+When responsibility changes, use the [administrator handover checklist](#administrator-handover-checklist).
 The detailed runbooks linked below remain the reference for recovery and capacity
 changes. Examples use fictional email addresses; substitute the exact approved
 address and dataset ID.
@@ -266,6 +267,29 @@ the current capture stage, whether an external destination is configured and
 the configured minimum free space. Backup file occupancy is separate from this
 completion status: a large or growing file does not prove a verified recovery
 copy. Unavailable status needs the private operator check described below.
+
+### External website monitoring
+
+HetrixTools checks the two public HTTPS services from outside the Contabo VPS.
+It can email the administrator even if the VPS or its mail service is down.
+The free **SimPaths** account has two active website monitors, both assigned to
+**Default Contact** as of 1 December 2026. Open the [Uptime Monitors dashboard](https://hetrixtools.com/dashboard/uptime-monitors/).
+
+- **MultiRun public website** checks `GET https://13.140.163.1/healthz`. A healthy
+  frontend reaches the private executor and returns HTTP 200 with `ready` set to `true`.
+- **SingleRun public website** checks `GET https://13.140.163.1:8443/health`. Its web
+  application returns HTTP 200 with `status` and `python` both set to `ok`.
+
+A **DOWN** email names the affected monitor. Check its incident details and the
+public endpoint. If both services are down, also check the shared VPS and HTTPS
+proxy. An **UP** email confirms the external check has recovered. MultiRun also
+has a certificate-expiry warning set to two days. If it arrives, check certificate
+renewal and the expiry date served at the public address.
+
+The monitoring owner must sign in to the free dashboard at least once every
+90 days. Set a recurring reminder with time to spare. Alert recipients are set
+in the contact list assigned to each monitor. [Free-plan login requirement](https://hetrixtools.com/pricing/uptime-monitor/)
+and [contact list settings](https://docs.hetrixtools.com/how-do-contact-lists-work/).
 
 ### Monitoring and email
 
@@ -646,3 +670,51 @@ status/journal evidence. Check whether an update, backup, expiry or capacity ale
 explains it. Avoid repeated submissions, broad Docker pruning, manual SQL fixes
 and deleting files behind the retention system. Ask the maintainer to review the
 evidence before performing a destructive recovery.
+
+<a name="administrator-handover-checklist"></a>
+
+## 9. Administrator handover checklist
+
+The outgoing and incoming administrators should work through this list together.
+Keep the project account addresses, credential locations, outstanding actions and
+dated confirmations in the private handover record.
+
+- [ ] **Hosting and releases.** Confirm who owns Contabo billing, renewals and support.
+  Have the incoming operator test their own SSH and sudo access, repository access
+  and access to the current release and rollback records.
+- [ ] **Application administration.** Test separate administrator sign-ins to MultiRun
+  and SingleRun. Check the MultiRun administrator list, performance-record recipient,
+  and contacts for host-capacity and backup warnings. Review the sender and SMTP
+  provider access with the operator. [Email setup](EMAIL_SETUP.md).
+- [ ] **Backups and recovery.** Locate the latest verified backup, the restore
+  instructions and the separately held decryption key. Confirm who can retrieve
+  and restore the backup and who will respond to a missed backup. [Backup runbook](multirun/BACKUP.md).
+- [ ] **External uptime alerts.** Transfer the account and prove delivery using
+  the steps below. Assign the free-account login reminder to the incoming administrator.
+- [ ] **Sign-off.** Record the incoming owners, date and any open items privately.
+  Once access and delivery are confirmed, remove outgoing credentials and personal
+  recipients that are no longer required.
+
+### Transfer the HetrixTools account and alerts
+
+1. Open **Uptime Monitors** and check the contact list assigned to both public
+   website monitors. Open **Contact Lists → Default Contact** and check its actual
+   recipients. The account email controls account correspondence. Each monitor's
+   assigned list controls its alerts. [HetrixTools contact lists](https://docs.hetrixtools.com/how-do-contact-lists-work/).
+2. Choose one of the two email routes in the private handover record.
+   To keep the project Duck Address, open **DuckDuckGo Email Protection Settings →
+   Account** and change its forwarding destination to the incoming administrator's
+   inbox. Confirm delivery of a message sent to the alias. This redirects other mail
+   using the same forwarding destination too. Verify that **Default Contact** uses
+   the alias. [DuckDuckGo forwarding settings](https://duckduckgo.com/duckduckgo-help-pages/email-protection/troubleshooting/how-do-i-change-my-forwarding-address).
+3. Alternatively, change the email in **HetrixTools → Account Settings → Account**,
+   verify the new address from its inbox, and update **Default Contact** to deliver
+   to it. With either route, have the incoming administrator sign in independently
+   and take control of the password, any second factor and account recovery.
+   [HetrixTools account settings](https://docs.hetrixtools.com/account-settings/).
+4. Create a temporary website monitor using the MultiRun health URL and the same
+   contact list. Set its required keyword to a string absent from the response.
+   Wait for the incoming administrator to receive **DOWN**, then restore a matching
+   keyword and wait for **UP**. Delete the temporary monitor after both emails
+   arrive. Confirm both production monitors are active and record the test date
+   and recipient privately.

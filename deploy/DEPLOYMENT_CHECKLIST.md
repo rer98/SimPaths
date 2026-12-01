@@ -42,6 +42,9 @@ neither this first installation nor a later version freeze ends maintenance.
 
 ### Email provider and administrator inbox
 
+For a change of operator, use the [administrator handover checklist](SIMPATHS_ONLINE_ADMIN_GUIDE.md#administrator-handover-checklist),
+including the external website monitors and a delivery test with the incoming administrator.
+
 The [email setup guide](EMAIL_SETUP.md) records the agreed initial Brevo Free
 account, dedicated `SimPaths Online` SMTP key, sending/admin address and separate
 notification/export/backup controls. The populated private configuration is saved

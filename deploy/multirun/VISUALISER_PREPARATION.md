@@ -1499,6 +1499,21 @@ The scheduling implementation has these explicit bounds:
   The separate `multirun_visualiser_discovery` record gives
   the duration of each historical check and the number of requests it handled,
   including requests for results already in the cache.
+  The same switch enables `multirun_storage_notice` when a storage notice
+  check needs a fresh measurement. Times are in microseconds.
+  A routine check measures summary commitments, filesystem headroom and cache
+  usage before acquiring the shared Visualiser lock. During quiet periods it
+  can reuse a recent writer byte count. It takes a fresh reading when tracking
+  pressure or verifying recovery. The executor allows one notice measurement
+  at a time. If another operation updates the budget or records a refusal during
+  the check, the executor discards the older sample. Pre-email verification
+  takes a fresh measurement under the lock.
+  `measure_usage` times the measurement, `storage_notices_wait` times the
+  subsequent lock wait for a routine check, and `mutex_held` includes the
+  alert update (`update_alert_state`). For pre-email checks and older backends
+  that only provide a writable summary reader, `mutex_held` also includes
+  `measure_usage`. Checks served from the 30-second snapshot emit no timing
+  record.
   `failed_stages` lists each stage through which an exception propagated.
   A single failure can appear at several nesting levels. Resource decisions
   count candidates considered. One candidate can lack both memory and CPU.

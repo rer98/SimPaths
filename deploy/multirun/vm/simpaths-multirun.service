@@ -16,7 +16,8 @@ SupplementaryGroups=simpaths-rpc
 WorkingDirectory=/opt/simpaths-online/SimPaths
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStartPre=/opt/simpaths-online/venv/bin/python -m deploy.multirun.vm_frontend preflight --config /etc/simpaths-online/public.toml
+TimeoutStartSec=infinity
+ExecStartPre=/opt/simpaths-online/venv/bin/python -m deploy.multirun.vm_frontend wait-ready --config /etc/simpaths-online/public.toml
 ExecStart=/opt/simpaths-online/venv/bin/python -m deploy.multirun.vm_frontend serve --config /etc/simpaths-online/public.toml
 Restart=always
 RestartSec=10

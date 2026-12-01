@@ -94,8 +94,14 @@ executor UID, state paths, installed image IDs and frozen release records.
 
 Install both unit templates and the public configuration. The private executor
 starts first; it runs existing storage/image/quota/database preflight and obtains
-the original worker/maintenance fences. The public frontend then connects to the
-private service and serves the existing browser routes.
+the original worker/maintenance fences. During startup the public unit stays
+in `activating (start-pre)` until the authenticated executor health check returns
+`ready=true`. If the socket is unavailable or the executor is recovering, it
+checks again after five seconds within the same systemd start attempt. Once
+ready, the frontend starts serving the browser routes automatically. The public
+service journal records the reason for the wait and when the executor is ready.
+Installation and peer-identity errors still fail startup. The installer's
+`vm_frontend preflight` command checks readiness and capabilities once per invocation.
 
 ```bash
 sudo systemd-analyze verify /etc/systemd/system/simpaths-executor.service \

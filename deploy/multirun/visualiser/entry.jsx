@@ -201,7 +201,6 @@ function Page({selection=null,receipt=null,onChoose=()=>{}}){
   const openingOnline=onlineKey&&mode==='online'&&!catalogue;
   const controls=<>
     <p className="vm-source-help">{experiment?'Scenarios appear as their charts become ready. Scenarios you hide stay hidden. Paired differences appear when the baseline comparison is ready.':'View your selected online results, or select a local parent folder with a Baseline folder and one folder for each alternative scenario.'}</p>
-    {onlineKey&&mode!=='online'&&<button className="vm-source-button" onClick={vm}>View Online Results</button>}
     {mode==='online'&&selection&&receipt&&!experimentStatus?.configurations.some(c=>c.charts==='incompatible'||c.comparison==='incompatible')&&!experimentComplete(experimentStatus)&&<p role="status">
       Your chart preparation continues if you leave this page.
       {receipt.email&&' We’ll email you when your selection is ready.'}
@@ -220,10 +219,13 @@ function Page({selection=null,receipt=null,onChoose=()=>{}}){
           c.comparison==='processing'?' · Preparing baseline comparison':' · Baseline comparison not yet ready')}</li>)}</ul>}
     </details>}
     {mode==='online'&&!experimentComplete(experimentStatus)&&updateNotice&&<p className="vm-source-help" role="status">{updateNotice}</p>}
-    {experiment&&mode==='online'&&<button className="vm-source-button" onClick={onChoose}>Change configurations</button>}
-    {mode==='online'&&catalogue&&<a className="vm-source-button" href={experiment?client.current.archiveURL:'/api/visualiser/'+key+'/archive'} target="_blank" rel="noopener">Download comparison data</a>}
-    <button className="vm-source-button" onClick={savedComparison} disabled={processing}>Open saved comparison</button>
-    <button className="vm-source-button" onClick={localFiles} disabled={processing}>Visualise Locally Saved Data</button>
+    <div className="vm-source-actions">
+      {onlineKey&&mode!=='online'&&<button className="vm-source-button" onClick={vm}>View Online Results</button>}
+      {experiment&&mode==='online'&&<button className="vm-source-button" onClick={onChoose}>Change configurations</button>}
+      {mode==='online'&&catalogue&&<a className="vm-source-button" href={experiment?client.current.archiveURL:'/api/visualiser/'+key+'/archive'} target="_blank" rel="noopener">Download comparison data</a>}
+      <button className="vm-source-button" onClick={savedComparison} disabled={processing}>Open saved comparison</button>
+      <button className="vm-source-button" onClick={localFiles} disabled={processing}>Visualise Locally Saved Data</button>
+    </div>
     <p className="vm-source-help">To reopen a downloaded comparison, extract its ZIP and select the folder containing manifest.json. All available variables and selected scenarios are included in the download.</p>
     {mode==='online'&&connectionIssue&&<p className="vm-source-message" role="status">{connectionIssue.message} <button className="vm-source-button" onClick={()=>retryOnline()} disabled={processing}>Retry connection</button></p>}
     {mode==='online'&&onlineKey&&<details className="vm-troubleshooting"><summary>Troubleshooting</summary>

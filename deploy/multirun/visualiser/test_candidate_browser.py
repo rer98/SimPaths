@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, parse_qs
 
 ORIGIN='https://visualiser.test'
 KEY='a'*64
+EXPERIMENT='00000000-0000-4000-8000-000000000001'
 PUBLICATION='b'*64
 VARIABLE='Mental Component Summary (MCS)'
 CONFIGS=[dict(id='base',role='Baseline',name='Reference',key='baseline'),
@@ -31,6 +32,36 @@ def row(identifier,year):
         paired_upper_ci=None if baseline else 6,paired_n_runs=0 if baseline else 3)
 
 
+def check_connect_layout(page):
+    from playwright.sync_api import expect
+    actions=page.locator('.vm-source-actions')
+    buttons=actions.locator(':scope > *')
+    expect(buttons).to_have_text(['Change configurations','Download comparison data',
+                                  'Open saved comparison','Visualise Locally Saved Data'])
+    heading=page.get_by_role('heading',name='Connect data',exact=True)
+    for width,height in [(1440,900),(1024,768),(844,390),(568,320),(390,844),(320,568)]:
+        page.set_viewport_size(dict(width=width,height=height))
+        page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+        boxes=[button.bounding_box() for button in buttons.all()]
+        group=actions.bounding_box()
+        edges=heading.evaluate('''h => {
+            const card=h.parentElement.parentElement.parentElement, css=getComputedStyle(card), rect=card.getBoundingClientRect();
+            return [rect.left+card.clientLeft+parseFloat(css.paddingLeft),
+                    rect.left+card.clientLeft+card.clientWidth-parseFloat(css.paddingRight)];
+        }''')
+        assert abs(group['x']-edges[0])<1 and abs(group['x']+group['width']-edges[1])<1, (width,group,edges)
+        assert all(b['height']>=44 and abs(b['width']-boxes[0]['width'])<1 for b in boxes), (width,boxes)
+        if width>height:
+            assert all(b['y']==boxes[0]['y'] for b in boxes), (width,boxes)
+            assert all(left['x']+left['width']<right['x'] for left,right in zip(boxes,boxes[1:])), (width,boxes)
+            last=boxes[-1]
+            assert abs(last['x']+last['width']-group['x']-group['width'])<1, (width,boxes)
+        else:
+            assert all(abs(b['width']-group['width'])<1 for b in boxes), (width,boxes)
+            assert all(a['y']+a['height']<b['y'] for a,b in zip(boxes,boxes[1:])), (width,boxes)
+    print('Connect data layout passed at laptop, tablet, landscape phone and portrait phone widths.',flush=True)
+
+
 def check(build):
     from playwright.sync_api import sync_playwright, expect
     issues=[]
@@ -40,7 +71,7 @@ def check(build):
     def serve(route):
         url=urlsplit(route.request.url)
         if url.netloc=='visualiser.test':
-            if url.path=='/visualiser/'+KEY:
+            if url.path in ('/visualiser/'+KEY,'/visualiser/experiment/'+EXPERIMENT):
                 return route.fulfill(path=build/'index.html',content_type='text/html')
             if url.path.startswith('/visualiser-assets/'):
                 name=url.path.removeprefix('/visualiser-assets/')
@@ -64,9 +95,16 @@ def check(build):
             if url.path=='/api/visualiser/'+KEY+'/recalculate':
                 assert route.request.method=='POST' and route.request.headers['x-csrf-token']=='fixture'
                 return route.fulfill(json={'state':'pending'})
+            if url.path=='/api/visualiser-experiments/'+EXPERIMENT:
+                status=[dict(id=f'00000000-0000-4000-8000-{i+2:012d}',configuration=c['id'],name=c['name'],
+                             charts='ready',state='succeeded',comparison='ready' if i else 'not_applicable')
+                        for i,c in enumerate(CONFIGS)]
+                return route.fulfill(json=dict(format='simpaths.visualiser.experiment.v1',experiment=EXPERIMENT,
+                    url='/visualiser/experiment/'+EXPERIMENT,configurations=status,ready=len(status),total=len(status),
+                    publication=PUBLICATION,pending=False,retryable=False,catalogue=CATALOGUE))
             if url.path=='/api/visualiser/'+KEY+'/catalogue':
                 return route.fulfill(json=(dict(CATALOGUE,calculator_revision=revision) if revision else CATALOGUE))
-            if url.path=='/api/visualiser/'+KEY+'/view':
+            if url.path in ('/api/visualiser/'+KEY+'/view','/api/visualiser-experiments/'+EXPERIMENT+'/view'):
                 p=parse_qs(url.query)
                 selected=p['configuration']
                 return route.fulfill(json=dict(format='simpaths.visualiser.view.v1',publication=PUBLICATION,
@@ -82,6 +120,9 @@ def check(build):
             page=browser.new_page(viewport=dict(width=1440,height=900))
             page.route('**/*',serve)
             page.on('pageerror',lambda exc:issues.append(str(exc)))
+            page.goto(ORIGIN+'/visualiser/experiment/'+EXPERIMENT)
+            check_connect_layout(page)
+            page.set_viewport_size(dict(width=1440,height=900))
             page.goto(ORIGIN+'/visualiser/'+KEY)
             expect(page.get_by_role('tab',name='Visualiser',exact=True)).to_have_attribute('aria-selected','true')
             page.get_by_role('button',name=re.compile(r'^Health\s*▼$')).click()

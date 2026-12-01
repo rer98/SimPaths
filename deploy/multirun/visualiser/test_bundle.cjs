@@ -22,11 +22,12 @@ async function waitFor(check){
 }
 const manifest=JSON.parse(fs.readFileSync(path.join(build,'build.json'),'utf8'));
 const editions=manifest.historical_editions ?? (manifest.historical?[manifest.historical]:[]);
-for(const edition of editions)for(const included of [true,false]){
-  test('an experiment opens directly in the '+edition.revision.slice(0,8)+' reader with a '+(included?'combined':'separate')+' catalogue',async()=>{
+for(const edition of [null,...editions])for(const included of [true,false]){
+  test('an experiment opens directly in the '+(edition?edition.revision.slice(0,8):'current')+' reader with a '+(included?'combined':'separate')+' catalogue',async()=>{
     const {fixture}=await import('./portable_fixture.mjs');
     const experiment='00000000-0000-4000-8000-000000000001',url='/visualiser/experiment/'+experiment;
-    const catalogue={...fixture().catalogue,calculator_revision:edition.revision};
+    const catalogue=fixture().catalogue;
+    if(edition)catalogue.calculator_revision=edition.revision;
     const dom=new JSDOM(fs.readFileSync(path.join(build,'index.html'),'utf8'),{
       url:'https://localhost'+url,runScripts:'outside-only',pretendToBeVisual:true});
     try{
@@ -57,7 +58,10 @@ for(const edition of editions)for(const included of [true,false]){
       assert.ok(doc.querySelector('main.vm-opening [role="status"]'));
       assert.equal(doc.querySelector('[role="tab"],.folder-structure-help,.vm-folder-help'),null);
       allowOpening();
-      await waitFor(()=>doc.querySelector('.vm-calculation-notice')&&doc.body.textContent.includes('Policy A'));
+      await waitFor(()=>doc.querySelector('a[href$="/archive"]')&&doc.body.textContent.includes('Policy A'));
+      assert.equal(!!doc.querySelector('.vm-calculation-notice'),!!edition);
+      assert.deepEqual([...doc.querySelector('.vm-source-actions').children].map(el=>el.textContent),
+        ['Change configurations','Download comparison data','Open saved comparison','Visualise Locally Saved Data']);
       assert.equal(doc.querySelector('.vm-opening'),null);
       assert.equal(reads.length,expectedReads);
     }finally{dom.window.close();}

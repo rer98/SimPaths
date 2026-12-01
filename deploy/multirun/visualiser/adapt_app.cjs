@@ -9,6 +9,17 @@ function adaptApp(source) {
     'AggregateDataPanel', 'sourceRef.current != null', 'dataSource.navigation']) {
     if (!source.includes(anchor)) throw Error('Review changed aggregate data-source interface: '+anchor);
   }
+  // Give the hosted action row the width of the card, with "Data shown" below it.
+  source=source.replace('const stackConnect = windowWidth < 800;',
+    'const stackConnect = hasDataSource || windowWidth < 800;');
+  // The oldest reader puts the entire card inside a fixed 300px sidebar.
+  const card=source.indexOf('{/* Connect Data Card */}');
+  if(card!==-1){
+    const workspace=source.indexOf('{/* Workspace Operations */}');
+    const variables=source.indexOf('{/* Explore Variables Card */}',card);
+    if(workspace<0||workspace>=card||variables<0)throw Error('Review changed Connect Data sidebar layout');
+    source=source.slice(0,workspace)+source.slice(card,variables)+source.slice(workspace,card)+source.slice(variables);
+  }
   // Newer PR sources own the shared, accessible help. Keep it intact instead
   // of generating another version; retain the old path for pinned old builds.
   if(source.includes('import FolderStructureHelp from "./FolderStructureHelp";')){

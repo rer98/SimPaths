@@ -69,7 +69,8 @@ test('the build guard requires the reviewed source interface and maps only local
 test('shared PR guidance is reused and an incompatible shared interface fails closed',()=>{
   const {adaptDashboard}=require('./adapt_app.cjs');
   if(input.includes('import FolderStructureHelp from "./FolderStructureHelp";')){
-    assert.equal(adapted,input.replaceAll('/interpreting-results.html','/Interpreting-results.html'));
+    const help=/import FolderStructureHelp from "\.\/FolderStructureHelp";|<FolderStructureHelp \/>/g;
+    assert.deepEqual(adapted.match(help),input.match(help));
     assert.throws(()=>adaptApp(input.replace('<FolderStructureHelp />','')));
   }
   const dashboard=fs.readFileSync(path.join(source,'src/DashboardSection.js'),'utf8');

@@ -61,6 +61,14 @@ forgetting markers and causing repeated deletion/regeneration. Revocation or
 explicit regeneration can retire a marker. Administrators can see entry/marker
 pressure separately.
 
+If either the user's or the pool's publication entry limit is reached, the
+private executor saves the specific chart or baseline comparison that is
+waiting. View Results shows the wait. When retirement or eviction releases
+an entry, the executor retries the affected requests and checks the current
+source permissions, selected work and capacity before admitting each result.
+It also rechecks saved waits on startup. Periodic discovery can still
+recover older work for which no individual request was recorded.
+
 ## Shared allowance and physical headroom
 
 There is no 50:50 partition. `summary_cache_mib` is the initial summary ceiling

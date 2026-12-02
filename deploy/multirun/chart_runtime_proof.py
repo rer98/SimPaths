@@ -31,6 +31,7 @@ SOURCES = {
         'deploy/multirun/local_web.py', 'deploy/multirun/runtime.py'),
     'JAS-mine-web': ('jasmine_web/batch/visualiser.py', 'jasmine_web/batch/visualiser_preparation.py',
         'jasmine_web/batch/visualiser_handover.py', 'jasmine_web/batch/visualiser_experiments.py',
+        'jasmine_web/batch/visualiser_entry_waits.py',
         'jasmine_web/batch/visualiser_sources.py', 'jasmine_web/batch/visualiser_storage.py',
         'jasmine_web/batch/visualiser_summary_retention.py', 'jasmine_web/batch/preparation_commands.py',
         'jasmine_web/batch/processing_scope.py', 'jasmine_web/batch/results.py',

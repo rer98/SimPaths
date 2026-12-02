@@ -138,6 +138,9 @@ async def private_processors(service, stop):
                     name='multirun-private-visualiser'+('-'+str(slot) if slot else ''),daemon=True)
                  for slot in range(getattr(service.visualiser,'max_workers',1))]
                 if hasattr(service,'visualiser') else [])
+    if processors and hasattr(service.visualiser, 'entry_waits'):
+        processors.append(threading.Thread(target=service.visualiser.entry_waits.run,
+            name='multirun-publication-entry-retry', daemon=True))
     if processors and getattr(service.visualiser,'handover_enabled',False):
         processors.append(threading.Thread(target=handovers,name='multirun-private-handovers',daemon=True))
     try:

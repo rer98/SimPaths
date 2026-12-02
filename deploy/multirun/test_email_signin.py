@@ -33,7 +33,7 @@ class EmailTemplateTests(unittest.TestCase):
         plain=message.get_body(preferencelist=('plain',)).get_content()
         html=message.get_body(preferencelist=('html',)).get_content()
         for body in (plain,html):
-            for text in (self.url,'123456','10 minutes','original browser','either','unusable'):
+            for text in (self.url,'123456','15 minutes','original browser','either','unusable'):
                 self.assertIn(text,body)
         self.assertIn('href="'+self.url+'"',html)
         self.assertIn('Sign in to MultiRun',html)
@@ -41,7 +41,8 @@ class EmailTemplateTests(unittest.TestCase):
     def test_user_code_only_sender_remains_plain_text(self):
         asyncio.run(verification_mail('alice@example.org','123456'))
         ordinary=self.send.call_args.args[0]
-        self.assertFalse(ordinary.is_multipart());self.assertIn('123456',ordinary.get_content())
+        self.assertFalse(ordinary.is_multipart())
+        self.assertIn('123456. It expires in 15 minutes.',ordinary.get_content())
 
     def test_administrator_code_ends_the_line_and_only_the_digits_are_bold(self):
         asyncio.run(administrator_verification_mail('admin@example.org','012345'))

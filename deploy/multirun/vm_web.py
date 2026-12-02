@@ -57,7 +57,7 @@ async def verification_mail(email, code, sign_in_url=None):
     message['From'] = email_address(os.environ['SMTP_FROM_EMAIL'])
     message['To'] = email_address(email)
     message['Subject'] = 'Your SimPaths Online sign-in code'
-    message.set_content(f'Your sign-in code is {code}. It expires in 10 minutes.\n'
+    message.set_content(f'Your sign-in code is {code}. It expires in 15 minutes.\n'
                         'If you did not request this code, ignore this message.\n')
     if sign_in_url is not None:
         _check_sign_in_url(sign_in_url, '/sign-in')
@@ -66,7 +66,7 @@ async def verification_mail(email, code, sign_in_url=None):
             f'Or enter this sign-in code in your original browser: {code}\n\n'
             'The link opens automatically in the browser where you requested this email. '
             'In a different browser, request a new email there or use this code in the original browser.\n'
-            'The link and code expire after 10 minutes. Using either makes the other unusable.\n'
+            'The link and code expire after 15 minutes. Using either makes the other unusable.\n'
             'If you did not request this email, ignore it and do not share the link or code.\n')
         message.add_alternative('<!doctype html><html lang="en"><body>'
             '<h1>Sign in to MultiRun</h1><p><a href="'+escape(sign_in_url,quote=True)+'" '
@@ -75,7 +75,7 @@ async def verification_mail(email, code, sign_in_url=None):
             '<p>Or enter this code in your original browser: <strong>'+code+'</strong></p>'
             '<p>The link signs you in automatically in the browser where you requested this email. '
             'If it opens in another browser, request a new email there or use the code in the original browser.</p>'
-            '<p>The link and code expire after 10 minutes. Using either makes the other unusable.</p>'
+            '<p>The link and code expire after 15 minutes. Using either makes the other unusable.</p>'
             '<p>If you did not request this email, ignore it and do not share the link or code.</p>'
             '</body></html>',subtype='html')
     # Access.issue runs this coroutine in the existing HTTP thread pool.

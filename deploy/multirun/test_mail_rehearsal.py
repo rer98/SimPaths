@@ -198,7 +198,7 @@ class MessageTests(unittest.TestCase):
         value = message(); del value['Message-ID']
         with self.assertRaises(AssertionError): check_message(value, self.origin)
         value.replace_header('Subject', 'Your SimPaths Online sign-in code')
-        value.set_content('Your sign-in code is 123456. It expires in 10 minutes.\n')
+        value.set_content('Your sign-in code is 123456. It expires in 15 minutes.\n')
         check_message(value, self.origin)
         value.set_content('Your sign-in code is 123456.\n')
         with self.assertRaises(AssertionError): check_message(value, self.origin)

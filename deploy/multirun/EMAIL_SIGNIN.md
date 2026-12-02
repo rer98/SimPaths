@@ -9,7 +9,8 @@ code in the same email. The link signs in automatically in the browser that
 requested the message. A different browser explains how to request its own email
 or use the code in the original browser. Approval is still required.
 
-Both credentials expire with the original ten-minute challenge. Successful use
+Ordinary user codes and links expire 15 minutes after the original request is issued.
+Credentials issued with the previous ten-minute deadline keep that deadline. Successful use
 of either consumes their shared nonce in PostgreSQL, including across concurrent
 requests and service restarts. Existing send limits, code-attempt limits, account
 revocation, session lifetime, ownership checks and CSRF checks remain in force.

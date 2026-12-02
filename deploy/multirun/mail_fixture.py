@@ -49,7 +49,7 @@ def check_message(message, origin, *, forbidden=()):
         if not re.fullmatch(re.escape(origin)+r'/(?:results/[a-f0-9-]{36}|storage/uploads)?', link):
             raise AssertionError('Email link is not a controlled authenticated route')
     if message['Subject'] == 'Your SimPaths Online sign-in code':
-        if not re.search(r'Your sign-in code is [0-9]{6}\. It expires in 10 minutes\.', body):
+        if not re.search(r'Your sign-in code is [0-9]{6}\. It expires in 15 minutes\.', body):
             raise AssertionError('Sign-in message missing its code or lifetime')
     elif not re.fullmatch(r'<multirun-[a-f0-9-]{36}@example\.org>', message.get('Message-ID', '')):
         raise AssertionError('Outbox message does not have its stable identifier')

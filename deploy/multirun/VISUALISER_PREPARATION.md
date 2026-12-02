@@ -1472,7 +1472,10 @@ The scheduling implementation has these explicit bounds:
   Routine file retirement also runs during sustained admissions.
 - A separate worker checks older successful configurations for missing Visualiser
   results. It starts with the dispatcher and waits 60 seconds after each batch.
-  Its saved cursor survives restarts. New completions and current chart requests
+  It groups up to 64 jobs by experiment. If it pauses partway through a batch,
+  it saves the remaining job IDs and rechecks their eligibility on its next pass,
+  including after an executor restart. It then continues from the end of the
+  original batch. New completions and current chart requests
   still receive attention before each model admission.
 - The private executor journal records `multirun_admission` with elapsed
   milliseconds, decision counts and failed stages in normal operation.

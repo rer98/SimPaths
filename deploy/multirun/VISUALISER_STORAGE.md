@@ -137,7 +137,7 @@ working spikes. A level resolves/re-arms after occupancy falls five percentage
 points below it. Resolved incidents can warn again on a later sustained crossing.
 
 Once the first outstanding routine threshold qualifies, MultiRun collects other
-threshold advisories for ten minutes. The configured administrator receives one
+threshold advisories for one hour. The configured administrator receives one
 email listing each affected metric, its current measurements and the thresholds
 reached. A fresh storage check removes cleared advisories before sending. If all
 have cleared, the service suppresses the email.

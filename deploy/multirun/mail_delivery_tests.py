@@ -188,13 +188,14 @@ class MailDeliveryTests(unittest.TestCase):
         self.assertFalse(any(m['Message-ID'] == old_id for m in self.messages(f.retention.origin)))
         f.tick(3); self.drain(f)
         delivered = [m for m in self.messages(f.retention.origin) if key in plain_body(m)]
-        # An attempted old message may have reached a remote inbox despite a
-        # lost acknowledgement. Renewal therefore issues an update immediately,
-        # then the new deadline receives its own ordinary four-day warning.
+        # The attempted warning may have reached the inbox. The hourly
+        # correction and the new deadline's four-day warning both apply.
         self.assertEqual(len(delivered), 2)
         self.assertIn('updated deletion notice', delivered[0]['Subject'])
         self.assertIn('scheduled data deletion', delivered[1]['Subject'])
-        f.sql('UPDATE uploads SET last_used_at=%s WHERE id=%s', (f.now, key)); f.tick(); self.drain(f)
+        f.sql('UPDATE uploads SET last_used_at=%s WHERE id=%s', (f.now, key)); f.tick()
+        f.now += timedelta(hours=1)
+        self.drain(f)
         delivered = [m for m in self.messages(f.retention.origin) if key in plain_body(m)]
         self.assertEqual(len(delivered), 3)
         self.assertIn('updated deletion notice', delivered[-1]['Subject'])
@@ -208,7 +209,7 @@ class MailDeliveryTests(unittest.TestCase):
         failed, _ = f.r.finish(outcome='model')
         f.tick(); self.drain(f)
         self.assertFalse(any(failed.job_id in plain_body(m) for m in self.messages(f.retention.origin)))
-        f.now += timedelta(minutes=10)
+        f.now += timedelta(hours=1)
         self.drain(f)
         self.assertIsNone(f.record('output', first.attempt_id)['expires_at'])
         notices = [m for m in self.messages(f.retention.origin) if failed.job_id in plain_body(m)]
@@ -235,7 +236,7 @@ class MailDeliveryTests(unittest.TestCase):
             "UPDATE jobs SET state='blocked' WHERE experiment_id=%s RETURNING id",(experiment,))]
             for experiment in experiments}
         f.tick()
-        f.now += timedelta(minutes=10)
+        f.now += timedelta(hours=1)
         self.drain(f)
         for stage,days in (('four-day recovery warning',3.1),('final 24-hour recovery reminder',3)):
             with self.subTest(stage=stage):
@@ -261,7 +262,7 @@ class MailDeliveryTests(unittest.TestCase):
         f.retire(enabled=True); self.drain(f)
         self.assertGreaterEqual(f.record('upload', key)['expires_at'], f.now+NOTICE)
         f.tick(3.1)
-        f.now += timedelta(minutes=10)
+        f.now += timedelta(hours=1)
         self.drain(f)
         f.tick(1); f.retire()
         self.assertFalse((f.s.datasets.root/key).exists())

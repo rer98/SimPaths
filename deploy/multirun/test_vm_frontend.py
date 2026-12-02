@@ -53,7 +53,9 @@ class FrontendStartupTests(unittest.TestCase):
         # then appears before the executor's workers and database are ready.
         attempts = [FileNotFoundError()] * 65 + [ConnectionRefusedError(),
                     RPCRemoteError(503, 'unavailable'), {'ready': False}, {'ready': True}]
-        self.rpc.side_effect = attempts + [{'visualiser': False, 'monitoring': False}, {'ready': True}]
+        replies = [{'ready': True, 'worker_status': 'Retrying a scheduler lock.'},
+                   ConnectionRefusedError(), {'ready': False}, {'ready': True}]
+        self.rpc.side_effect = attempts + [{'visualiser': False, 'monitoring': False}, *replies]
         # The peer is scripted, so execute its health call in-process too.
         with patch('uvicorn.run') as serve, patch('starlette.concurrency.run_in_threadpool',
                                                   side_effect=lambda fn: fn()):
@@ -69,12 +71,14 @@ class FrontendStartupTests(unittest.TestCase):
                 async with app.router.lifespan_context(app), httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=app), base_url='https://multirun.example.org'
                 ) as browser:
-                    return await browser.get('/healthz')
+                    return [await browser.get('/healthz') for _ in replies]
 
-            health = asyncio.run(get_health())
-            self.assertEqual((health.status_code, health.json()), (200, {'ready': True}))
+            probes = asyncio.run(get_health())
+            self.assertEqual([(r.status_code, r.json()) for r in probes],
+                             [(200, {'ready': True}), (503, {'ready': False}),
+                              (503, {'ready': False}), (200, {'ready': True})])
         operations = [entry.args[1] for entry in self.rpc.call_args_list]
-        self.assertEqual(operations, ['health'] * len(attempts) + ['metadata', 'health'])
+        self.assertEqual(operations, ['health'] * len(attempts) + ['metadata'] + ['health'] * len(replies))
         self.assertEqual(self.rpc.call_args_list[0].args[0].timeout, vm_frontend.PROBE_TIMEOUT_SECONDS)
         self.assertGreater(self.rpc.call_args_list[-1].args[0].timeout, vm_frontend.PROBE_TIMEOUT_SECONDS)
 

@@ -987,11 +987,17 @@ sudo systemctl enable --now simpaths-multirun.service
 sudo systemctl status simpaths-executor.service simpaths-multirun.service
 ```
 
-`/healthz` returns only `{"ready":true}`/`{"ready":false}` and 200/503. Readiness
-requires a working database connection and a successful dispatcher cycle; it does
-not expose credentials or queue entries. Monitor its external URL, systemd status,
+`/healthz` returns `{"ready":true}` or `{"ready":false}` with status 200 or 503.
+Startup requires a successful dispatcher pass. After startup, each probe checks
+the public frontend's connection to the private executor and a database read.
+A PostgreSQL lock wait (55P03) appears in the dispatcher journal and dashboard.
+Other dispatcher failures still make the probe return 503 until recovery.
+Monitor its external URL, systemd status,
 free space on both filesystems, SMTP failures, storage waits and pending cleanup.
-A fatal dispatcher failure terminates the private executor so systemd can restart it.
+A fatal dispatcher failure queues an operator notice and terminates the private
+executor so systemd can restart it. With notification delivery and `admin_email`
+configured, a separate notice reports ten minutes of observations of the same
+eligible waiting job with sufficient reserved-pool capacity and no dispatch progress.
 Temporary database/dispatch outages retain jobs/reservations and retry recovery.
 Bound journald retention and Docker logs; alert operators rather than pruning data.
 

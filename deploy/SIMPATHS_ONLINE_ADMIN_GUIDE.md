@@ -277,6 +277,8 @@ The free **SimPaths** account has two active website monitors, both assigned to
 
 - **MultiRun public website** checks `GET https://13.140.163.1/healthz`. A healthy
   frontend reaches the private executor and returns HTTP 200 with `ready` set to `true`.
+  The check includes a database read. After startup, a temporary dispatcher
+  database lock appears as a scheduler warning in My Jobs.
 - **SingleRun public website** checks `GET https://13.140.163.1:8443/health`. Its web
   application returns HTTP 200 with `status` and `python` both set to `ok`.
 
@@ -285,6 +287,14 @@ public endpoint. If both services are down, also check the shared VPS and HTTPS
 proxy. An **UP** email confirms the external check has recovered. MultiRun also
 has a certificate-expiry warning set to two days. If it arrives, check certificate
 renewal and the expiry date served at the public address.
+
+MultiRun also emails the configured operator address if the simulation dispatcher
+stops unexpectedly. A separate **MultiRun: simulation dispatch needs attention**
+email means the same queued job had eligible work and available capacity in
+repeated observations spanning ten minutes without dispatch progress. Check
+`journalctl --utc -u simpaths-executor.service` around the notice time for the
+last successful admission and any repeated errors. These notices use the existing
+MultiRun mail settings and work with detailed performance monitoring switched off.
 
 The monitoring owner must sign in to the free dashboard at least once every
 90 days. Set a recurring reminder with time to spare. Alert recipients are set

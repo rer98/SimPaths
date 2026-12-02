@@ -41,6 +41,86 @@ from jasmine_web.batch.worker import AdmissionTiming, Worker
 DISPATCH_HOUSEKEEPING_SECONDS = 60
 
 
+class DispatcherHealth:
+    """Keep website readiness independent of brief lock waits after startup."""
+    sample_seconds = 60
+    stall_seconds = 600
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.web = (False, 'Dispatcher is starting.')
+        self.lock = threading.Lock()
+        self.last_progress = clock()
+        self.checked = None
+        self.waiting = None
+        self.since = None
+        self.confirmed = False
+        self.unknown = False
+
+    def progress(self):
+        with self.lock:
+            self.last_progress = self.clock()
+            self.waiting = self.since = None
+            self.confirmed = self.unknown = False
+
+    def failed(self, error):
+        if getattr(error, 'sqlstate', None) == '55P03':
+            self.web = (self.web[0], 'The scheduler is retrying a database lock. Submitted jobs remain recorded.')
+        else:
+            self.web = (False, 'The service is recovering. Your submitted jobs remain recorded.')
+
+    def readiness(self, queue, stop):
+        can_serve, message = self.web
+        if can_serve and not stop.is_set():
+            try:
+                with queue._connection() as connection:
+                    connection.execute('SELECT 1')
+            except Exception:
+                return dict(ready=False, worker_status='The service is recovering. Your submitted jobs remain recorded.')
+            can_serve, message = self.web
+        return dict(ready=can_serve and not stop.is_set(), worker_status=message)
+
+    def observe(self, queue):
+        """Only check demand when dispatch has gone quiet. Never take the pool write lock."""
+        now = self.clock()
+        with self.lock:
+            progress = self.last_progress
+            if now - progress < self.sample_seconds or (
+                    self.checked is not None and now - self.checked < self.sample_seconds):
+                return
+            if self.checked is not None and now - self.checked > 3 * self.sample_seconds:
+                self.since = None
+                self.unknown = True
+            self.checked = now
+        try:
+            candidate = queue.waiting_candidate(require_capacity=True)
+        except Exception:
+            with self.lock:
+                if self.last_progress == progress:
+                    self.since = None
+                    self.unknown = True
+            raise
+        with self.lock:
+            if self.last_progress != progress:
+                return
+            self.unknown = False
+            if candidate != self.waiting:
+                self.waiting = candidate
+                self.since = None
+                self.confirmed = False
+            if candidate is not None:
+                if self.since is None:
+                    self.since = self.clock()
+                elif self.checked - self.since >= self.stall_seconds:
+                    self.confirmed = True
+
+    def stalled(self):
+        with self.lock:
+            if self.unknown or (self.waiting is not None and self.clock() - self.checked > 3 * self.sample_seconds):
+                return None  # Keep the existing incident until a fresh observation.
+            return self.confirmed
+
+
 def notification_cycle(service, capacity_monitor, origin, stop):
     """Refresh each queue and deliver its notices without blocking unrelated mail."""
     def checked(stage, operation):
@@ -51,6 +131,9 @@ def notification_cycle(service, capacity_monitor, origin, stop):
             print(f'Notification checks waiting for recovery: {type(error).__name__} ({stage})', flush=True)
             return False, None
 
+    health = getattr(service, 'dispatcher_health', None)
+    if health is not None and service.notifications.sender and service.notifications.admin_email:
+        checked('dispatcher observation', lambda: health.observe(service.queue))
     capacity_ok, _ = checked('capacity observation', capacity_monitor.tick)
     # Notifications.reconcile also reconciles retention for newly failed jobs.
     problems_ok, _ = checked('problem and retention reconciliation', service.notifications.reconcile)
@@ -272,8 +355,7 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
     storage_budget=storage_controller(args,q,state)
     if getattr(args,'storage_mode','shared')=='filesystem' and not storage_budget.tick(force=True):
         raise ValueError('Filesystem storage admission is unavailable')
-    health={'message':'Dispatcher is starting.'}
-    fatal=threading.Event()
+    health = DispatcherHealth()
     def dispatch():
         try:
             def retire_finished_work(*, include_retention=False):
@@ -333,13 +415,18 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                     timing.decisions['update_pause'] += 1
                     return False
             scheduler=getattr(service,'preparation_scheduler',None)
+            def claimed(lease):
+                health.progress()
+                if scheduler is not None:
+                    scheduler.claimed(lease)
+
             worker=Worker(q,executor,adapter,'local-browser-worker' if local_codes else 'vm-browser-worker',
                           before_claim=before_claim,
                           cpu_hold=scheduler.cpu_hold if scheduler else None,
                           admission_guard=(lambda:scheduler.guard) if scheduler else None,
                           admission_check=(lambda:scheduler.admit(worker, decisions=timing.decisions,
                                                                   defer_model_cpu=True)) if scheduler else None,
-                          after_claim=scheduler.claimed if scheduler else None,
+                          after_claim=claimed,
                           completion_handover=service.visualiser.completion_handover if scheduler else None,
                           validation_scope=getattr(service,'validation_scope',None),
                           validation_timeout_seconds=getattr(args,'validation_timeout_seconds',10800),
@@ -357,6 +444,8 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                     try:
                         with timing.stage('poll_running'):
                             completed = worker.tick(claim_new=False)
+                        if completed:
+                            health.progress()
                         if completed or worker.leases:
                             next_housekeeping = 0
                         if service.stops_ready.is_set():
@@ -370,12 +459,14 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                             worker.admit_ready(max_claims=None, timing=timing, follow_running_only=True,
                                                stop_requested=stop.is_set)
                         else:
-                            worker.tick(max_claims=32)
-                        health['message']=''
+                            if worker.tick(max_claims=32):
+                                health.progress()
+                        health.web = (True, '')
+                        if timing.decisions.keys() & {'no_eligible_candidate', 'update_pause'}:
+                            health.progress()
                     except Exception as error:
                         timing.decisions['dispatcher_error'] += 1
-                        health['message']=('The dispatcher is waiting for recovery. Submitted jobs remain recorded; check the server terminal.'
-                            if local_codes else 'The service is recovering. Your submitted jobs remain recorded.')
+                        health.failed(error)
                         # Database/connection exceptions can carry credentials.
                         print('Worker waiting for recovery: '+type(error).__name__,flush=True)
                         delay = 6
@@ -389,11 +480,13 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                     if not stop.is_set():
                         service.stops_ready.wait(delay)
         except Exception as error:
-            health['message']=('The dispatcher stopped. Submitted jobs remain recorded; check the server terminal and restart.'
-                if local_codes else 'The service is restarting. Your submitted jobs remain recorded.')
+            health.web = (False, 'The dispatcher stopped. Submitted jobs remain recorded.')
             print('Worker stopped: '+type(error).__name__+'. Check that another worker is not running.',flush=True)
+            try:
+                service.notifications.dispatcher_stopped()
+            except Exception as notice_error:
+                print('Dispatcher stop notification unavailable: '+type(notice_error).__name__, flush=True)
             if terminate_on_dispatch_failure:
-                fatal.set()
                 os.kill(os.getpid(),signal.SIGTERM)
     @asynccontextmanager
     async def lifespan(app):
@@ -633,6 +726,7 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             docker_root=docker_storage_root if getattr(args,'storage_mode','shared')=='filesystem' else None)
         service.administration.account_storage_reader=service.access.account_storage_reader
         service.administration.backup_running_reader=lambda:backup_running(seconds=2)
+    service.dispatcher_health = health
     service.notifications=Notifications(service,admin_email=args.admin_email,
         sender=smtp_sender(os.environ['SMTP_FROM_EMAIL']) if args.notification_emails else None,
         storage_wait_emails=getattr(args,'storage_wait_emails',False),
@@ -662,39 +756,22 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
         visualiser_handover=getattr(args,'visualiser_handover',False),
         growth_memory_mib=getattr(args,'growth_memory_mib',0)))
     def ready():
-        result={'ready':False,'worker_status':health['message']}
-        if health['message'] or fatal.is_set():
-            return result
-        try:
-            with q._connection() as connection:
-                connection.execute('SELECT 1')
-        except Exception:
-            result['worker_status']='The service is recovering. Your submitted jobs remain recorded.'
-            return result
-        result['ready']=True
-        return result
+        return health.readiness(q, stop)
     if private_service:
         from types import SimpleNamespace
         return SimpleNamespace(service=service,lifespan=lifespan,ready=ready,
-                               worker_status=lambda:health['message'])
+                               worker_status=lambda:health.web[1])
     from jasmine_web.batch.browser import create_app
     from .vm_frontend import FOOTER, SITE
     app=create_app(service,origin=origin,local_codes=local_codes,
-                   lifespan=lifespan,worker_status=lambda:health['message'],
+                   lifespan=lifespan,worker_status=lambda:health.web[1],
                    site=SITE,footer_links=FOOTER)
     from starlette.responses import JSONResponse
     from starlette.routing import Route
     from starlette.concurrency import run_in_threadpool
     async def healthz(request):
-        def database_ready():
-            with q._connection() as c:
-                c.execute('SELECT 1')
-        ready=not health['message'] and not fatal.is_set()
-        try:
-            await run_in_threadpool(database_ready)
-        except Exception:
-            ready=False
-        return JSONResponse({'ready':ready},status_code=200 if ready else 503)
+        status = await run_in_threadpool(ready)
+        return JSONResponse({'ready':status['ready']},status_code=200 if status['ready'] else 503)
     app.router.routes.append(Route('/healthz',healthz,methods=['GET']))
     app.state.submissions=service
     return app

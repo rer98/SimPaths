@@ -4,7 +4,7 @@ Disposable PostgreSQL proof of the actual VM application with a fictional execut
 Checks HTTPS access, worker completion/restart, health and operator pool changes.
 @author ross richardson
 """
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import io
 import json
 import os
@@ -127,6 +127,79 @@ class NotificationCycleTests(unittest.TestCase):
         self.run_cycle()
         self.service.notifications.deliver_pending.assert_called_once_with()
         self.service.retention.deliver_pending.assert_called_once_with()
+
+
+class DispatcherHealthTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.health = runtime.DispatcherHealth(clock=lambda: self.now)
+        self.queue = Mock()
+        self.queue.waiting_candidate.return_value = 'job-a'
+        self.busy = type('LockNotAvailable', (Exception,), {'sqlstate': '55P03'})()
+
+    def sample(self, seconds=60):
+        self.now += seconds
+        self.health.observe(self.queue)
+        return self.health.stalled()
+
+    def test_startup_unexpected_failure_and_database_outage_still_fail_closed(self):
+        stop = Event()
+        db = Mock()
+        self.queue._connection.return_value = nullcontext(db)
+        def ready():
+            return self.health.readiness(self.queue, stop)['ready']
+        self.health.failed(self.busy)
+        self.assertFalse(ready())
+        self.queue._connection.assert_not_called()
+        self.health.web = (True, '')
+        self.health.failed(self.busy)
+        self.assertTrue(ready())
+        db.execute.assert_called_once_with('SELECT 1')
+        db.execute.side_effect = RuntimeError('private diagnostics')
+        self.assertFalse(ready())
+        db.execute.side_effect = None
+        self.health.failed(RuntimeError())
+        self.health.failed(self.busy)
+        self.assertFalse(ready())
+        self.health.web = (True, '')
+        stop.set()
+        self.assertFalse(ready())
+
+    def test_only_sustained_observed_demand_warns_and_real_progress_rearms(self):
+        self.assertFalse(self.sample(25))
+        self.queue.waiting_candidate.assert_not_called()
+        self.assertFalse(self.sample(35))
+        self.assertFalse(self.sample(5))
+        self.queue.waiting_candidate.assert_called_once_with(require_capacity=True)
+        self.queue.waiting_candidate.return_value = None
+        self.assertFalse(self.sample())
+        self.queue.waiting_candidate.return_value = 'job-b'
+        for _ in range(10):
+            self.assertFalse(self.sample())
+        self.assertTrue(self.sample())
+        self.health.progress()
+        self.assertFalse(self.health.stalled())
+        self.assertFalse(self.sample())
+        def claim_during_observation(**kwargs):
+            self.health.progress()
+            return 'job-b'
+        self.queue.waiting_candidate.side_effect = claim_during_observation
+        self.assertFalse(self.sample())
+        self.assertIsNone(self.health.waiting)
+
+    def test_uncertain_read_does_not_confirm_or_rearm_an_incident(self):
+        for _ in range(11):
+            self.sample()
+        self.assertTrue(self.health.stalled())
+        self.queue.waiting_candidate.side_effect = RuntimeError()
+        with self.assertRaises(RuntimeError):
+            self.sample()
+        self.assertIsNone(self.health.stalled())
+        self.queue.waiting_candidate.side_effect = None
+        self.assertTrue(self.sample())
+        self.queue.waiting_candidate.return_value = 'job-b'
+        self.assertFalse(self.sample())
+        self.assertFalse(self.sample(600))  # A gap cannot establish ten minutes of continuous demand.
 
 
 @unittest.skipUnless(DSN, 'Use disposable PostgreSQL')
@@ -798,6 +871,23 @@ class VMRuntimeTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.json(), dict(ready=False))
                 self.assertNotIn('PRIVATE_DSN_SECRET', response.text)
+
+    def test_dispatch_lock_after_start_keeps_website_ready_with_scheduler_warning(self):
+        busy = Event()
+        original = runtime.Worker.tick
+        def tick(worker, **kwargs):
+            if busy.is_set():
+                raise type('LockNotAvailable', (Exception,), {'sqlstate': '55P03'})()
+            return original(worker, **kwargs)
+        with patch.object(runtime.Worker, 'tick', tick), TestClient(self.app(), base_url=self.origin) as client:
+            self.sign_in(client)
+            until(lambda: client.get('/healthz').status_code == 200)
+            busy.set()
+            until(lambda: 'database lock' in client.get('/api/dashboard').json()['worker_status'])
+            response = client.get('/healthz')
+            self.assertEqual((response.status_code, response.json()), (200, {'ready': True}))
+            busy.clear()
+            until(lambda: client.get('/api/dashboard').json()['worker_status'] == '')
 
     def test_fatal_dispatcher_requests_supervisor_restart(self):
         class FailedWorker:

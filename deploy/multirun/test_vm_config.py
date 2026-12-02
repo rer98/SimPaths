@@ -72,6 +72,14 @@ class VMConfigTests(unittest.TestCase):
         self.path.write_text(text or self.text)
         return load_config(self.path)
 
+    def test_per_account_publication_byte_policy_and_older_configuration(self):
+        self.assertEqual(self.config().visualiser_per_owner_publication_mib, 0)
+        explicit = self.text.replace('[visualiser]', '[visualiser]\nper_owner_publication_mib = 20480')
+        self.assertEqual(self.config(explicit).visualiser_per_owner_publication_mib, 20480)
+        for value in ('-1', 'true', '131073'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.config(explicit.replace('per_owner_publication_mib = 20480', 'per_owner_publication_mib = '+value))
+
     def test_queue_timing_defaults_and_bounds(self):
         defaults = self.config()
         self.assertEqual((defaults.lease_seconds, defaults.retry_delay_seconds), (60,30))

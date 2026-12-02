@@ -127,7 +127,9 @@ warning_seconds = 300
 filesystem_headroom_mib = 16384
 cache_hours = 720
 max_entries = 512
-per_owner_entries = 256
+# Account publication storage in MiB. Zero uses half the current cache budget.
+# Ready chart files, indexes and sections are charged at their actual size.
+per_owner_publication_mib = 0
 artifact_mib = 96
 comparison_mib = 256
 rows_per_series = 200000

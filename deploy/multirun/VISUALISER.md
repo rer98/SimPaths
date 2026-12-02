@@ -215,8 +215,8 @@ Changing only this allowance preserves compatible cached summaries and charts;
 a retry reuses completed seed summaries rather than rerunning simulations.
 
 Private intermediate metrics are processed one run at a time, never sent to HTTP,
-and removed on success/failure. The cache is bounded to 256 MiB, 64 selections and
-10 per owner. Single/pair publications are bounded to 16 MiB and 50,000 aggregate
+and removed on success/failure. The development cache allows 256 MiB and 64 selections
+across all users, with a default publication allowance of 128 MiB per account. Single/pair publications are bounded to 16 MiB and 50,000 aggregate
 rows. Comparison sets are bounded to 64 MiB including metadata, 50,000 rows per
 configuration and 200,000 rows in total; the same fixed aggregate fields and
 finite-value checks apply. A set may exceed these bounds before the selection

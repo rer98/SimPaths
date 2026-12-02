@@ -42,7 +42,7 @@ enables it; editing that template does not change an installed service.
    pending donations do not block the update drain.
 
 Each task retains its existing processing deadline. Continuation is also bounded
-by the configured per-owner entry limit, so newly submitted additions cannot
+by the legacy `per_owner_entries` setting, so newly submitted additions cannot
 extend one admission forever. The shared CPU/RAM/disk admission checks still apply.
 The configured one/two independent slots apply to later requests and unfunded
 preparation, in addition to simulation-funded groups. There is no fixed global

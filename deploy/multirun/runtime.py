@@ -601,6 +601,7 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             max_entries=getattr(args,'visualiser_max_entries',64),
             retain_completed_summaries=getattr(args,'visualiser_retain_completed_summaries',True),
             per_owner_entries=getattr(args,'visualiser_per_owner_entries',256) if automatic else 10,
+            per_owner_publication_bytes=(getattr(args,'visualiser_per_owner_publication_mib',0) * 1024**2 or None),
             per_owner_summary_configurations=getattr(args,'visualiser_per_owner_summary_configurations',2048),
             publication_limits=limits,storage_policy=storage_policy,
             compact_summaries=getattr(args,'visualiser_compact_summaries',False),pipeline_storage=pipeline)

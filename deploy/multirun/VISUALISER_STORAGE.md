@@ -17,8 +17,20 @@ Before admitting preparation, the policy applies normal expiry, checks the
 shared budget and physical capacity, attempts approved growth, then reclaims
 eligible finished publications/chart files only to fund a refused chart-preparation
 admission. A full filesystem alone does not trigger publication eviction. Otherwise preparation
-waits and retries; simulations are not rerun. Entry limits can also defer new
-preparation even when bytes are available.
+waits and retries; simulations are not rerun. Each account can use half the effective Visualiser cache for published results by default
+(20 GiB with a 40 GiB cache). Set `visualiser.per_owner_publication_mib` to a positive
+MiB value to choose a fixed allowance within the shared budget. Zero selects the default.
+
+The account is charged for each ready chart or baseline comparison's published file,
+index and sections. A selection that references existing comparisons shares their charge.
+Queued work can proceed with free space in the account. Workers check the exact byte
+total before publication. A result that exceeds the remaining space waits until its
+measured size fits. Deletion, expiry and eviction release the charge. Existing publications
+are included and remain readable if an account already exceeds its allowance.
+
+The shared `max_entries` ceiling bounds publication metadata across all accounts.
+Temporary workspace and retained summaries have separate controls. Existing settings
+files containing `per_owner_entries` remain valid.
 
 - A finished publication becomes eligible after **seven days (168 hours) without authorised
   user use**, starting at its ready time if never opened. The oldest eligible
@@ -61,10 +73,10 @@ forgetting markers and causing repeated deletion/regeneration. Revocation or
 explicit regeneration can retire a marker. Administrators can see entry/marker
 pressure separately.
 
-If either the user's or the pool's publication entry limit is reached, the
+If an account has filled its byte allowance or the pool has filled its publication list, the
 private executor saves the specific chart or baseline comparison that is
 waiting. View Results shows the wait. When retirement or eviction releases
-an entry, the executor retries the affected requests and checks the current
+capacity, the executor retries the affected requests and checks the current
 source permissions, selected work and capacity before admitting each result.
 It also rechecks saved waits on startup. Periodic discovery can still
 recover older work for which no individual request was recorded.

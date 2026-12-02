@@ -50,7 +50,7 @@ or chart retention deadline.
 The VM configuration now accepts `summary_cache_entries` (default 16,384, maximum
 32,768) and `per_owner_summary_configurations` (default 2,048, maximum 8,192).
 The former counts **seeds**, the latter configurations. They are separate from
-the detailed publication and per-owner chart limits. A 1,024-configuration
+the shared publication entry ceiling and the per-account publication byte allowance. A 1,024-configuration
 experiment with ten repetitions needs 10,240 seed slots.
 
 Two previously measured 52-year per-seed summary files are about 32 MB each.

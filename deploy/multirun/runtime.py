@@ -699,6 +699,13 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             publication_limits=limits,storage_policy=storage_policy,
             compact_summaries=getattr(args,'visualiser_compact_summaries',False),pipeline_storage=pipeline)
         service.visualiser.performance=trace
+        if (quotas is not None and storage_policy and getattr(args,'visualiser_handover',False)
+                and quotas.root.stat().st_dev==service.visualiser.root.stat().st_dev
+                and quotas.ready().get('chart_workspace_transfer') is True):
+            from jasmine_web.batch.workspace_quota import ChartWorkspaces
+            transfers=ChartWorkspaces(quotas,service.visualiser)
+            service.visualiser.chart_workspaces=transfers
+            quotas.chart_workspaces=transfers
         if getattr(service,'administration',None) is not None:
             from .visualiser_editions import calculator_usage, installed_reference
             service.administration.visualiser_reference_reader = lambda name, expected: installed_reference(

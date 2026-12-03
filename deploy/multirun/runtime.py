@@ -432,8 +432,15 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                           validation_timeout_seconds=getattr(args,'validation_timeout_seconds',10800),
                           stops_ready=service.stops_ready)
             from jasmine_web.batch.idle_interactive_cpu import RecallListener
-            recall=(RecallListener(q,lambda:worker.rebalance_cpu(reserve_cpu_millis=0,allow_queued=False))
-                    if getattr(args,'lend_idle_interactive_cpu',False) else nullcontext())
+            chart_loans = getattr(getattr(service,'visualiser',None),'chart_cpu_loans',None)
+            def recall_cpu():
+                try:
+                    models_ready = worker.rebalance_cpu(reserve_cpu_millis=0,allow_queued=False)
+                finally:
+                    charts_ready = chart_loans.recall() if chart_loans is not None else True
+                return models_ready and charts_ready
+            recall=(RecallListener(q,recall_cpu)
+                    if chart_loans is not None or getattr(args,'lend_idle_interactive_cpu',False) else nullcontext())
             discovery = scheduler.historical_discovery() if scheduler is not None else nullcontext()
             with worker.open(), recall, discovery:
                 last_idle = None
@@ -706,6 +713,13 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             transfers=ChartWorkspaces(quotas,service.visualiser)
             service.visualiser.chart_workspaces=transfers
             quotas.chart_workspaces=transfers
+        if scoped and service.visualiser.handover_enabled:
+            from jasmine_web.batch.handover_cpu import ChartCPULoans
+            funded = getattr(service.visualiser,'chart_workspaces',None) is not None
+            prefix = service.visualiser.handover_prefix
+            # A change of workspace policy may leave a parked donation to recover.
+            if funded or any(row.get('chart_cpu_floor') for row in q.processing_handovers(prefix)):
+                service.visualiser.chart_cpu_loans = ChartCPULoans(q,prefix,lend=funded)
         if getattr(service,'administration',None) is not None:
             from .visualiser_editions import calculator_usage, installed_reference
             service.administration.visualiser_reference_reader = lambda name, expected: installed_reference(

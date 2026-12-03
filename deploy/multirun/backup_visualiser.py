@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 
 from .artifacts import ArtifactError
@@ -38,6 +39,38 @@ def capture_lock(path,*,seconds=30):
                     raise VisualiserBackupBusy('Waiting for Visualiser maintenance') from None
                 time.sleep(min(0.05,remaining))
         yield
+
+
+def _log_maintenance_lock(event, **timing):
+    record = dict(event=event, at_us=time.time_ns() // 1000, **timing)
+    try:
+        print('multirun_backup_visualiser_lock', json.dumps(record), file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass  # Diagnostics must not interrupt a backup if its journal stream closes.
+
+
+@contextmanager
+def _maintenance_lock(state, path):
+    from jasmine_web.batch.performance_review import read_control
+    try:
+        trace = read_control(state)['enabled']
+    except (OSError, ValueError, TypeError, KeyError):
+        trace = False
+    if not trace:
+        with capture_lock(path):
+            yield
+        return
+
+    started = time.monotonic_ns()
+    acquired = None
+    try:
+        with capture_lock(path):
+            acquired = time.monotonic_ns()
+            _log_maintenance_lock('acquired', wait_us=(acquired - started) // 1000)
+            yield
+    finally:
+        if acquired is not None:
+            _log_maintenance_lock('released', held_us=(time.monotonic_ns() - acquired) // 1000)
 
 
 def inventory(root):
@@ -134,7 +167,7 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
         return result
     if root.is_symlink():raise ArtifactError('Linked Visualiser storage')
     with ExitStack() as guards:
-        guards.enter_context(capture_lock(root/'maintenance.lock'))
+        guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
         keys=set();records={}
         # Ready publication reads keep working: backup takes shared reader locks.
         for path in sorted(root.iterdir()):

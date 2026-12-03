@@ -156,6 +156,55 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         with lock(self.cache/self.key/'job.lock',shared=True):
             self.assertEqual(self.capture()['publications'],1)
 
+    def test_lock_timing_follows_performance_review_and_covers_failed_capture(self):
+        from jasmine_web.batch.performance_review import set_control
+        journal = io.StringIO()
+        with redirect_stderr(journal):
+            self.capture()
+        self.assertEqual(journal.getvalue(), '')
+        set_control(self.state, True)
+        (self.cache/self.key/'published.json').write_bytes(b'corrupt')
+        with redirect_stderr(journal), self.assertRaises(ArtifactError):
+            self.capture()
+        rows = [json.loads(line.removeprefix('multirun_backup_visualiser_lock '))
+                for line in journal.getvalue().splitlines()]
+        self.assertEqual([r['event'] for r in rows], ['acquired', 'released'])
+        self.assertLessEqual(rows[0]['at_us'], rows[1]['at_us'])
+        self.assertGreaterEqual(rows[0]['wait_us'], 0)
+        self.assertGreater(rows[1]['held_us'], 0)
+        with lock(self.cache/'maintenance.lock'):
+            pass
+
+    def test_lock_timing_does_not_report_acquisition_on_timeout(self):
+        from jasmine_web.batch.backup_guard import VisualiserBackupBusy
+        from jasmine_web.batch.performance_review import set_control
+        set_control(self.state, True)
+        journal = io.StringIO()
+        original = archive.capture_lock
+        with (redirect_stderr(journal), lock(self.cache/'maintenance.lock'),
+              patch.object(archive, 'capture_lock', lambda path: original(path, seconds=0)),
+              self.assertRaises(VisualiserBackupBusy)):
+            self.capture()
+        self.assertEqual(journal.getvalue(), '')
+
+    def test_streaming_reads_run_between_acquisition_and_release_messages(self):
+        from jasmine_web.batch.performance_review import set_control
+        set_control(self.state, True)
+        path = self.cache/'maintenance.lock'
+        events = []
+        def log(event, **timing):
+            if event == 'released':
+                with lock(path):
+                    pass
+            events.append(event)
+        def copy(root, destination, keys):
+            with self.assertRaises(BlockingIOError), lock(path):
+                pass
+            events.append('copy')
+        with patch.object(archive, '_log_maintenance_lock', side_effect=log):
+            archive.capture(self.state, self.target, stream=SimpleNamespace(copy_selected=copy))
+        self.assertEqual(events, ['acquired', 'copy', 'released'])
+
     def test_brief_maintenance_and_summary_locks_are_waited_out(self):
         for path in (self.cache/'maintenance.lock',self.cache/'summaries/.cache.lock'):
             with self.subTest(lock=path.name):

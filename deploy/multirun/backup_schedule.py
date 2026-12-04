@@ -541,9 +541,9 @@ def failure_diagnostic(error,stage):
     """Fixed error classes and public code locations, never exception contents."""
     classes={'ArtifactError','BackupBusy','VisualiserBackupBusy','ValueError','TypeError','KeyError','RuntimeError',
              'OSError','FileNotFoundError','PermissionError','TimeoutExpired','JSONDecodeError',
-             'CalledProcessError'}
+             'CalledProcessError','OperationalError','DatabaseError'}
     modules={'backup_schedule.py','backup_live.py','backup_files.py','backup_transport.py',
-             'backup_stream.py','backup_visualiser.py','backup_single.py','backup_postgres.py',
+             'backup_inventory.py','backup_stream.py','backup_visualiser.py','backup_single.py','backup_postgres.py',
              'queue_adapter.py','backup_output_receipts.py','csv_validation.py','releases.py',
              'artifacts.py','backup_guard.py'}
     sites=[]
@@ -619,7 +619,7 @@ def discard_incomplete(storage, job):
     """Only this private, serialized job owns these interrupted staging files."""
     from .backup_files import scan
     if job['stage']=='capturing' and not (storage/'plain').exists():
-        prefixes=('.backup-incomplete-','.encrypting-','.backup-public-key-')
+        prefixes=('.backup-incomplete-','.encrypting-','.backup-public-key-','.inventory-')
         marker=storage/'recovery.tar.gpg.json'
         if marker.exists() and not (storage/'recovery.tar.gpg').exists():
             receipt=read_metadata(marker)
@@ -628,7 +628,7 @@ def discard_incomplete(storage, job):
                 raise ArtifactError('Invalid interrupted streaming receipt')
             marker.unlink()
     elif job['stage']=='sealing' and not (storage/'recovery.tar.gpg').exists():
-        prefixes=('.encrypting-','.backup-public-key-')
+        prefixes=('.encrypting-','.backup-public-key-','.inventory-')
         marker=storage/'recovery.tar.gpg.json'
         if marker.exists():
             receipt=read_metadata(marker)

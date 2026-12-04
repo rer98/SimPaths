@@ -21,7 +21,8 @@ import threading
 import time
 
 from .artifacts import ArtifactError
-from .backup_files import (MAX_ENTRIES, file_hash, has_space, name, open_file, publish,
+from .backup_inventory import DiskMap, workspace
+from .backup_files import (file_hash, has_space, name, open_file, publish,
                            read_metadata, scan, sync_tree)
 from .releases import atomic_json, existing_directory
 
@@ -100,11 +101,16 @@ def public_home(parent, public_key, recipient):
 
 
 def seal(backup, destination, *, public_key, recipient):
+    with workspace(existing_directory(Path(destination).absolute().parent)):
+        return _seal(backup,destination,public_key,recipient)
+
+
+def _seal(backup,destination,public_key,recipient):
     from .backup import verify
     backup=existing_directory(backup); manifest=verify(backup)
     before=scan(backup)
     def write(archive):
-        for key in sorted(before):
+        for key in before:
             path=backup/key
             entry=tarfile.TarInfo('backup/'+key)
             entry.uid=entry.gid=0; entry.uname=entry.gname=''; entry.mtime=0
@@ -116,6 +122,13 @@ def seal(backup, destination, *, public_key, recipient):
         if scan(backup)!=before: raise ArtifactError('The verified backup changed during encryption')
         return manifest
     return seal_stream(destination,write,public_key=public_key,recipient=recipient)
+
+
+class StreamingTarWriter(tarfile.TarFile):
+    """No member lookups are needed while emitting this sequential archive."""
+    def addfile(self, tarinfo, fileobj=None):
+        super().addfile(tarinfo,fileobj)
+        self.members.clear()
 
 
 def seal_stream(destination, write, *, public_key, recipient):
@@ -147,7 +160,7 @@ def seal_stream(destination, write, *, public_key, recipient):
             pump=threading.Thread(target=lambda:context.run(drain),name='backup-encrypted-output')
             pump.start()
             try:
-                with tarfile.open(fileobj=process.stdin,mode='w|',format=tarfile.PAX_FORMAT) as archive:
+                with StreamingTarWriter.open(fileobj=process.stdin,mode='w|',format=tarfile.PAX_FORMAT) as archive:
                     manifest=write(archive)
                 process.stdin.close()
                 code=process.wait(timeout=3600); pump.join()
@@ -202,21 +215,22 @@ def unseal(source, destination, *, keyring, expected_sha256):
     staging=Path(tempfile.mkdtemp(prefix='.decrypting-backup-',dir=parent))
     process=None
     try:
-        with open_file(source.parent,source.name) as encrypted,tempfile.TemporaryFile() as errors:
+        with workspace(parent),open_file(source.parent,source.name) as encrypted,tempfile.TemporaryFile() as errors:
             process=subprocess.Popen(gpg_command(keyring)+['--decrypt'],stdin=encrypted,stdout=subprocess.PIPE,stderr=errors)
-            count=0; seen=set()
+            seen=DiskMap()
             try:
                 with tarfile.open(fileobj=process.stdout,mode='r|') as archive:
-                    for member in archive:
-                        count+=1; key=name(member.name)
-                        if (count>MAX_ENTRIES or key.parts[0]!='backup' or len(key.parts)<2 or member.name in seen or
+                    while (member:=archive.next()) is not None:
+                        archive.members.clear()
+                        key=name(member.name)
+                        if (key.parts[0]!='backup' or len(key.parts)<2 or member.name in seen or
                                 not (member.isfile() or member.isdir()) or member.size<0):
                             raise ArtifactError('Invalid encrypted backup archive entry')
                         seen.add(member.name); path=staging/Path(*key.parts)
-                        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-                        if member.isdir(): path.mkdir(mode=0o700,exist_ok=True); continue
                         if member.mode&~0o700 or not has_space(parent,member.size):
                             raise ArtifactError('Unsafe archive permissions or insufficient restore space')
+                        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                        if member.isdir(): path.mkdir(mode=0o700,exist_ok=True); continue
                         with archive.extractfile(member) as incoming,path.open('xb') as output:
                             remaining=member.size
                             while remaining:
@@ -230,7 +244,10 @@ def unseal(source, destination, *, keyring, expected_sha256):
                 if process.wait(timeout=3600): raise ArtifactError('Backup decryption or integrity validation failed')
             except BaseException:
                 process.kill(); process.wait(); raise
-        manifest=verify(staging/'backup')
+            finally:
+                process.stdout.close()
+        with workspace(parent):
+            manifest=verify(staging/'backup')
         sync_tree(staging/'backup'); publish(staging/'backup',destination)
         return dict(backup_id=manifest['id'],passed=True)
     except (tarfile.TarError,OSError):

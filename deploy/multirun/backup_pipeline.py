@@ -5,12 +5,15 @@ restoration from verified SQL identities and protected per-seed summary receipts
 No source filesystem project IDs or root-owned quota ledgers are restored.
 @author ross richardson
 """
+from itertools import groupby
 from pathlib import Path
 import re
 import stat
 
 from .artifacts import ArtifactError
 from .backup_files import read_metadata
+from .backup_inventory import DiskMap
+from .visualiser_summary_holds import digest, scope
 
 SCRATCH = re.compile(r'pipeline-batch-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 SUMMARY = re.compile('[a-f0-9]{64}')
@@ -41,8 +44,8 @@ def summary_index(state):
         return None, {}
     from .visualiser_summary_cache import SummaryCache
     cache = SummaryCache(root, maximum_entries=32768)
-    groups = {}
-    for child in sorted(root.iterdir()):
+    groups = DiskMap()
+    for child in root.iterdir():
         if not SUMMARY.fullmatch(child.name):
             continue
         identity = read_metadata(child / 'receipt.json')['identity']
@@ -52,12 +55,8 @@ def summary_index(state):
         if (not isinstance(execution, dict) or any(not execution.get(k) for k in fields)
                 or not identity.get('calculation') or not identity.get('node')):
             continue
-        from .visualiser_summary_holds import scope
-        group = (identity.get('owner'), identity.get('configuration'),
-                 *(execution[k] for k in fields), scope(identity))
-        groups.setdefault(group, []).append(identity)
-        if sum(map(len, groups.values())) > 32768:
-            raise ArtifactError('Restored summary inventory exceeds its bound')
+        group = (identity.get('owner'), identity.get('configuration'), *(execution[k] for k in fields))
+        groups['/'.join((digest(group),scope(identity),child.name))] = identity
     return cache, groups
 
 
@@ -73,9 +72,12 @@ def protected(cache, groups, row, seeds):
     expected = (str(row['owner_id']), row['configuration_id'], str(row['job_id']),
                 str(row['id']), row['execution_key'], row['prepared_fingerprint'])
     from .visualiser_summary_holds import SummaryCapacityError
-    for group, identities in groups.items():
-        if group[:-1] != expected:
-            continue
+    matches=groups.below(digest(expected)).items()
+    for _, receipts in groupby(matches, key=lambda pair:pair[0].split('/',1)[0]):
+        identities=[]
+        for _,identity in receipts:
+            identities.append(identity)
+            if len(identities)>len(seeds): break
         if len(identities) != len(seeds) or {str(i.get('seed')) for i in identities} != set(seeds):
             continue
         try:

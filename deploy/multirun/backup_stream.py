@@ -11,7 +11,8 @@ import stat
 import tarfile
 
 from .artifacts import ArtifactError
-from .backup_files import MAX_ENTRIES, identity, name, open_file, scan
+from .backup_files import identity, name, open_file, scan
+from .backup_inventory import DiskMap, FileTree, FILENAME, write
 from .releases import existing_directory
 
 
@@ -33,11 +34,9 @@ class HashReader:
 
 class Archive:
     def __init__(self, archive):
-        self.archive=archive; self.directories=set(); self.files={}
-
-    def _limit(self):
-        if len(self.directories)+len(self.files)>MAX_ENTRIES:
-            raise ArtifactError('Backup archive inventory exceeds its entry limit')
+        self.archive=archive
+        self.directories=DiskMap()
+        self.files=DiskMap()
 
     def mkdir(self, key):
         parts=name(key).parts
@@ -45,7 +44,7 @@ class Archive:
             part='/'.join(parts[:i])
             if part in self.files: raise ArtifactError('Conflicting backup archive paths')
             if part in self.directories: continue
-            self.directories.add(part); self._limit()
+            self.directories.add(part)
             entry=tarfile.TarInfo('backup/'+part); entry.type=tarfile.DIRTYPE; entry.mode=0o700
             self.archive.addfile(entry)
 
@@ -61,7 +60,7 @@ class Archive:
         self.archive.addfile(entry,reader)
         if reader.remaining: raise ArtifactError('Incomplete backup archive member')
         value=dict(bytes=size,sha256=reader.digest.hexdigest(),mode=mode)
-        self.files[key]=value; self._limit()
+        self.files[key]=value
         return value
 
     def add_file(self, source, key, *, expected=None, source_root=None):
@@ -69,7 +68,7 @@ class Archive:
         root=source.parent if source_root is None else Path(source_root)
         with open_file(root,source.relative_to(root).as_posix()) as incoming:
             before=identity(os.fstat(incoming.fileno()))
-            if expected is not None and before!=expected:
+            if expected is not None and before!=tuple(expected):
                 raise ArtifactError('Source files changed during backup')
             value=self.add_stream(key,incoming,before[3],before[2]&0o700)
             if identity(os.fstat(incoming.fileno()))!=before:
@@ -77,43 +76,49 @@ class Archive:
         return value
 
     def copy_selected(self, source, prefix, keys):
-        source=existing_directory(source); keys=sorted(set(keys)); before={}
+        source=existing_directory(source); before=DiskMap()
         self.mkdir(prefix)
         for key in keys:
             with open_file(source,key) as incoming: before[key]=identity(os.fstat(incoming.fileno()))
-        for key in keys:
-            self.add_file(source/key,prefix+'/'+key,expected=before[key],source_root=source)
-        for key in keys:
+        for key,info in before.items():
+            self.add_file(source/key,prefix+'/'+key,expected=info,source_root=source)
+        for key,info in before.items():
             with open_file(source,key) as incoming:
-                if identity(os.fstat(incoming.fileno()))!=before[key]:
+                if identity(os.fstat(incoming.fileno()))!=tuple(info):
                     raise ArtifactError('Selected source files changed during backup')
         return self.tree(prefix)
 
     def copy_tree(self, source, prefix):
         before=scan(source); self.mkdir(prefix)
-        for key,info in sorted(before.items()):
+        for key,info in before.items():
             if stat.S_ISDIR(info[2]): self.mkdir(prefix+'/'+key)
-        self.copy_selected(source,prefix,[k for k,v in before.items() if stat.S_ISREG(v[2])])
+            else: self.add_file(source/key,prefix+'/'+key,expected=info,source_root=source)
         if scan(source)!=before: raise ArtifactError('Source files changed during backup')
         return self.tree(prefix)
 
     def tree(self, prefix):
-        start=prefix+'/'
-        return dict(directories=sorted(k[len(start):] for k in self.directories if k.startswith(start)),
-                    files={k[len(start):]:v for k,v in sorted(self.files.items()) if k.startswith(start)})
+        return FileTree(self.directories.below(prefix),self.files.below(prefix))
 
-    def check(self, manifest):
+    def finish(self, staging, manifest):
+        header = write(staging,manifest)
+        for key in ('database.dump','COPYRIGHT.md',FILENAME,'manifest.json'):
+            self.add_file(staging/key,key)
+        if self.files[FILENAME]!=header['inventory']:
+            raise ArtifactError('Streamed inventory changed before publication')
+        self.check(manifest,indexed=True)
+
+    def check(self, manifest, *, indexed=False):
         from .backup import validate_manifest
         validate_manifest(manifest)
-        if (self.tree('state')!=manifest['state_tree'] or
-                self.files.get('database.dump')!=manifest['dump'] or
-                self.files.get('COPYRIGHT.md')!=manifest['attribution']):
+        if (self.files.get('database.dump')!=manifest['dump'] or
+                self.files.get('COPYRIGHT.md')!=manifest['attribution'] or 'manifest.json' not in self.files):
             raise ArtifactError('Streamed backup inventory differs from its manifest')
-        for root in manifest['prepared']:
-            if self.tree(root['directory'])!=root['tree']:
-                raise ArtifactError('Streamed prepared inventory differs from its manifest')
-        expected={'database.dump','COPYRIGHT.md','manifest.json'}
-        expected.update('state/'+key for key in manifest['state_tree']['files'])
-        expected.update(root['directory']+'/'+key for root in manifest['prepared'] for key in root['tree']['files'])
-        if set(self.files)!=expected:
+        total = 4 if indexed else 3
+        for prefix, tree in [('state',manifest['state_tree']), *((r['directory'],r['tree']) for r in manifest['prepared'])]:
+            actual = self.tree(prefix)
+            if (actual['files']!=tree['files'] or len(actual['directories'])!=len(tree['directories'])
+                    or any(k not in actual['directories'] for k in tree['directories'])):
+                raise ArtifactError('Streamed file inventory differs from its manifest')
+            total += len(tree['files'])
+        if len(self.files)!=total:
             raise ArtifactError('Unexpected streamed backup files')

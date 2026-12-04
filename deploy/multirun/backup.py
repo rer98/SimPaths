@@ -9,6 +9,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -19,13 +20,15 @@ import sys
 import tempfile
 from uuid import uuid4
 
+from . import backup_inventory
 from .artifacts import ArtifactError, write_attribution
-from .backup_files import (RESERVE, check_tree, copy_tree, file_hash, open_file, publish,
+from .backup_files import (RESERVE, check_tree, copy_tree, file_hash, has_space, open_file, publish,
                            read_metadata, scan, sync_tree)
 from .backup_postgres import PostgresTools
 from .maintenance import GATE, LOCK, state_guard
 from .releases import ReleaseRegistry, atomic_json, existing_directory, installed_image
 
+INLINE_MANIFEST_BYTES = 1024**2
 FORMAT = 'simpaths.multirun.backup.v1'
 GATE_FORMAT = 'simpaths.multirun.restore.v1'
 EXCLUDE = (LOCK,GATE,'execution/download-cache','execution/visualiser-cache')
@@ -41,14 +44,6 @@ def utc():
     return datetime.now(timezone.utc).isoformat()
 
 
-def canonical_bytes(value):
-    return (json.dumps(value,sort_keys=True,indent=2,allow_nan=False)+'\n').encode()
-
-
-def hash_bytes(value, mode=0o600):
-    return dict(bytes=len(value),sha256=hashlib.sha256(value).hexdigest(),mode=mode)
-
-
 def absolute(value):
     if (not isinstance(value,str) or not value.startswith('/') or '..' in Path(value).parts
             or any(ord(c)<32 for c in value)):
@@ -58,13 +53,13 @@ def absolute(value):
 
 def source_roots(state, locations):
     """Copy each distinct external prepared directory only once."""
-    external=sorted({str(absolute(p)) for p in locations if not absolute(p).is_relative_to(state)})
+    external=sorted({absolute(p) for p in locations if not absolute(p).is_relative_to(state)},key=lambda p:p.parts)
     roots=[]
     for value in external:
         path=existing_directory(value)
         if state.is_relative_to(path):
             raise ArtifactError('Prepared storage must not contain the entire service state')
-        if any(path.is_relative_to(p) or p.is_relative_to(path) for p in roots):
+        if roots and path.is_relative_to(roots[-1]):
             raise ArtifactError('External prepared dataset directories must not overlap')
         roots.append(path)
     return [dict(source=str(p),directory=f'prepared/{i:04d}') for i,p in enumerate(roots)]
@@ -114,7 +109,7 @@ def create(queue, state, destination, tools):
     parent=existing_directory(destination.parent)
     if destination.exists() or destination.is_symlink():
         raise ArtifactError('Choose a new backup destination; existing files are never replaced')
-    with state_guard(state,exclusive=True), ExitStack() as stack:
+    with backup_inventory.workspace(parent), state_guard(state,exclusive=True), ExitStack() as stack:
         if (state/GATE).exists():
             raise ArtifactError('Activate or finish the previous restore before taking another backup')
         processor_guards(state,stack)
@@ -170,13 +165,13 @@ def create(queue, state, destination, tools):
                 print('Saving the offline PostgreSQL snapshot and verified private files.',file=sys.stderr,flush=True)
                 database=table_inventory(c,queue)
                 tools.dump(staging/'database.dump',schema=queue.schema,snapshot=snapshot)
-                state_tree,_=copy_tree(state,staging/'state',exclude=excluded)
+                state_tree,_=copy_tree(state,staging/'state',exclude=excluded,indexed=True)
                 from .backup_visualiser import capture,inventory as visualiser_inventory
                 visualiser=capture(state,staging/'state',c,queue)
                 state_tree=visualiser_inventory(staging/'state')
                 (staging/'prepared').mkdir(mode=0o700)
                 for root in roots:
-                    root['tree'],_=copy_tree(Path(root['source']),staging/root['directory'])
+                    root['tree'],_=copy_tree(Path(root['source']),staging/root['directory'],indexed=True)
                 # A file changed after its individual copy is also a mismatch.
                 if [scan(state,exclude=excluded),*[scan(r['source']) for r in roots]]!=source_stats:
                     raise ArtifactError('Source files changed during backup; no backup was published')
@@ -191,7 +186,7 @@ def create(queue, state, destination, tools):
                 training_imports(staging,manifest,state)
                 write_attribution(staging); (staging/'COPYRIGHT.md').chmod(0o600)
                 manifest['attribution']=file_hash(staging,'COPYRIGHT.md')
-                atomic_json(staging/'manifest.json',manifest)
+                backup_inventory.write(staging,manifest)
                 verify(staging)
                 sync_tree(staging)
                 publish(staging,destination)
@@ -202,7 +197,19 @@ def create(queue, state, destination, tools):
 
 def load_manifest(backup):
     backup=existing_directory(backup)
-    value=read_metadata(backup/'manifest.json')
+    with open_file(backup,'manifest.json') as source:
+        info=os.fstat(source.fileno())
+        if info.st_mode&0o077: raise ArtifactError('Backup metadata must be private')
+        if info.st_size>INLINE_MANIFEST_BYTES:
+            with io.TextIOWrapper(source,encoding='utf-8') as stream:
+                value=backup_inventory.read_large_legacy(stream)
+        else:
+            body=source.read(INLINE_MANIFEST_BYTES+1)
+            if len(body)!=info.st_size: raise ArtifactError('Backup manifest changed during verification')
+            value=json.loads(body,object_pairs_hook=backup_inventory.unique_fields,
+                             parse_constant=backup_inventory.invalid_number)
+    if isinstance(value,dict) and value.get('format')==backup_inventory.FORMAT:
+        value=backup_inventory.read(backup,value)
     return validate_manifest(value)
 
 
@@ -214,13 +221,13 @@ def validate_manifest(value):
         fields |= {'recovery','vm'}
     if isinstance(value,dict) and value.get('format') in RETAINED_FORMATS:
         fields.add('visualiser')
-    if (type(value) is not dict or set(value)!=fields or value['format'] not in (FORMAT,LIVE_FORMAT,*RETAINED_FORMATS) or
+    if (not isinstance(value,dict) or set(value)!=fields or value['format'] not in (FORMAT,LIVE_FORMAT,*RETAINED_FORMATS) or
             not re.fullmatch('[a-f0-9]{32}',str(value['id'])) or
             not re.fullmatch('[a-z][a-z0-9_]{0,62}',str(value['schema'])) or
             not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}',str(value['pool_id'])) or
             type(value['postgres_major']) is not int or value['postgres_major']<14 or
             type(value['database']) is not dict or type(value['prepared']) is not list or
-            len(value['prepared'])>10000 or type(value['images']) is not list or not value['images'] or
+            type(value['images']) is not list or not value['images'] or
             len(set(value['images']))!=len(value['images']) or
             any(not re.fullmatch('sha256:[a-f0-9]{64}',str(p)) for p in value['images']) or
             value['omitted_caches']!=(['download-cache','visualiser-working-files'] if value['format'] in RETAINED_FORMATS
@@ -236,14 +243,15 @@ def validate_manifest(value):
             raise ArtifactError('Invalid prepared backup inventory')
         absolute(record['source'])
     roots=[Path(value['state_source']),*[Path(r['source']) for r in value['prepared']]]
-    if any(a==b or a.is_relative_to(b) or b.is_relative_to(a) for i,a in enumerate(roots) for b in roots[i+1:]):
+    roots.sort(key=lambda p:p.parts)
+    if any(b.is_relative_to(a) for a,b in zip(roots,roots[1:])):
         raise ArtifactError('Backup source directories overlap')
     validate_database(value['database'])
     return value
 
 
 def validate_database(database):
-    if not isinstance(database,dict) or not database or len(database)>1000:
+    if not isinstance(database,dict) or not database:
         raise ArtifactError('Invalid database verification inventory')
     for table,entry in database.items():
         if (not re.fullmatch('[a-z][a-z0-9_]{0,62}',table) or type(entry) is not dict or
@@ -255,7 +263,10 @@ def validate_database(database):
 def verify(backup):
     backup=existing_directory(backup)
     manifest=load_manifest(backup)
-    if set(p.name for p in backup.iterdir())!={'manifest.json','database.dump','state','prepared','COPYRIGHT.md'}:
+    members={'manifest.json','database.dump','state','prepared','COPYRIGHT.md'}
+    if isinstance(manifest,backup_inventory.IndexedManifest):
+        members.add(backup_inventory.FILENAME)
+    if {p.name for p in backup.iterdir()}!=members:
         raise ArtifactError('Backup contains unexpected or missing files')
     if (file_hash(backup,'database.dump')!=manifest['dump'] or
             file_hash(backup,'COPYRIGHT.md')!=manifest['attribution']):
@@ -265,7 +276,7 @@ def verify(backup):
         from .backup_visualiser import verify as verify_visualiser
         verify_visualiser(backup/'state',manifest['visualiser'])
     existing_directory(backup/'prepared')
-    if sorted(p.name for p in (backup/'prepared').iterdir())!=[f'{i:04d}' for i in range(len(manifest['prepared']))]:
+    if sum(1 for _ in (backup/'prepared').iterdir())!=len(manifest['prepared']):
         raise ArtifactError('Prepared backup inventory differs')
     for root in manifest['prepared']: check_tree(backup/root['directory'],root['tree'])
     registry=ReleaseRegistry(backup/'state')
@@ -295,27 +306,53 @@ def relocate(value, mapping):
     return value
 
 
-def training_imports(backup, manifest, target):
-    if 'training-imports.json' not in manifest['state_tree']['files']: return None
-    value=read_metadata(Path(backup)/'state'/'training-imports.json')
-    if type(value) is not list or any(not isinstance(v,str) for v in value):
-        raise ArtifactError('Invalid retained training import list')
-    mapping=mappings(manifest,target)
-    if any(not any(absolute(v).is_relative_to(old) for old,_ in mapping) for v in value):
-        raise ArtifactError('Training imports must be included in the registered prepared backup inventory')
-    return canonical_bytes([relocate(v,mapping) for v in value])
+def training_imports(backup, manifest, target, *, output=None):
+    """Validate and relocate a potentially long list of registered input paths."""
+    if 'training-imports.json' not in manifest['state_tree']['files']:
+        return None
+    by_source=dict(mappings(manifest,target))
+    digest=hashlib.sha256()
+    size=0
+
+    def emit(block):
+        nonlocal size
+        if output is not None:
+            if size//(1024**2)!=(size+len(block))//(1024**2) and not has_space(target,len(block)):
+                raise ArtifactError('Insufficient space to restore training imports')
+            output.write(block)
+        digest.update(block)
+        size+=len(block)
+
+    with open_file(Path(backup)/'state','training-imports.json') as raw:
+        if os.fstat(raw.fileno()).st_mode&0o077:
+            raise ArtifactError('Backup metadata must be private')
+        with io.TextIOWrapper(raw,encoding='utf-8') as source:
+            reader=backup_inventory.JsonReader(iter(lambda:source.read(32*1024),''))
+            emit(b'[')
+            entries=0
+            for _ in reader.elements():
+                path=absolute(reader.value())
+                old=next((p for p in (path,*path.parents) if p in by_source),None)
+                if old is None:
+                    raise ArtifactError('Training imports must be included in the registered prepared backup inventory')
+                relocated=str(by_source[old]/path.relative_to(old))
+                emit((b',\n  ' if entries else b'\n  ')+json.dumps(relocated).encode())
+                entries+=1
+            if reader.peek(): raise ArtifactError('Invalid retained training import list')
+            emit(b'\n]\n' if entries else b']\n')
+    return dict(bytes=size,sha256=digest.hexdigest(),mode=0o600)
 
 
 def check_restored_files(backup, manifest, target):
-    expected=deepcopy(manifest['state_tree'])
+    expected=manifest['state_tree']
     imports=training_imports(backup,manifest,target)
-    if imports is not None: expected['files']['training-imports.json']=hash_bytes(imports)
+    overrides={'training-imports.json':imports} if imports is not None else {}
     exclude=[LOCK,GATE]
     if manifest['prepared']: exclude.append(import_directory(manifest))
-    check_tree(target,expected,exclude=exclude)
+    check_tree(target,expected,exclude=exclude,overrides=overrides)
     if manifest['prepared']:
         root=existing_directory(target/import_directory(manifest))
-        if sorted(p.name for p in root.iterdir())!=[f'{i:04d}' for i in range(len(manifest['prepared']))]:
+        if sum(1 for _ in root.iterdir())!=len(manifest['prepared']):
             raise ArtifactError('Restored prepared inventory differs')
         for i,record in enumerate(manifest['prepared']): check_tree(root/f'{i:04d}',record['tree'])
 
@@ -366,6 +403,11 @@ def load_gate(target):
 
 
 def restore(queue, backup, target, tools, *, resume=False, after_database=None):
+    with backup_inventory.workspace(existing_directory(Path(target).absolute().parent)):
+        return _restore(queue,backup,target,tools,resume=resume,after_database=after_database)
+
+
+def _restore(queue,backup,target,tools,*,resume,after_database):
     from jasmine_web.batch.backup import database_guard, empty_database, table_inventory
     from psycopg import sql
     backup=existing_directory(backup); manifest=verify(backup)
@@ -404,18 +446,18 @@ def restore(queue, backup, target, tools, *, resume=False, after_database=None):
                     if entry.is_dir(): shutil.rmtree(entry)
                     else: entry.unlink()
                 temporary=target/'.copying-state'
-                copy_tree(backup/'state',temporary)
+                copy_tree(backup/'state',temporary,indexed=True)
                 for entry in temporary.iterdir(): os.rename(entry,target/entry.name)
                 temporary.rmdir()
                 if manifest['prepared']:
                     (target/import_directory(manifest)).mkdir(mode=0o700)
                     for i,record in enumerate(manifest['prepared']):
-                        copy_tree(backup/record['directory'],target/import_directory(manifest)/f'{i:04d}')
-                imports=training_imports(backup,manifest,target)
-                if imports is not None:
+                        copy_tree(backup/record['directory'],target/import_directory(manifest)/f'{i:04d}',indexed=True)
+                if 'training-imports.json' in manifest['state_tree']['files']:
                     fd=os.open(target/'training-imports.json',os.O_WRONLY|os.O_TRUNC|os.O_NOFOLLOW)
                     with os.fdopen(fd,'wb') as stream:
-                        stream.write(imports); stream.flush(); os.fsync(stream.fileno()); os.fchmod(stream.fileno(),0o600)
+                        training_imports(backup,manifest,target,output=stream)
+                        stream.flush(); os.fsync(stream.fileno()); os.fchmod(stream.fileno(),0o600)
                 gate['phase']='files-copied'; atomic_json(target/GATE,gate)
             check_restored_files(backup,manifest,target)
             present=c.execute('SELECT 1 FROM pg_namespace WHERE nspname=%s',(queue.schema,)).fetchone()
@@ -523,9 +565,9 @@ def activate(queue, backup, target, *, image_check=installed_image, source_isola
 
 
 def summary(manifest, operation, **extra):
-    files=[*manifest['state_tree']['files'].values(),*[f for p in manifest['prepared'] for f in p['tree']['files'].values()]]
+    trees=[manifest['state_tree'],*(p['tree'] for p in manifest['prepared'])]
     return dict(format=manifest['format'],operation=operation,passed=True,backup_id=manifest['id'],
-        files=len(files),file_bytes=sum(f['bytes'] for f in files),tables=len(manifest['database']),
+        files=sum(len(t['files']) for t in trees),file_bytes=sum(f['bytes'] for t in trees for f in t['files'].values()),tables=len(manifest['database']),
         rows=sum(t['rows'] for t in manifest['database'].values()),**extra)
 
 

@@ -20,7 +20,8 @@ import zipfile
 from uuid import NAMESPACE_URL, uuid5
 
 from .artifacts import ArtifactError
-from .backup_files import MAX_ENTRIES, file_hash, has_space, name
+from .backup_inventory import DiskMap, JsonReader
+from .backup_files import file_hash, has_space, name
 from .releases import atomic_json
 
 
@@ -68,21 +69,49 @@ class Chunks(io.RawIOBase):
         finally: super().close()
 
 
+def command_output(container, args):
+    """Stream Docker stdout and verify the completed exec, including empty results."""
+    api = container.client.api
+    token = api.exec_create(container.id,args,stderr=False)['Id']
+    chunks = api.exec_start(token,stream=True)
+    try:
+        yield from chunks
+    finally:
+        if hasattr(chunks,'close'):
+            chunks.close()
+    result = api.exec_inspect(token)
+    if result['Running'] or result['ExitCode']!=0:
+        raise ArtifactError('SingleRun backup source could not be checked')
+
+
+def input_names(container, base):
+    args=['find',base,'-type','f','(','-iname','*.csv','-o','-iname','*.txt',
+          '-o','-iname','*.xlsx','-o','-iname','*.xls',')','-printf',r'%P\0']
+    pending=b''
+    for chunk in command_output(container,args):
+        parts=(pending+chunk).split(b'\0')
+        pending=parts.pop()
+        if len(pending)>4*4096:
+            raise ArtifactError('Invalid SingleRun input path')
+        for value in parts:
+            yield str(name(value.decode('utf-8')))
+    if pending:
+        raise ArtifactError('Incomplete SingleRun input path')
+
+
 def container_files(container, source, receive):
     """Read validated Docker members under before/after source identity checks."""
     def inventory():
-        # Pass backslash-zero to find; an actual NUL cannot be an exec argument.
-        result=container.exec_run(['find',source,'-printf',r'%P\0%y\0%D\0%i\0%s\0%T@\0%C@\0'])
-        if result.exit_code or len(result.output)>8*1024**2:
-            raise ArtifactError('SingleRun backup source could not be checked')
-        return result.output
+        digest=hashlib.sha256()
+        for chunk in command_output(container,['find',source,'-printf',r'%P\0%y\0%D\0%i\0%s\0%T@\0%C@\0']):
+            digest.update(chunk)
+        return digest.digest()
     before=inventory()
     chunks,_=container.get_archive(source,chunk_size=1024**2)
-    count=0; seen=set()
+    seen=DiskMap()
     with io.BufferedReader(Chunks(chunks),buffer_size=1024**2) as stream, tarfile.open(fileobj=stream,mode='r|') as archive:
-        for member in archive:
-            count+=1
-            if count>MAX_ENTRIES: raise ArtifactError('SingleRun export inventory exceeds its entry limit')
+        while (member:=archive.next()) is not None:
+            archive.members.clear()
             key=name(member.name)
             if (key.parts[0]!=Path(source).name or not (member.isdir() or member.isfile()) or member.size<0 or
                     key.as_posix() in seen):
@@ -151,7 +180,7 @@ def saved_zip(directory, destination):
     listing=scan(directory)
     with zipfile.ZipFile(destination,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True) as archive:
         os.chmod(destination,0o400)
-        for key in sorted(listing):
+        for key in listing:
             if (directory/key).is_file(): archive.write(directory/key,key)
     # Unpacking is bounded and verifies archive CRCs; publication never claims
     # that a paused scientific run is complete merely because its ZIP is valid.
@@ -160,14 +189,67 @@ def saved_zip(directory, destination):
     with destination.open('rb') as source: os.fsync(source.fileno())
 
 
-def json_get(http, host, secret, endpoint, *, forbidden=False):
-    response=http.get('http://'+host+':7070/'+endpoint,headers={'X-Jasmine-Backend-Token':secret})
-    if forbidden and response.status_code==403: return None
-    if response.status_code!=200 or len(response.content)>2*1024**2:
-        raise ArtifactError('SingleRun state could not be captured safely')
-    value=response.json()
-    if not isinstance(value,dict): raise ArtifactError('Invalid SingleRun backup metadata')
-    return value
+def save_parameters(http,host,secret,path):
+    """Save the UTF-8 JSON configuration without retaining every model parameter."""
+    with http.stream('GET','http://'+host+':7070/simulation/current-params',
+                     headers={'X-Jasmine-Backend-Token':secret}) as response:
+        if response.status_code!=200:
+            raise ArtifactError('SingleRun parameters could not be captured')
+        with path.open('xb') as output:
+            os.fchmod(output.fileno(),0o600)
+            for block in response.iter_bytes(chunk_size=64*1024):
+                if not has_space(path.parent,len(block)):
+                    raise ArtifactError('Insufficient space for SingleRun parameters')
+                output.write(block)
+            output.flush()
+            os.fsync(output.fileno())
+    with path.open(encoding='utf-8') as source:
+        reader=JsonReader(iter(lambda:source.read(32*1024),''))
+        if reader.peek()!='{':
+            raise ArtifactError('Invalid SingleRun parameter document')
+        reader.skip_value()
+        if reader.peek():
+            raise ArtifactError('Invalid data following SingleRun parameters')
+
+
+
+def export_stamps(http,host,secret):
+    headers={'X-Jasmine-Backend-Token':secret}
+    with http.stream('GET','http://'+host+':7070/simulation/export/list',headers=headers) as response:
+        if response.status_code==403: return None
+        if response.status_code!=200: raise ArtifactError('SingleRun export list is unavailable')
+        reader=JsonReader(response.iter_text(chunk_size=32*1024))
+        stamps,fields=DiskMap(),set()
+        for field in reader.members():
+            if field not in ('files','message') or field in fields:
+                raise ArtifactError('Invalid SingleRun export list field')
+            fields.add(field)
+            if field=='files':
+                for _ in reader.elements():
+                    entry=reader.value()
+                    stamp=entry.get('timestamp') if isinstance(entry,dict) else None
+                    if not isinstance(stamp,str) or not re.fullmatch('[A-Za-z0-9_-]{1,160}',stamp):
+                        raise ArtifactError('Invalid SingleRun export timestamp')
+                    stamps.add(stamp)
+            elif not isinstance(reader.value(),str):
+                raise ArtifactError('Invalid SingleRun export list message')
+        if reader.peek() or 'files' not in fields:
+            raise ArtifactError('Incomplete SingleRun export list')
+        return stamps
+
+
+def model_status(http,host,secret):
+    """The small control reply is independent of the number of exports."""
+    with http.stream('GET','http://'+host+':7070/simulation/status',
+                     headers={'X-Jasmine-Backend-Token':secret}) as response:
+        if response.status_code!=200: raise ArtifactError('SingleRun status is unavailable')
+        data=bytearray()
+        for chunk in response.iter_bytes(chunk_size=32*1024):
+            if len(data)+len(chunk)>2*1024**2: raise ArtifactError('Invalid SingleRun status size')
+            data.extend(chunk)
+    status=json.loads(data)
+    if not isinstance(status,dict): raise ArtifactError('Invalid SingleRun status')
+    return status
 
 
 def capture(c, dsn, schema, destination, source, *, stream=None):
@@ -196,7 +278,7 @@ def capture(c, dsn, schema, destination, source, *, stream=None):
                 recovery=detail['recovery']; origin=Path(recovery['directory'])
                 from .backup_files import copy_tree
                 target=destination/saved['directory']; target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-                if stream is None: copy_tree(origin,target)
+                if stream is None: copy_tree(origin,target,indexed=True)
                 else: stream.copy_tree(origin,'state/'+saved['directory'])
                 saved.update(archives=recovery['archives'],parameters=recovery.get('parameters'),
                              download_allowed=recovery['download_allowed'],expires_at=recovery['expires_at'])
@@ -215,21 +297,23 @@ def capture(c, dsn, schema, destination, source, *, stream=None):
             image=container.attrs['Image']
             if not re.fullmatch('sha256:[a-f0-9]{64}',image): raise ArtifactError('SingleRun image identity is not immutable')
             images.add(image)
-            status=json_get(http,host,detail['backend_secret'],'simulation/status')
-            parameters=json_get(http,host,detail['backend_secret'],'simulation/current-params') if status.get('built') else {}
-            listed=json_get(http,host,detail['backend_secret'],'simulation/export/list',forbidden=True)
+            status=model_status(http,host,detail['backend_secret'])
+            stamps=export_stamps(http,host,detail['backend_secret'])
             target=destination/saved['directory']; target.mkdir(mode=0o700,parents=True)
-            atomic_json(target/'parameters.json',parameters); saved['parameters']=saved['directory']+'/parameters.json'
+            if status.get('built'):
+                save_parameters(http,host,detail['backend_secret'],target/'parameters.json')
+            else:
+                atomic_json(target/'parameters.json',{})
+            saved['parameters']=saved['directory']+'/parameters.json'
             # Running CSVs are mutable. The engine can continue writing the newest
             # directory; all older runs are closed. A paused engine is protected
             # against Start/Step/Reset throughout this SingleRun capture. The
             # caller releases that fence before copying bulk MultiRun files.
-            stamps=sorted({r['timestamp'] for r in (listed or {}).get('files',[])})
-            if any(not re.fullmatch('[A-Za-z0-9_-]{1,160}',v) for v in stamps): raise ArtifactError('Invalid SingleRun export timestamp')
-            if status.get('status')=='running' and stamps:
-                saved['active_output_omitted']=True; stamps=stamps[:-1]
-            saved['download_allowed']=listed is not None
-            for index,stamp in enumerate(stamps):
+            saved['download_allowed']=stamps is not None
+            newest=max(stamps,default=None) if stamps is not None and status.get('status')=='running' else None
+            saved['active_output_omitted']=newest is not None
+            for index,stamp in enumerate(stamps if stamps is not None else ()):
+                if stamp==newest: continue
                 temporary=target/'.capturing'
                 try:
                     archive=target/f'output-{index:04d}.zip'
@@ -249,15 +333,9 @@ def capture(c, dsn, schema, destination, source, *, stream=None):
             inputs=target/'inputs'; inputs.mkdir(mode=0o700)
             input_sources=[]
             for base in ('/app/input','/app/.simpaths-startup/uploads'):
-                result=container.exec_run(['find',base,'-type','f','(','-iname','*.csv','-o','-iname','*.txt','-o','-iname','*.xlsx','-o','-iname','*.xls',')','-printf',r'%P\0'])
-                if result.exit_code:
-                    if base.endswith('/uploads'): continue
-                    raise ArtifactError('SingleRun inputs could not be inspected')
-                if len(result.output)>2*1024**2: raise ArtifactError('SingleRun input inventory exceeds its limit')
-                names=[v.decode('utf-8') for v in result.output.split(b'\0') if v]
-                if len(names)>MAX_ENTRIES: raise ArtifactError('SingleRun input inventory exceeds its limit')
-                for index,item in enumerate(names):
-                    name(item)
+                if base.endswith('/uploads') and container.exec_run(['test','!','-e',base]).exit_code==0:
+                    continue
+                for item in input_names(container,base):
                     temporary=inputs/('source-'+hashlib.sha256((base+'/'+item).encode()).hexdigest())
                     container_tree(container,base+'/'+item,temporary,stream=stream,
                         prefix='state/'+temporary.relative_to(destination).as_posix() if stream is not None else None)
@@ -277,15 +355,15 @@ def validate_manifest(value):
         if at.tzinfo is None: raise ValueError()
     except (ValueError,TypeError): raise ArtifactError('Invalid online recovery time') from None
     for key in ('interrupted_attempts','receiving_uploads'):
-        if (not isinstance(recovery[key],list) or len(recovery[key])>10000 or
+        if (not isinstance(recovery[key],list) or
                 any(not isinstance(v,str) for v in recovery[key]) or len(set(recovery[key]))!=len(recovery[key])):
             raise ArtifactError('Invalid interrupted work inventory')
     if any(not re.fullmatch('[a-f0-9-]{36}',v) for v in recovery['interrupted_attempts']): raise ArtifactError('Invalid interrupted attempt')
-    if not isinstance(value['vm'],dict) or len(value['vm'])>100: raise ArtifactError('Invalid SingleRun recovery schemas')
+    if not isinstance(value['vm'],dict): raise ArtifactError('Invalid SingleRun recovery schemas')
     for schema,record in value['vm'].items():
         if not re.fullmatch('[a-z][a-z0-9_]{0,62}',schema) or schema==value['schema'] or not isinstance(record,dict) or set(record)!={'database','images','sessions'}:
             raise ArtifactError('Invalid SingleRun recovery inventory')
-        if not isinstance(record['sessions'],list) or len(record['sessions'])>10000: raise ArtifactError('Invalid SingleRun session inventory')
+        if not isinstance(record['sessions'],list): raise ArtifactError('Invalid SingleRun session inventory')
         from .backup import validate_database
         validate_database(record['database'])
         if (not isinstance(record['images'],list) or len(set(record['images']))!=len(record['images']) or
@@ -296,7 +374,7 @@ def validate_manifest(value):
             if (not isinstance(saved,dict) or set(saved)!={'id','directory','archives','parameters','active_output_omitted','download_allowed','expires_at'} or
                     not isinstance(saved['id'],str) or not 1<=len(saved['id'])<=160 or
                     type(saved['active_output_omitted']) is not bool or type(saved['download_allowed']) is not bool or
-                    not isinstance(saved['archives'],list) or len(saved['archives'])>10000):
+                    not isinstance(saved['archives'],list)):
                 raise ArtifactError('Invalid SingleRun saved session')
             if saved['expires_at'] is not None:
                 try:
@@ -306,7 +384,7 @@ def validate_manifest(value):
             if saved['directory']!=f"singlerun/{schema}/"+hashlib.sha256(saved['id'].encode()).hexdigest(): raise ArtifactError('Invalid SingleRun private export directory')
             for entry in saved['archives']:
                 if (not isinstance(entry,dict) or set(entry)!={'id','timestamp','file','bytes','sha256','mode'} or
-                        not re.fullmatch('output-[0-9]{4}',str(entry['id'])) or
+                        not re.fullmatch('output-(?:[0-9]{4}|[1-9][0-9]{4,})',str(entry['id'])) or
                         not re.fullmatch('[A-Za-z0-9_-]{1,160}',str(entry['timestamp'])) or
                         entry['file']!=saved['directory']+'/'+entry['id']+'.zip'):
                     raise ArtifactError('Invalid SingleRun export reference')

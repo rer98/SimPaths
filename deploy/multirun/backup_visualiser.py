@@ -14,7 +14,8 @@ import sys
 import time
 
 from .artifacts import ArtifactError
-from .backup_files import copy_selected,file_hash,read_metadata,scan
+from .backup_files import copy_selected,file_hash,read_metadata,walk
+from .backup_inventory import DiskMap, FileTree
 
 FORMAT='simpaths.visualiser.retained-backup.v3'
 PREVIOUS_FORMAT='simpaths.visualiser.retained-backup.v2'
@@ -58,24 +59,44 @@ def _maintenance_lock(state, path):
         trace = False
     if not trace:
         with capture_lock(path):
-            yield
+            yield lambda name: None
         return
 
     started = time.monotonic_ns()
     acquired = None
+    phase = 'check_publications'
+    phase_start = None
+    phases_us = {}
+    outcome = 'failed'
+
+    def start_phase(name):
+        nonlocal phase, phase_start
+        now = time.monotonic_ns()
+        phases_us[phase] = (now - phase_start) // 1000
+        phase, phase_start = name, now
+
     try:
         with capture_lock(path):
-            acquired = time.monotonic_ns()
+            phase_start = acquired = time.monotonic_ns()
             _log_maintenance_lock('acquired', wait_us=(acquired - started) // 1000)
-            yield
+            yield start_phase
+        outcome = 'complete'
     finally:
         if acquired is not None:
-            _log_maintenance_lock('released', held_us=(time.monotonic_ns() - acquired) // 1000)
+            end = time.monotonic_ns()
+            phases_us[phase] = (end - phase_start) // 1000
+            _log_maintenance_lock('released', held_us=(end - acquired) // 1000,
+                                  phases_us=phases_us, last_phase=phase, outcome=outcome)
 
 
 def inventory(root):
-    return dict(directories=sorted(k for k,v in scan(root).items() if stat.S_ISDIR(v[2])),
-                files={k:file_hash(root,k) for k,v in scan(root).items() if stat.S_ISREG(v[2])})
+    directories, files = DiskMap(), DiskMap()
+    for key,info in walk(root):
+        if stat.S_ISDIR(info[2]):
+            directories.add(key)
+        else:
+            files[key]=file_hash(root,key,expected_identity=info)
+    return FileTree(directories,files)
 
 
 def checked_hash(root,name,expected):
@@ -167,8 +188,8 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
         return result
     if root.is_symlink():raise ArtifactError('Linked Visualiser storage')
     with ExitStack() as guards:
-        guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
-        keys=set();records={}
+        start_phase = guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
+        keys=DiskMap();records=DiskMap()
         # Ready publication reads keep working: backup takes shared reader locks.
         for path in sorted(root.iterdir()):
             if not HEX.fullmatch(path.name):continue
@@ -185,15 +206,18 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
                 continue  # Publication belongs to work newer than the SQL snapshot.
             records[path.name]=record
         # A composite is restorable only if every immutable component is included.
-        for key,record in list(records.items()):
-            if any(k not in records for k in record.get('components',[])):records.pop(key)
+        missing=DiskMap()
         for key,record in records.items():
-            keys.update(publication(root,key,record))
+            if any(k not in records for k in record.get('components',[])):missing.add(key)
+        for key in missing: del records[key]
+        for key,record in records.items():
+            keys.add_all(publication(root,key,record))
             result['evictions' if record['state']=='evicted' else 'publications']+=1
+        start_phase('check_preferences_and_budget')
         from jasmine_web.batch.visualiser_storage import BUDGET,budget
         if (root/BUDGET).exists():
             budget(root);keys.add(BUDGET)
-        from jasmine_web.batch.visualiser_baseline import DIRECTORY,LIMIT,validate
+        from jasmine_web.batch.visualiser_baseline import DIRECTORY,validate
         preferences=root/DIRECTORY
         if preferences.exists():
             if preferences.is_symlink():raise ArtifactError('Linked visualisation preferences')
@@ -205,33 +229,38 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
                         sql.Identifier(queue.schema,'experiments')),
                         (queue.pool_id,value['experiment'],value['owner'])).fetchone():continue
                 keys.add(DIRECTORY+'/'+path.name);result['experiment_views']+=1
-                if result['experiment_views']>LIMIT:raise ArtifactError('Too many visualisation preferences')
         summaries=root/'summaries'
         if summaries.exists():
             if summaries.is_symlink():raise ArtifactError('Linked summary storage')
+            start_phase('wait_for_summary_lock')
             guards.enter_context(capture_lock(summaries/'.cache.lock'))
+            start_phase('check_summaries')
             for path in sorted(summaries.iterdir()):
                 if not HEX.fullmatch(path.name):continue
                 selected,identity=summary(root,path.name)
                 attempt=identity.get('execution',{}).get('attempt')
                 if known_source(c,queue,identity.get('owner'),attempt):
-                    keys.update(selected);result['summaries']+=1
+                    keys.add_all(selected);result['summaries']+=1
             for name in ('.summary-holds.json','.cache-usage.json'):
                 if (summaries/name).exists():
                     read_metadata(summaries/name);keys.add('summaries/'+name)
         if c is not None:
             from .backup_summary_retention import verify as verify_retention
+            start_phase('verify_retention')
             verify_retention(c,queue,state)
+        start_phase('copy_files' if stream is None else 'stream_files')
         destination=Path(destination)/ROOT
         destination.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         if stream is None:
             copy_selected(root,destination,keys)
+            start_phase('verify_copy')
             verify(Path(destination).parents[1],result)
         else:
             # Keep the same publication/summary locks through the actual reads.
             # Source receipts above and the streamed file hashes describe exactly
             # these committed entries; no plaintext copy is created.
             stream.copy_selected(root,'state/'+ROOT,keys)
+        start_phase('release_locks')
     return result
 
 
@@ -240,14 +269,14 @@ def verify(state,expected):
     if isinstance(expected,dict) and expected.get('format') in (FORMAT,PREVIOUS_FORMAT):fields.add('evictions')
     if isinstance(expected,dict) and expected.get('format')==FORMAT:fields.add('experiment_views')
     if (not isinstance(expected,dict) or set(expected)!=fields
-            or expected['format'] not in (FORMAT,PREVIOUS_FORMAT,LEGACY_FORMAT) or any(type(expected[k]) is not int or not 0<=expected[k]<=32768
+            or expected['format'] not in (FORMAT,PREVIOUS_FORMAT,LEGACY_FORMAT) or any(type(expected[k]) is not int or expected[k]<0
                                                 for k in fields-{'format'})):
         raise ArtifactError('Invalid Visualiser backup inventory')
     root=Path(state)/ROOT
     if not root.exists():
         if any(expected[k] for k in fields-{'format'}):raise ArtifactError('Missing retained Visualiser files')
         return
-    keys=set();counts={k:0 for k in fields-{'format'}};records={}
+    keys=DiskMap();counts={k:0 for k in fields-{'format'}};records=DiskMap()
     from jasmine_web.batch.visualiser_storage import BUDGET,budget
     from jasmine_web.batch.visualiser_baseline import DIRECTORY,validate
     for path in root.iterdir():
@@ -264,7 +293,7 @@ def verify(state,expected):
         record=read_metadata(path/'status.json');records[path.name]=record
         if record['state']=='evicted' and expected['format'] not in (FORMAT,PREVIOUS_FORMAT):
             raise ArtifactError('Legacy backup cannot contain Visualiser eviction markers')
-        keys.update(publication(root,path.name,record))
+        keys.add_all(publication(root,path.name,record))
         counts['evictions' if record['state']=='evicted' else 'publications']+=1
     for record in records.values():
         if any(k not in records for k in record.get('components',[])):
@@ -275,7 +304,11 @@ def verify(state,expected):
             if path.name in ('.summary-holds.json','.cache-usage.json'):
                 read_metadata(path);keys.add('summaries/'+path.name);continue
             if not HEX.fullmatch(path.name):raise ArtifactError('Unexpected summary backup entry')
-            selected,_=summary(root,path.name);keys.update(selected);counts['summaries']+=1
-    actual={k for k,v in scan(root).items() if stat.S_ISREG(v[2])}
-    if actual!=keys or any(counts[k]!=expected[k] for k in counts):
+            selected,_=summary(root,path.name);keys.add_all(selected);counts['summaries']+=1
+    actual=0
+    for key,info in walk(root):
+        if stat.S_ISREG(info[2]):
+            if key not in keys: raise ArtifactError('Unexpected file in retained Visualiser inventory')
+            actual+=1
+    if actual!=len(keys) or any(counts[k]!=expected[k] for k in counts):
         raise ArtifactError('Retained Visualiser inventory differs')

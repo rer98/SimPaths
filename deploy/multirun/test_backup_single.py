@@ -26,6 +26,9 @@ from .test_backup import IMAGE
 
 class Container:
     def __init__(self):
+        self.executions={}
+        self.id='fictional-container'
+        self.client=SimpleNamespace(api=self)
         self.status='running'; self.changed=False; self.inventory_calls=0; self.member=None; self.duplicate=False
         self.attrs=dict(Image=IMAGE,Config=dict(Labels={'jasmine.deployment_id':'deployment','jasmine.session_id':'SID','jasmine.model_id':'fictional'}))
         from jasmine_web.session_security import network_name
@@ -36,7 +39,18 @@ class Container:
             '/app/input/scenario.xlsx':{'scenario.xlsx':b'fictional workbook'},
             '/app/.simpaths-startup/uploads/population.csv':{'population.csv':b'fictional supplied population'}}
     def reload(self): pass
+    def exec_create(self,container_id,args,stderr):
+        token=str(len(self.executions))
+        self.executions[token]=self.exec_run(args)
+        return {'Id':token}
+    def exec_start(self,token,stream):
+        data=self.executions[token].output
+        return (data[i:i+7] for i in range(0,len(data),7))
+    def exec_inspect(self,token):
+        return dict(Running=False,ExitCode=self.executions[token].exit_code)
     def exec_run(self,args):
+        if args[0]=='test':
+            return SimpleNamespace(exit_code=1,output=b'')
         if '-type' in args:
             names=b'scenario.xlsx\0' if args[1]=='/app/input' else b'population.csv\0'
             return SimpleNamespace(exit_code=0,output=names)
@@ -84,10 +98,41 @@ class SingleCaptureTests(unittest.TestCase):
         with ExitStack() as stack:
             from contextlib import nullcontext
             stack.enter_context(patch('docker.DockerClient',return_value=docker))
+            def stream_response(method,url,headers):
+                reply=request(url,headers=headers)
+                return nullcontext(SimpleNamespace(status_code=reply.status_code,
+                    iter_text=lambda **kwargs:iter([json.dumps(reply.json())]),
+                    iter_bytes=lambda **kwargs:iter([json.dumps(reply.json()).encode()])))
             options=dict(side_effect=RuntimeError('Fictional HTTP client startup failure')) if http_error else dict(
-                return_value=nullcontext(SimpleNamespace(get=request)))
+                return_value=nullcontext(SimpleNamespace(get=request,stream=stream_response)))
             stack.enter_context(patch('httpx.Client',**options))
             return single.capture(SimpleNamespace(execute=query),'unused','fictional_vm',self.root,self.root,stream=stream)
+
+    def test_export_listing_larger_than_two_mib_groups_all_files_by_run(self):
+        from contextlib import nullcontext
+        def chunks(chunk_size):
+            yield '{"files":['
+            for i in range(16384):
+                entry=dict(timestamp='run'+str(i%3),path='x'*150)
+                yield (',' if i else '')+json.dumps(entry)
+            yield '],"message":"complete"}'
+        response=SimpleNamespace(status_code=200,iter_text=chunks)
+        http=SimpleNamespace(stream=lambda *a,**kw:nullcontext(response))
+        self.assertEqual(list(single.export_stamps(http,'example.invalid','fixture')),['run0','run1','run2'])
+
+    def test_large_parameter_document_is_saved_and_checked_across_chunk_boundaries(self):
+        from contextlib import nullcontext
+        body=json.dumps({'model':[dict(parameter='x'*300,default=1234.56)]*7000}).encode()
+        self.assertGreater(len(body),2*1024**2)
+        def reply(data):
+            response=SimpleNamespace(status_code=200,
+                iter_bytes=lambda **kw:(data[i:i+32768] for i in range(0,len(data),32768)))
+            return SimpleNamespace(stream=lambda *a,**kw:nullcontext(response))
+        target=self.root/'parameters.json'
+        single.save_parameters(reply(body),'host','fixture',target)
+        self.assertEqual(target.read_bytes(),body)
+        with self.assertRaises(ArtifactError):
+            single.save_parameters(reply(body[:-1]),'host','fixture',self.root/'incomplete.json')
 
     def test_empty_registry_uses_docker_sdk_close_protocol(self):
         self.assertEqual(self.capture(empty=True),dict(images=[],sessions=[]))
@@ -125,6 +170,7 @@ class SingleCaptureTests(unittest.TestCase):
         self.container.files['/app/input/alternative policy é.xlsx']={extra.name:extra.read_bytes()}
         calls=[]
         def real_find(args):
+            if args[0]=='test': return SimpleNamespace(exit_code=1,output=b'')
             calls.append(args)
             result=subprocess.run([args[0],str(native/Path(args[1]).relative_to('/')),*args[2:]],capture_output=True)
             return SimpleNamespace(exit_code=result.returncode,output=result.stdout+result.stderr)

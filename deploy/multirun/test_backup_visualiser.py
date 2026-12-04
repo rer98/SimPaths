@@ -172,6 +172,9 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         self.assertLessEqual(rows[0]['at_us'], rows[1]['at_us'])
         self.assertGreaterEqual(rows[0]['wait_us'], 0)
         self.assertGreater(rows[1]['held_us'], 0)
+        self.assertEqual(rows[1]['outcome'], 'failed')
+        self.assertEqual(rows[1]['last_phase'], 'check_publications')
+        self.assertEqual(rows[1]['phases_us'], {'check_publications': rows[1]['held_us']})
         with lock(self.cache/'maintenance.lock'):
             pass
 
@@ -192,10 +195,12 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         set_control(self.state, True)
         path = self.cache/'maintenance.lock'
         events = []
+        release = {}
         def log(event, **timing):
             if event == 'released':
                 with lock(path):
                     pass
+                release.update(timing)
             events.append(event)
         def copy(root, destination, keys):
             with self.assertRaises(BlockingIOError), lock(path):
@@ -204,6 +209,29 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         with patch.object(archive, '_log_maintenance_lock', side_effect=log):
             archive.capture(self.state, self.target, stream=SimpleNamespace(copy_selected=copy))
         self.assertEqual(events, ['acquired', 'copy', 'released'])
+        self.assertEqual(release['outcome'], 'complete')
+        self.assertEqual(release['last_phase'], 'release_locks')
+        phases = release['phases_us']
+        self.assertEqual(list(phases), ['check_publications', 'check_preferences_and_budget',
+                                        'wait_for_summary_lock', 'check_summaries', 'stream_files', 'release_locks'])
+        # Durations are rounded down individually to whole microseconds.
+        self.assertIn(release['held_us'] - sum(phases.values()), range(len(phases)))
+
+    def test_failed_stream_reports_its_phase_without_logging_private_error_detail(self):
+        from jasmine_web.batch.performance_review import set_control
+        set_control(self.state, True)
+        def fail_copy(*args):
+            raise OSError('private diagnostic')
+        journal = io.StringIO()
+        with redirect_stderr(journal), self.assertRaisesRegex(OSError, 'private diagnostic'):
+            archive.capture(self.state, self.target, stream=SimpleNamespace(copy_selected=fail_copy))
+        self.assertNotIn('private diagnostic', journal.getvalue())
+        release = json.loads(journal.getvalue().splitlines()[-1].removeprefix('multirun_backup_visualiser_lock '))
+        self.assertEqual((release['event'], release['outcome'], release['last_phase']),
+                         ('released', 'failed', 'stream_files'))
+        self.assertIn('check_summaries', release['phases_us'])
+        self.assertIn('stream_files', release['phases_us'])
+        self.assertNotIn('release_locks', release['phases_us'])
 
     def test_brief_maintenance_and_summary_locks_are_waited_out(self):
         for path in (self.cache/'maintenance.lock',self.cache/'summaries/.cache.lock'):

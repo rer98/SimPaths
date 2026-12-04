@@ -17,7 +17,6 @@ import stat
 from .artifacts import ArtifactError
 from .releases import existing_directory
 
-MAX_ENTRIES = 100000
 MAX_METADATA = 64*1024**2
 RESERVE = 64*1024**2
 _reserve = ContextVar('backup_free_space_reserve',default=RESERVE)
@@ -48,24 +47,44 @@ def identity(info):
     return (info.st_dev,info.st_ino,info.st_mode,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
 
 
-def scan(root, *, exclude=()):
+def walk(root, *, exclude=()):
+    """Yield verified source identities and propagate traversal errors."""
     root = existing_directory(root)
-    result = {}
-    for parent,dirs,files in os.walk(root,followlinks=False):
-        for entry in sorted(dirs+files):
-            path = Path(parent)/entry
-            key = path.relative_to(root).as_posix()
-            name(key)
-            if any(key==excluded or key.startswith(excluded+'/') for excluded in exclude):
-                if entry in dirs: dirs.remove(entry)
-                continue
-            info = path.lstat()
-            if (info.st_uid!=os.getuid() or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
-                    or stat.S_ISREG(info.st_mode) and info.st_nlink!=1):
-                raise ArtifactError('Backups require service-owned ordinary files and directories without links')
-            result[key] = identity(info)
-            if len(result)>MAX_ENTRIES:
-                raise ArtifactError('Backup file inventory exceeds its entry limit')
+
+    def visit(parent, prefix):
+        with os.scandir(parent) as children:
+            for entry in children:
+                key = prefix + entry.name
+                name(key)
+                if key in exclude:
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                directory = stat.S_ISDIR(info.st_mode)
+                if (info.st_uid!=os.getuid() or
+                        not (directory or stat.S_ISREG(info.st_mode) and info.st_nlink==1)):
+                    raise ArtifactError('Backups require service-owned ordinary files and directories without links')
+                yield key, identity(info)
+                if directory:
+                    fd = os.open(entry.name, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW, dir_fd=parent)
+                    try:
+                        if identity(os.fstat(fd))!=identity(info):
+                            raise ArtifactError('Source directory changed during backup')
+                        yield from visit(fd, key+'/')
+                    finally:
+                        os.close(fd)
+
+    fd = os.open(root, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        yield from visit(fd, '')
+    finally:
+        os.close(fd)
+
+
+def scan(root, *, exclude=()):
+    from .backup_inventory import DiskMap
+    result = DiskMap()
+    for key, info in walk(root, exclude=exclude):
+        result[key] = info
     return result
 
 
@@ -89,7 +108,7 @@ def open_file(root, key):
 def file_hash(root, key, *, destination=None, expected_identity=None):
     with open_file(root,key) as source:
         before = os.fstat(source.fileno())
-        if expected_identity is not None and identity(before)!=expected_identity:
+        if expected_identity is not None and identity(before)!=tuple(expected_identity):
             raise ArtifactError('Source files changed during backup')
         digest = hashlib.sha256()
         output = None
@@ -113,76 +132,73 @@ def file_hash(root, key, *, destination=None, expected_identity=None):
         return dict(bytes=before.st_size,sha256=digest.hexdigest(),mode=before.st_mode&0o700)
 
 
-def copy_tree(source, destination, *, exclude=()):
+def copy_tree(source, destination, *, exclude=(), indexed=False):
+    from .backup_inventory import DiskMap, FileTree
     before = scan(source,exclude=exclude)
     destination.mkdir(mode=0o700)
-    directories = [key for key,info in before.items() if stat.S_ISDIR(info[2])]
-    for key in sorted(directories,key=lambda k:(k.count('/'),k)):
-        (destination/key).mkdir(mode=0o700)
-    files = {}
-    for key,info in sorted(before.items()):
-        if stat.S_ISREG(info[2]):
+    directories, files = DiskMap(), DiskMap()
+    for key,info in before.items():
+        if stat.S_ISDIR(info[2]):
+            (destination/key).mkdir(mode=0o700)
+            directories.add(key)
+        else:
             files[key]=file_hash(source,key,destination=destination/key,expected_identity=info)
     if scan(source,exclude=exclude)!=before:
         raise ArtifactError('Source files changed during backup')
     sync_tree(destination)
-    return dict(directories=sorted(directories),files=files), before
+    tree = FileTree(directories,files) if indexed else dict(directories=list(directories),files=dict(files.items()))
+    return tree, before
 
 
 def copy_selected(source, destination, keys):
-    """Copy a frozen list of immutable files, allowing unrelated new publication.
-
-    Caller retains those files against deletion. A changed selected inode still
-    fails, including a change after its copy; unselected workspaces are not read.
-    """
+    """Retain selected immutable files, checking their identities again after copying."""
+    from .backup_inventory import DiskMap, FileTree
     source = existing_directory(source)
-    keys = sorted(set(keys))
-    directories = set()
-    before = {}
+    directories, before, files = DiskMap(), DiskMap(), DiskMap()
     for key in keys:
         parts = name(key).parts
         for i in range(1, len(parts)):
             directories.add('/'.join(parts[:i]))
         with open_file(source, key) as stream:
             before[key] = identity(os.fstat(stream.fileno()))
-    if len(keys) + len(directories) > MAX_ENTRIES:
-        raise ArtifactError('Backup file inventory exceeds its entry limit')
     destination.mkdir(mode=0o700)
-    for key in sorted(directories, key=lambda k: (k.count('/'), k)):
+    for key in directories:
         (destination/key).mkdir(mode=0o700)
-    files = {key:file_hash(source,key,destination=destination/key,expected_identity=before[key]) for key in keys}
-    for key in keys:
+    for key, info in before.items():
+        files[key]=file_hash(source,key,destination=destination/key,expected_identity=info)
+    for key, info in before.items():
         with open_file(source,key) as stream:
-            if identity(os.fstat(stream.fileno())) != before[key]:
+            if identity(os.fstat(stream.fileno())) != tuple(info):
                 raise ArtifactError('Selected source files changed during backup')
     sync_tree(destination)
-    return dict(directories=sorted(directories),files=files)
+    return FileTree(directories, files)
 
 
-def check_tree(root, expected, *, exclude=()):
-    if (type(expected) is not dict or set(expected)!={'directories','files'} or
-            type(expected['directories']) is not list or type(expected['files']) is not dict or
-            len(expected['files'])+len(expected['directories'])>MAX_ENTRIES):
-        raise ArtifactError('Invalid backup file inventory')
-    if len(set(expected['directories']))!=len(expected['directories']):
-        raise ArtifactError('Duplicate backup directory')
-    for key in expected['directories']: name(key)
-    for key,value in expected['files'].items():
-        name(key)
-        if (type(value) is not dict or set(value)!={'bytes','sha256','mode'} or
-                type(value['bytes']) is not int or value['bytes']<0 or
-                type(value['sha256']) is not str or len(value['sha256'])!=64 or
-                any(c not in '0123456789abcdef' for c in value['sha256']) or
-                type(value['mode']) is not int or value['mode']&~0o700):
-            raise ArtifactError('Invalid backup file checksum')
-    current = scan(root,exclude=exclude)
-    dirs = sorted(key for key,info in current.items() if stat.S_ISDIR(info[2]))
-    files = sorted(key for key,info in current.items() if stat.S_ISREG(info[2]))
-    if dirs!=sorted(expected['directories']) or files!=sorted(expected['files']):
+def check_tree(root, expected, *, exclude=(), overrides=None):
+    from .backup_inventory import FileTree, valid_receipt
+    if isinstance(expected,FileTree):
+        dirs = expected['directories']
+    else:
+        if (type(expected) is not dict or set(expected)!={'directories','files'} or
+                type(expected['directories']) is not list or type(expected['files']) is not dict):
+            raise ArtifactError('Invalid backup file inventory')
+        dirs = set(expected['directories'])
+        if len(dirs)!=len(expected['directories']):
+            raise ArtifactError('Duplicate backup directory')
+    files = expected['files']
+    ndirs = nfiles = 0
+    for key,info in walk(root,exclude=exclude):
+        if stat.S_ISDIR(info[2]):
+            if key not in dirs:
+                raise ArtifactError('Backup or restored file inventory differs')
+            ndirs += 1
+        else:
+            receipt = (overrides or {}).get(key) or files.get(key)
+            if not valid_receipt(receipt) or file_hash(root,key,expected_identity=info)!=receipt:
+                raise ArtifactError('Backup or restored file checksums differ')
+            nfiles += 1
+    if ndirs!=len(dirs) or nfiles!=len(files):
         raise ArtifactError('Backup or restored file inventory differs')
-    for key in files:
-        if file_hash(root,key)!=expected['files'][key]:
-            raise ArtifactError('Backup or restored file checksums differ')
 
 
 def read_metadata(path):
@@ -203,10 +219,19 @@ def read_metadata(path):
 
 
 def sync_tree(root):
-    for directory,_,_ in os.walk(root,topdown=False):
-        fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-        try: os.fsync(fd)
-        finally: os.close(fd)
+    """Sync directories bottom-up without materialising wide lists of files."""
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    def sync(fd):
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    child=os.open(entry.name,flags,dir_fd=fd)
+                    try: sync(child)
+                    finally: os.close(child)
+        os.fsync(fd)
+    fd=os.open(root,flags)
+    try: sync(fd)
+    finally: os.close(fd)
 
 
 def publish(source, destination):

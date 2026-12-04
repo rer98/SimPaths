@@ -29,6 +29,7 @@ from . import test_backup_schedule as schedules
 from . import test_backup_single as singles
 from . import test_backup_transport as transfers
 from .backup_stream import Archive
+from .backup_visualiser import inventory as backup_visual_tree
 from .artifacts import ArtifactError
 from .releases import atomic_json
 
@@ -119,6 +120,85 @@ class StreamArchiveTests(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(content),mode='r:gz') as tar:
             tar.extractall(target,filter=private_filter)
         self.assertEqual(backup.verify(target/'backup'),manifest)
+
+    def test_indexed_manifest_verifies_after_workspace_cleanup_and_rejects_receipt_changes(self):
+        from . import backup_inventory as inventory
+        fixture=fixtures.BackupFileTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        root,manifest=fixture.build_backup()
+        # Read the existing format before writing the equivalent indexed snapshot.
+        self.assertEqual(backup.verify(root),manifest)
+        with inventory.workspace(self.root):
+            manifest['state_tree']=backup_visual_tree(root/'state')
+            header=inventory.write(root,manifest)
+            parsed=backup.verify(root)
+        self.assertEqual(backup.summary(parsed,'verify'),backup.summary(manifest,'verify'))
+        self.assertEqual(header['inventory'],backup_files.file_hash(root,inventory.FILENAME))
+        backup.check_restored_files(root,parsed,root/'state')
+        payload=(root/inventory.FILENAME).read_bytes()
+        (root/inventory.FILENAME).write_bytes(payload.replace(b'"object"',b'"Object"',1))
+        with self.assertRaises(ArtifactError):
+            backup.verify(root)
+        (root/inventory.FILENAME).write_bytes(payload+b'["end"]\n')
+        with self.assertRaises(ArtifactError):
+            backup.verify(root)
+
+    def test_large_legacy_reader_validates_inline_and_external_trees(self):
+        fixture=fixtures.BackupFileTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        root,manifest=fixture.build_backup()
+        folder=root/'prepared/0000'
+        folder.mkdir(mode=0o700)
+        (folder/'data').write_bytes(b'fictional')
+        manifest['prepared']=[dict(directory='prepared/0000',source=str(self.root/'external'),
+            tree=dict(directories=[],files={'data':backup_files.file_hash(folder,'data')}))]
+        atomic_json(root/'manifest.json',manifest)
+        with patch.object(backup,'INLINE_MANIFEST_BYTES',1):
+            parsed=backup.verify(root)
+            self.assertEqual(parsed['prepared'][0]['tree']['files']['data'],manifest['prepared'][0]['tree']['files']['data'])
+            (folder/'data').write_bytes(b'changed')
+            with self.assertRaisesRegex(ArtifactError,'checksums'):
+                backup.verify(root)
+
+    def test_training_imports_stream_to_the_exact_canonical_relocated_file(self):
+        fixture=fixtures.BackupFileTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        root,manifest=fixture.build_backup()
+        path=root/'state/training-imports.json'
+        values=[str(fixture.state/'a'),str(fixture.state/'b ü')]
+        atomic_json(path,values)
+        manifest['state_tree']['files'][path.name]=backup_files.file_hash(path.parent,path.name)
+        for selected in (values,[]):
+            atomic_json(path,selected)
+            buf=io.BytesIO()
+            receipt=backup.training_imports(root,manifest,self.root,output=buf)
+            canonical=(json.dumps([str(self.root/Path(v).name) for v in selected],indent=2)+'\n').encode()
+            self.assertEqual(buf.getvalue(),canonical)
+            self.assertEqual(receipt,dict(bytes=len(canonical),sha256=hashlib.sha256(canonical).hexdigest(),mode=0o600))
+        atomic_json(path,['/unregistered'])
+        with self.assertRaises(ArtifactError):
+            backup.training_imports(root,manifest,self.root)
+
+    def test_duplicate_indexed_file_or_directory_fails_even_with_recomputed_receipt(self):
+        from . import backup_inventory as inventory
+        fixture=fixtures.BackupFileTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        root,manifest=fixture.build_backup()
+        manifest['state_tree']=backup_visual_tree(root/'state')
+        header=inventory.write(root,manifest)
+        path=root/inventory.FILENAME
+        data=path.read_bytes()
+        for tag in (b'["directory",',b'["file",'):
+            line=next(row for row in data.splitlines(keepends=True) if row.startswith(tag))
+            path.write_bytes(data.replace(line,line+line,1))
+            header['inventory']=backup_files.file_hash(root,inventory.FILENAME)
+            atomic_json(root/'manifest.json',header)
+            with self.assertRaisesRegex(ArtifactError,'Duplicate'):
+                backup.verify(root)
 
     def test_links_special_files_and_duplicate_or_unsafe_members_are_rejected(self):
         (self.source/'link').symlink_to(self.root/'outside')

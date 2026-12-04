@@ -113,8 +113,21 @@ commands copy private files without compression; allow room for a complete secon
 copy and the dump when using those commands. The scheduled encrypted runner uses
 direct archive capture instead, as described below, and does not create that
 second uncompressed MultiRun/Visualiser tree.
-File inventories are bounded to 100,000 entries per tree and 64 MiB of metadata.
-Exceeding a bound or running out of space fails without publishing a backup.
+New backups include a small private `manifest.json` with the size and SHA-256 of
+`inventory.jsonl`. The inventory records each directory and each file’s length,
+owner-mode bits and SHA-256. Capture and restore check the records sequentially
+and use private disk-backed indexes for path lookups. The inventory can exceed
+64 MiB and span more than 100,000 entries. Allow disk space and inodes for the
+temporary indexes as well as the encrypted archive. An interrupted capture can
+retry, and the previous verified backup remains available.
+
+Use the updated restore tools for indexed backups. They also read the existing
+single-manifest backups. Source-format checks still apply, including the Visualiser’s
+64 MiB limit per uncompressed seed summary and 25,000 sections per chart index.
+Ordinary simulation payloads and database dumps are read in chunks. The systemd
+service retains its 512 MiB memory ceiling. Its cgroup memory peak includes the
+backup process, helpers in the unit and charged filesystem cache. Record
+`memory.peak` from the unit’s cgroup while it still exists.
 
 ## Prepare an offline maintenance window
 

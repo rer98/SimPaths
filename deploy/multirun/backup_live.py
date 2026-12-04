@@ -17,9 +17,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from .artifacts import ArtifactError, write_attribution
-from .backup_files import copy_selected, copy_tree, file_hash, has_space, publish, reserve_space, scan, sync_tree
+from . import backup_inventory
+from .backup_files import copy_selected, copy_tree, file_hash, has_space, publish, reserve_space, walk, sync_tree
 from .maintenance import GATE, state_guard
-from .releases import ReleaseRegistry, atomic_json, existing_directory
+from .releases import ReleaseRegistry, existing_directory
 
 FORMAT = 'simpaths.multirun.backup.v4'
 
@@ -60,7 +61,7 @@ def selected_files(c, queue, state):
     from .backup_output_receipts import verify_completed_output
     from .prepared_dataset import verify_snapshot
     from .backup import source_roots
-    keys = set()
+    keys = backup_inventory.DiskMap()
     uploads = rows(c,queue,"SELECT id,bytes,sha256 FROM {} WHERE state='ready'",['uploads'])
     for row in uploads:
         key='uploads/'+row['id']
@@ -80,7 +81,7 @@ def selected_files(c, queue, state):
             raise ArtifactError('A prepared dataset differs from its PostgreSQL receipt')
         verify_snapshot(path,receipt)
         if path.is_relative_to(state):
-            keys.update((path.relative_to(state)/key).as_posix() for key,info in scan(path).items() if stat.S_ISREG(info[2]))
+            keys.add_all((path.relative_to(state)/key).as_posix() for key,info in walk(path) if stat.S_ISREG(info[2]))
     roots=source_roots(state,[p['location'] for p in prepared])
     for row in finished_attempts(c,queue):
         base=state/'execution'/row['execution_key']
@@ -97,7 +98,7 @@ def selected_files(c, queue, state):
             if (base/leaf).exists(): keys.add((base.relative_to(state)/leaf).as_posix())
         diagnostics=base/'diagnostics'
         if diagnostics.exists():
-            keys.update((diagnostics.relative_to(state)/k).as_posix() for k,v in scan(diagnostics).items() if stat.S_ISREG(v[2]))
+            keys.add_all((diagnostics.relative_to(state)/k).as_posix() for k,v in walk(diagnostics) if stat.S_ISREG(v[2]))
         # A pending raw-only request can remain blocked by a missing summary.
         # Its still-retained raw files are the recovery source until the worker
         # confirms deletion. Never produce a rawless snapshot during that gap.
@@ -121,7 +122,7 @@ def selected_files(c, queue, state):
             existing_directory(run)
             csv=run/'csv'
             if csv.exists():
-                keys.update((csv.relative_to(state)/key).as_posix() for key,info in scan(csv).items() if stat.S_ISREG(info[2]))
+                keys.add_all((csv.relative_to(state)/key).as_posix() for key,info in walk(csv) if stat.S_ISREG(info[2]))
             if (run/'input/options.txt').exists(): keys.add((run/'input/options.txt').relative_to(state).as_posix())
     return keys,roots
 
@@ -160,7 +161,7 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
         raise ArtifactError('Keep backups outside service state')
     staging=Path(tempfile.mkdtemp(prefix='.backup-incomplete-',dir=parent))
     try:
-        with reserve_space(minimum_free_gib*1024**3),state_guard(state),file_guard(state,backup=True,wait_seconds=60),ExitStack() as stack:
+        with reserve_space(minimum_free_gib*1024**3),backup_inventory.workspace(parent),state_guard(state),file_guard(state,backup=True,wait_seconds=60),ExitStack() as stack:
             if (state/GATE).exists(): raise ArtifactError('Activate or finish the inactive restoration first')
             registry=ReleaseRegistry(state)
             stack.enter_context(registry.locked())
@@ -217,19 +218,21 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                 # fenced separately. Receiving uploads/new workspaces stay writable.
                 for folder in ('releases','release'):
                     if (state/folder).exists():
-                        keys.update(folder+'/'+k for k,v in scan(state/folder).items()
+                        keys.add_all(folder+'/'+k for k,v in walk(state/folder)
                             if stat.S_ISREG(v[2]) and not any(p.startswith('.pending-') for p in Path(k).parts))
                 for key in ('session-secret','administrator-password.json','training-imports.json','.performance-fingerprint-key','performance-platform.json',
                             'release-retirement-policy.json','release-retirement.json',
                             'storage-budget.json','storage-budget-status.json'):
                     if (state/key).exists(): keys.add(key)
-                estimate=sum((state/k).stat().st_size for k in keys)
-                estimate+=sum(v[3] for p in roots for v in scan(p['source']).values() if stat.S_ISREG(v[2]))
-                if not has_space(parent,estimate if stream is None else 0):
+                estimate=0
+                if stream is None:
+                    estimate=sum((state/k).stat().st_size for k in keys)
+                    estimate+=sum(v[3] for p in roots for _,v in walk(p['source']) if stat.S_ISREG(v[2]))
+                if not has_space(parent,estimate):
                     raise ArtifactError('Insufficient free space for the complete online backup')
                 tools.dump(staging/'database.dump',schema=[queue.schema,*vm_schemas],snapshot=snapshot)
                 if stream is None:
-                    tree=copy_selected(state,staging/'state',keys)
+                    copy_selected(state,staging/'state',keys)
                     for entry in single_state.iterdir():os.rename(entry,staging/'state'/entry.name)
                     single_state.rmdir()
                 else:
@@ -237,19 +240,17 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                         # Validate the exact captured import metadata later, not
                         # a second read of a potentially newer live file.
                         file_hash(state,'training-imports.json',destination=staging/'state/training-imports.json')
-                        keys.remove('training-imports.json')
-                    tree=stream.copy_selected(state,'state',keys)
+                        del keys['training-imports.json']
+                    stream.copy_selected(state,'state',keys)
                 from .backup_visualiser import capture as capture_visualiser,inventory as visualiser_inventory
                 visualiser=capture_visualiser(state,staging/'state',c,queue,stream=stream)
                 for key in ('uploads','artifacts','execution'):
                     (staging/'state'/key).mkdir(mode=0o700,exist_ok=True)
                     if stream is not None: stream.mkdir('state/'+key)
-                    if key not in tree['directories']: tree['directories'].append(key)
-                tree['directories'].sort()
                 (staging/'prepared').mkdir(mode=0o700)
                 if stream is not None: stream.mkdir('prepared')
                 for root in roots:
-                    if stream is None: root['tree'],_=copy_tree(Path(root['source']),staging/root['directory'])
+                    if stream is None: root['tree'],_=copy_tree(Path(root['source']),staging/root['directory'],indexed=True)
                     else: root['tree']=stream.copy_tree(Path(root['source']),root['directory'])
                 images.update(r['model_digest'] for r in rows(c,queue,'SELECT model_digest FROM {}',['prepared_locations']))
                 # SingleRun exports are new backup-owned files, so inventory them
@@ -266,13 +267,11 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                 backup.training_imports(staging,manifest,state)
                 write_attribution(staging); (staging/'COPYRIGHT.md').chmod(0o600)
                 manifest['attribution']=file_hash(staging,'COPYRIGHT.md')
-                atomic_json(staging/'manifest.json',manifest)
                 if stream is None:
+                    backup_inventory.write(staging,manifest)
                     backup.verify(staging); sync_tree(staging); publish(staging,destination)
                 else:
-                    for key in ('database.dump','COPYRIGHT.md','manifest.json'):
-                        stream.add_file(staging/key,key)
-                    stream.check(manifest)
+                    stream.finish(staging,manifest)
         return manifest
     finally:
         if staging.exists(): shutil.rmtree(staging)

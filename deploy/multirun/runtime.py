@@ -693,6 +693,7 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             resources=Resources(getattr(args,'visualiser_cpu_millis',1000),args.visualiser_memory_mib,
                                 getattr(args,'visualiser_storage_mib',512)),
             runtime=args.visualiser_timeout_seconds,automatic=automatic,max_workers=workers,
+            automatic_limit=getattr(args,'visualiser_automatic_limit',9),
             seed_workers=seed_workers,
             handover=getattr(args,'visualiser_handover',False),
             resource_scope=scopes,bounded_comparisons=getattr(args,'visualiser_bounded_comparisons',False),

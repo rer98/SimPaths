@@ -45,7 +45,7 @@ DEFAULTS = {
     'notifications': {'enabled': False, 'retention_cleanup': False, 'admin_email': '',
                       'storage_wait_emails': False, 'storage_wait_hours': 6},
     'visualiser': {'build': '', 'preview': False, 'memory_mib': 1024, 'timeout_seconds': 600,
-                  'automatic': False, 'max_workers': 1, 'seed_workers': 1, 'handover': False,
+                  'automatic': False, 'automatic_limit': 9, 'max_workers': 1, 'seed_workers': 1, 'handover': False,
                   'pipeline_storage': False, 'compact_summaries': False,
                   'cpu_millis': 1000, 'storage_mib': 512,
                   'protected': False, 'hard_limits': False, 'bounded_comparisons': False,
@@ -217,6 +217,7 @@ def load_config(path):
         visualiser['build'] = absolute(visualiser['build'], 'visualiser.build')
         if visualiser['build'].is_relative_to(root) or root.is_relative_to(visualiser['build']):
             raise ValueError('Install the public Visualiser build outside private storage')
+    number(visualiser['automatic_limit'], 'visualiser.automatic_limit', 1, 1025)
     number(visualiser['memory_mib'], 'visualiser.memory_mib', 512, 4096)
     number(visualiser['timeout_seconds'], 'visualiser.timeout_seconds', 60, 10800)
     for key, low, high in (('max_workers',1,2), ('seed_workers',1,2), ('cpu_millis',1000,2000),

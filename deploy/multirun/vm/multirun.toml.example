@@ -111,6 +111,8 @@ storage_wait_hours = 6
 # Optional pinned development build, for own inputs/public training only.
 build = ""
 preview = false
+# Maximum experiment size for automatic charts when preparation is enabled.
+automatic_limit = 9
 memory_mib = 1024
 timeout_seconds = 600
 # Independent chart and per-seed-summary periods, capped by source access.

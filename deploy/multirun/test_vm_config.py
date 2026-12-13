@@ -146,6 +146,18 @@ class VMConfigTests(unittest.TestCase):
         self.assertEqual(settings.visualiser_cache_hours,720)
         with self.assertRaises(ValueError):self.config(text.replace('summary_hours = 336','summary_hours = 8761'))
 
+    def test_automatic_chart_limit_is_independent_of_the_preparation_switch(self):
+        default='automatic_limit = 9'
+        self.assertIn(default,self.text)
+        self.assertEqual(self.config(self.text.replace(default,'')).visualiser_automatic_limit,9)
+        for value in (1,60,1025):
+            options=self.config(self.text.replace(default,f'automatic_limit = {value}'))
+            self.assertEqual(options.visualiser_automatic_limit,value)
+            self.assertFalse(options.visualiser_automatic)
+        for bad in ('0','1026','true','"60"','60.5'):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                self.config(self.text.replace(default,'automatic_limit = '+bad))
+
     def test_throughput_candidate_is_explicit_and_protects_non_model_work(self):
         text=(TEMPLATE.parent/'throughput.toml.example').read_text().replace(
             'sha256:REPLACE_WITH_64_HEXADECIMAL_DIGITS','sha256:'+'a'*64)
@@ -153,6 +165,7 @@ class VMConfigTests(unittest.TestCase):
         self.assertTrue(options.adaptive_cpu)
         self.assertTrue(options.lend_idle_interactive_cpu)
         self.assertTrue(options.visualiser_automatic)
+        self.assertEqual(options.visualiser_automatic_limit,60)
         self.assertEqual(options.visualiser_max_workers,2)
         self.assertEqual(options.visualiser_seed_workers,2)
         self.assertTrue(options.visualiser_handover)

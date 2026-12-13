@@ -6,10 +6,26 @@ Bounded configuration selection, summary preservation and large-experiment capac
 
 # Large experiments in the Visualiser
 
-The automatic preparation cutoff is **nine configurations, including the
-baseline**. Experiments at or below that size keep their direct chart workflow:
-completion prepares standalone charts and comparisons against the chosen
-baseline. Larger experiments open a configuration chooser first. It shows fifty
+The private executor reads `automatic_limit` in the `[visualiser]` section of
+`multirun.toml`. The setting accepts an integer from 1 to 1,025, including
+the baseline in the count. Omitting it preserves the default of nine.
+The throughput example sets `automatic_limit = 60` for longer trials.
+It leaves experiment submission limits, storage quotas and worker budgets unchanged.
+
+With automatic preparation enabled for the service and experiment, a run at
+or below this limit prepares every eligible chart and each applicable comparison
+against the selected baseline. With 60 eligible configurations and one baseline,
+expect 60 chart sets and 59 comparisons. Above the limit, the entire experiment
+uses summary preparation, including the first 60 configurations.
+
+This setting applies across the service when the executor starts. Change it
+between trials. Historical discovery can revisit eligible older experiments
+under the new limit. Check for competing preparation work before measuring
+throughput. To restore the default, set `automatic_limit = 9` and restart the
+executor. Previously published charts retain their normal expiry.
+
+The viewer independently opens a configuration chooser for experiments with
+more than nine configurations. It shows fifty
 configurations per page, searches names, numbers and saved settings, filters a
 varying parameter by value, and can show only completed available configurations.
 Up to nine configurations can be selected, including an optional baseline.
@@ -24,11 +40,10 @@ its charts become available as the selected simulations finish.
 
 ## Preparation and scientific results
 
-For large experiments, completion prepares and protects per-seed scientific
-summaries for all available configurations. Detailed standalone charts and
-baseline comparisons are prepared when requested, then reused from the existing
-cache. First-time charts can therefore take time; the chooser states this before
-opening. Small experiments keep automatic chart preparation.
+Above the automatic preparation limit, completion prepares and protects per-seed
+scientific summaries for all available configurations. The service prepares
+detailed standalone charts and baseline comparisons on request and caches them
+for reuse. First-time charts can therefore take time.
 
 Summary-only preparation uses the same bounded worker, original deadline,
 shutdown checkpoints and current source authorisation. It releases processing
@@ -79,7 +94,8 @@ Transient summary-preparation receipts can be rediscovered from the database and
 retained cache. Install compatible backup/readers before compressed writes resume;
 an older reader cannot interpret the new summary receipt format.
 
-The focused qualification covers nine versus ten configurations, all 21 chooser
+The focused qualification covers the default nine versus ten configurations,
+the throughput setting at 60 versus 61 configurations, all 21 chooser
 pages for a 1,025-configuration fixture, selected chart and ZIP isolation, late
 requests during summary preparation, fresh revocation, unchanged calculations,
 10,240 synthetic cache entries, fixed deadlines, and compressed backup recovery

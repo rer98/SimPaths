@@ -26,6 +26,8 @@ const AvailableResults=React.memo(function AvailableResults({row,baselineNames})
     {row.charts_ready&&<div>Charts ready</div>}
     {row.comparison_baselines?.map(ordinal=><div key={ordinal}>Comparison with baseline #{ordinal}
       {baselineNames?.[ordinal]&&' ('+baselineNames[ordinal]+')'}</div>)}
+    {row.failed_baselines?.map(ordinal=><div key={'failed-'+ordinal}><strong>Comparison failed</strong> with baseline #{ordinal}
+      {baselineNames?.[ordinal]&&' ('+baselineNames[ordinal]+')'}. Select both configurations to retry.</div>)}
   </td>;
 });
 export function ExperimentChooser({experiment,current=null,force=false,onOpen}){

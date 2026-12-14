@@ -24,6 +24,7 @@ async function fixture({query='',saved=null,offline=false,total=1024,missing=fal
   const row=n=>({configuration:id(n),ordinal:n+1,name:'Policy '+(n+1),state:'succeeded',selectable:true,
     ready:true,summaries_ready:n!==8,charts_ready:n===7||n<5&&chartsReady,
     comparison_baselines:n===7?(pairsReady?[1,2,601]:[1,601]):n>0&&n<5&&pairsReady?[1]:[],
+    failed_baselines:n===13?[1]:[],
     settings:{'model.flag':String(!!(n%2)),'model.rate':String(n)}});
   const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'x-visualiser-cache-scope':scope}});
   w.fetch=async(url,options={})=>{
@@ -67,6 +68,16 @@ async function fixture({query='',saved=null,offline=false,total=1024,missing=fal
     prepare:handler=>preparation=handler,ready:(charts,pairs)=>{chartsReady=charts;pairsReady=pairs;}};
 }
 
+test('failed comparisons identify their baseline before the alternative is selected',async()=>{
+  const f=await fixture({total:24});
+  try{
+    await wait(()=>f.doc.querySelectorAll('tbody tr').length===24);
+    const row=f.doc.querySelectorAll('tbody tr')[13];
+    assert.equal(row.querySelector('input').checked,false);
+    assert.match(row.textContent,/Comparison failed with baseline #1 \(Policy 1\)/);
+    assert.deepEqual(f.posts,[]);
+  }finally{f.dom.window.close();}
+});
 test('all 21 pages preserve chosen members and enforce nine including the baseline',async()=>{
   const f=await fixture();try{
     await wait(f.idle);assert.equal(f.posts.length,0);

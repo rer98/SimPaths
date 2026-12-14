@@ -95,7 +95,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: rer98/JAS-mine-web
-          ref: 2f1a7a68ccd590ebf94b3dc423499723c2e09b72
+          ref: 6c4ede31ac4c39c74e8d3fac093f3c00b8ad2c6c
           token: ${{ secrets.VISUALISER_FRONTEND_READ_TOKEN || github.token }}
           persist-credentials: false
           sparse-checkout-cone-mode: false

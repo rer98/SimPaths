@@ -9,14 +9,16 @@ Bounded configuration selection, summary preservation and large-experiment capac
 The private executor reads `automatic_limit` in the `[visualiser]` section of
 `multirun.toml`. The setting accepts an integer from 1 to 1,025, including
 the baseline in the count. Omitting it preserves the default of nine.
-The throughput example sets `automatic_limit = 60` for longer trials.
+The throughput example sets `automatic_limit = 129` to allow a separate baseline
+plus all 128 combinations of seven Boolean variables.
 It leaves experiment submission limits, storage quotas and worker budgets unchanged.
 
 With automatic preparation enabled for the service and experiment, a run at
 or below this limit prepares every eligible chart and each applicable comparison
-against the selected baseline. With 60 eligible configurations and one baseline,
-expect 60 chart sets and 59 comparisons. Above the limit, the entire experiment
-uses summary preparation, including the first 60 configurations.
+against the selected baseline. With 129 eligible configurations including
+the baseline, expect 129 chart sets and 128 comparisons. With this setting,
+experiments of 130 or more configurations automatically prepare only summaries
+for the entire experiment.
 
 This setting applies across the service when the executor starts. Change it
 between trials. Historical discovery can revisit eligible older experiments

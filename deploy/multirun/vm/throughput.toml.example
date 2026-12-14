@@ -91,8 +91,9 @@ storage_wait_hours = 6
 build = "/opt/simpaths-online/visualiser-preparation"
 preview = true
 automatic = true
-# Include the baseline in the automatic chart cutoff. Views remain limited to nine.
-automatic_limit = 60
+# Allow a separate baseline plus all combinations of seven Boolean variables.
+# Views remain limited to nine configurations, including the baseline.
+automatic_limit = 129
 protected = true
 hard_limits = true
 bounded_comparisons = true

@@ -150,7 +150,7 @@ class VMConfigTests(unittest.TestCase):
         default='automatic_limit = 9'
         self.assertIn(default,self.text)
         self.assertEqual(self.config(self.text.replace(default,'')).visualiser_automatic_limit,9)
-        for value in (1,60,1025):
+        for value in (1,60,129,1025):
             options=self.config(self.text.replace(default,f'automatic_limit = {value}'))
             self.assertEqual(options.visualiser_automatic_limit,value)
             self.assertFalse(options.visualiser_automatic)
@@ -165,7 +165,7 @@ class VMConfigTests(unittest.TestCase):
         self.assertTrue(options.adaptive_cpu)
         self.assertTrue(options.lend_idle_interactive_cpu)
         self.assertTrue(options.visualiser_automatic)
-        self.assertEqual(options.visualiser_automatic_limit,60)
+        self.assertEqual(options.visualiser_automatic_limit,129)
         self.assertEqual(options.visualiser_max_workers,2)
         self.assertEqual(options.visualiser_seed_workers,2)
         self.assertTrue(options.visualiser_handover)

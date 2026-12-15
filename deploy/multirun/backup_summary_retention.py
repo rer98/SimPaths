@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+import time
 
 from .artifacts import ArtifactError
 
@@ -34,6 +35,20 @@ def source_rows(connection, queue):
             sql.Identifier(schema, 'attempts')), (queue.pool_id,)).fetchall()
 
 
+def _deadlines(holds):
+    """Index only admitted, exact attempts while the caller excludes hold changes."""
+    from .backup_inventory import DiskMap
+    from .visualiser_summary_holds import digest
+    deadlines = DiskMap()
+    for key, record in holds.load().items():
+        for unit, attempts in holds.units({key: record}).items():
+            for attempt in attempts:
+                if attempt is not None:
+                    index = digest([unit, attempt])
+                    deadlines[index] = max(deadlines.get(index, 0), record['expires_at'])
+    return deadlines
+
+
 def verify_bundles(state, rows, *, now=None):
     """Caller owns either the summary-cache guard or inactive destination guard.
 
@@ -42,7 +57,7 @@ def verify_bundles(state, rows, *, now=None):
     """
     from .visualiser_backend import VisualiserBackend
     from .visualiser_summary_cache import SummaryCache
-    from .visualiser_summary_holds import scope
+    from .visualiser_summary_holds import scope, digest
     if now is None:
         now = datetime.now(timezone.utc).timestamp()
     if len(rows) > 8192:
@@ -56,6 +71,7 @@ def verify_bundles(state, rows, *, now=None):
     cache = SummaryCache(root, maximum_entries=32768)
     verified = 0
     try:
+        deadlines = _deadlines(cache.holds)
         for row in current:
             description = row['summary_backend']
             files = description['calculation']['files']
@@ -74,14 +90,18 @@ def verify_bundles(state, rows, *, now=None):
                 VisualiserBackend._summary_inputs(source, run))
                 for run in configuration['runs']]
             deadline = row['summary_expires_at'].timestamp()
-            records = {key: record for key, record in cache.holds.load().items()
-                       if record['expires_at'] >= deadline}
-            admitted = cache.holds.units(records)
-            if any(not cache.holds.matches(identity, admitted) for identity in identities):
-                raise ValueError('Summary protection ends before the fixed source deadline')
             if any(scope(identity) != scope(identities[0]) for identity in identities):
                 raise ValueError('Retained calculation identities differ')
-            cache._verify_retained_locked(identities)
+            ends = [deadlines.get(digest([cache.holds.identity_unit(identity),
+                                         identity['execution']['attempt']]), 0)
+                    for identity in identities]
+
+            def protection():
+                checked_at = time.time()
+                if any(end < deadline or end <= checked_at for end in ends):
+                    raise ValueError('Summary protection ends before the fixed source deadline')
+
+            cache._verify_bundle_locked(identities, protection)
             verified += len(identities)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise ArtifactError('Fixed source-summary protection could not be verified') from error

@@ -16,6 +16,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stderr
 
 from .artifacts import ArtifactError
@@ -92,6 +93,53 @@ class FixedSummaryRecoveryTests(unittest.TestCase):
         key=hashlib.sha256(canonical(self.identities[0])).hexdigest()
         (self.root/key/'metrics.json').write_bytes(b'corrupt')
         with self.assertRaises(ArtifactError):self.verify()
+
+    def test_one_hold_inventory_for_different_sql_deadlines(self):
+        from .visualiser_summary_holds import SummaryHolds
+        other=deepcopy(self.row)
+        other['summary_expires_at']=datetime.fromtimestamp(self.deadline-30,timezone.utc)
+        with patch.object(SummaryHolds,'load',autospec=True,side_effect=SummaryHolds.load) as read:
+            self.assertEqual(self.verify([self.row,other]),dict(sources=2,seeds=4))
+            self.assertEqual(read.call_count,1)
+        self.hold(self.deadline-10)
+        with self.assertRaises(ArtifactError):self.verify([other,self.row])
+
+    def test_overlapping_holds_maintain_the_longest_exact_seed_deadline(self):
+        from .visualiser_summary_holds import digest
+        records=self.cache.holds.load()
+        extra=deepcopy(next(iter(records.values())))
+        extra.update(comparison='b'*64,expires_at=self.deadline-30)
+        key=digest([extra['owner'],extra['experiment'],extra['comparison']])
+        records[key]=extra
+        self.cache.holds.save(records)
+        self.assertEqual(self.verify(),dict(sources=1,seeds=2))
+        for record in records.values():
+            if record is not extra:record['configurations'][0]['seeds']=['606']
+        self.cache.holds.save(records)
+        with self.assertRaises(ArtifactError):self.verify()
+
+    def test_expiry_while_hashing_is_detected_without_a_second_inventory(self):
+        from . import visualiser_summary_cache as cache
+        clock=[self.now]
+        original=cache.copy_verified
+        def copy(*args,**kwargs):
+            result=original(*args,**kwargs)
+            clock[0]=self.deadline
+            return result
+        with patch.object(cache,'copy_verified',copy),patch.object(time,'time',lambda:clock[0]):
+            with self.assertRaises(ArtifactError):self.verify()
+        self.assertEqual(clock[0],self.deadline)
+
+    def test_unadmitted_or_different_attempt_cannot_cover_a_retained_seed(self):
+        original=self.cache.holds.load()
+        for attempt,admitted in [('other',True),(None,True),('attempt',False)]:
+            with self.subTest(attempt=attempt,admitted=admitted):
+                records=deepcopy(original)
+                hold=next(iter(records.values()))
+                hold['admitted']=admitted
+                hold['configurations'][0]['attempt']=attempt
+                self.cache.holds.save(records)
+                with self.assertRaises(ArtifactError):self.verify()
 
     def test_expired_promise_is_not_renewed_or_required_for_activation(self):
         self.row['summary_expires_at']=datetime.fromtimestamp(self.now-1,timezone.utc)

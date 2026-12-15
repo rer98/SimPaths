@@ -88,13 +88,23 @@ a Docker image backup. See [release retention](RELEASES.md#retention-image-prote
 
 Committed per-seed Visualiser summaries and ready publications/indexed chart
 sections are included with their checksums, provenance and fixed expiry records.
-Only data matching the captured database snapshot is selected; busy unfinished
-publications, scratch and transient locks are omitted. Capture holds the cache
-maintenance lock throughout this step. It holds one shared publication lock at
-a time, from checking the receipt through copying its files. A composite is
-included only after its components have been copied and its receipt has been
-checked again under lock. Publication count therefore affects capture time and
-storage, without requiring an open descriptor per publication. See
+Only data matching the captured database snapshot is selected. Busy unfinished
+publications, scratch and transient locks are omitted. Under the maintenance
+lock the backup lists publication names, then visits each name in a separate
+critical section. A directory retired between visits is skipped. A missing
+receipt in an existing directory still fails capture. Each visit holds a shared
+job lock until the files have been copied. Maintenance protects the receipt
+and the access timestamp, then releases before the large aggregate and chart
+sections are hashed and streamed. Other jobs can proceed during those reads.
+A composite is included only after its components have been copied and its
+receipt has been checked again under lock.
+
+The final maintenance window covers preferences, budget and summaries. With
+the summary cache locked, the backup indexes admitted holds once by exact seed
+and attempt. It checks the full source deadline and live coverage before and
+after hashing. Inactive recovery repeats these checks with a fresh index.
+Publication count affects capture time and storage without requiring an open
+descriptor per publication. See
 [Visualiser retention and recovery](VISUALISER_RETENTION.md). Regenerable download
 ZIPs are omitted. Maintenance locks and an inactive restore marker are not source
 payload. The updated tool still reads old offline `v1`/online `v2` backups, which

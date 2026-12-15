@@ -115,6 +115,14 @@ class SummaryCache:
 
     def _verify_retained_locked(self, identities, *, require_held=True, check=None):
         """Caller holds the cache lock through any dependent physical deletion."""
+        def protection():
+            admitted = self.holds.units(self.holds.load())
+            if require_held and any(not self.holds.matches(identity, admitted) for identity in identities):
+                raise SummaryCapacityError('Summary storage is not reserved for every retained seed')
+        return self._verify_bundle_locked(identities, protection, check=check)
+
+    def _verify_bundle_locked(self, identities, protection, *, check=None):
+        """Verify immutable bytes between two checks of the caller's retention policy."""
         if (not isinstance(identities, list) or not 1 <= len(identities) <= self.maximum_entries
                 or any(not isinstance(identity, dict) or not identity.get('owner')
                        or not identity.get('configuration') for identity in identities)):
@@ -125,11 +133,9 @@ class SummaryCache:
         keys = [hashlib.sha256(value).hexdigest() for value in encoded]
         if len(set(keys)) != len(keys):
             raise ValueError('Retained summary verification requires distinct seeds')
-        admitted = self.holds.units(self.holds.load())
+        protection()
         for identity, key in zip(identities, keys):
             if check is not None:check()
-            if require_held and not self.holds.matches(identity, admitted):
-                raise SummaryCapacityError('Summary storage is not reserved for every retained seed')
             try:
                 directory = self.root / key
                 receipt, _, _ = self._receipt(directory)
@@ -140,9 +146,7 @@ class SummaryCache:
                 raise ValueError('Retained summaries are unavailable; prepare all compatible seed summaries first') from error
         # Hashing a full set can cross a fixed deadline. An initially live
         # promise is insufficient if it expires before verification ends.
-        admitted = self.holds.units(self.holds.load())
-        if require_held and any(not self.holds.matches(identity, admitted) for identity in identities):
-            raise SummaryCapacityError('Summary storage is not reserved for every retained seed')
+        protection()
         return dict(seeds=len(keys))
 
     @contextmanager

@@ -65,7 +65,7 @@ def _maintenance_lock(state, path):
 
     started = time.monotonic_ns()
     acquired = None
-    phase = 'capture_publications'
+    phase = 'check_preferences_and_budget'
     phase_start = None
     phases_us = {}
     outcome = 'failed'
@@ -106,7 +106,7 @@ def checked_hash(root,name,expected):
         raise ArtifactError('Retained Visualiser content differs from its receipt')
 
 
-def publication(root,key,record):
+def _metadata(root,key,record):
     if (record.get('state') not in ('ready','evicted') or not isinstance(record.get('selection'),dict)
             or not isinstance(record.get('backend'),dict)):
         raise ArtifactError('Invalid ready Visualiser provenance')
@@ -128,6 +128,11 @@ def publication(root,key,record):
                 or any(not isinstance(k,str) or not HEX.fullmatch(k) for k in record['components'])):
             raise ArtifactError('Invalid composite Visualiser dependencies')
         return keys
+    return keys
+
+
+def _payload(root,key,record):
+    keys=set()
     if record.get('artifact_hash_format')!='aggregate-json-v1':
         raise ArtifactError('Reprepare legacy Visualiser files before including them in a new backup')
     checked_hash(root,key+'/published.json',dict(sha256=record['artifact_hash']))
@@ -144,6 +149,13 @@ def publication(root,key,record):
         for section,expected in index['sections'].items():
             if not HEX.fullmatch(section):raise ArtifactError('Invalid retained chart filename')
             name=key+'/views/'+section+'.json';checked_hash(root,name,expected);keys.add(name)
+    return keys
+
+
+def publication(root,key,record):
+    keys=_metadata(root,key,record)
+    if record['state']=='ready' and not record.get('components'):
+        keys.update(_payload(root,key,record))
     return keys
 
 
@@ -179,47 +191,90 @@ def known_source(c,queue,owner,attempt,identity=None):
 
 
 def _capture_publications(root,destination,c,queue,stream,result):
-    """Pin only the publication currently being validated and copied.
+    """Freeze names, then hand off from maintenance to one shared job lock.
 
-    The caller retains maintenance.lock throughout. Workers already writing are
-    omitted. A composite refers to individual publications, never another
-    composite, so defer its receipt until its immutable components are in the
-    archive. Never assume an earlier, unlocked receipt is still current.
+    Admission may rewrite eviction receipts under maintenance alone. Capture
+    metadata before unlocking. Only immutable payloads are read afterwards,
+    still excluding retirement, eviction and processing for that key.
     """
     from jasmine_web.batch.downloads import lock
-    copied=DiskMap()
-    deferred=DiskMap()
+    from jasmine_web.batch.performance_review import read_control
+    try:
+        trace=read_control(root.parents[1])['enabled']
+    except (OSError,ValueError,TypeError,KeyError):
+        trace=False
+    names,copied,deferred=DiskMap(),DiskMap(),DiskMap()
+    count=held=longest=waited=0
+
+    @contextmanager
+    def pin():
+        nonlocal count,held,longest,waited
+        started=time.monotonic_ns()
+        acquired=None
+        try:
+            with capture_lock(root/'maintenance.lock'):
+                acquired=time.monotonic_ns()
+                yield
+        finally:
+            if acquired is not None:
+                duration=time.monotonic_ns()-acquired
+                count+=1
+                held+=duration
+                longest=max(longest,duration)
+                waited+=acquired-started
+
+    def copy(key,keys,*,existing=False):
+        if stream is None:
+            copy_selected(root/key,destination/key,(name[len(key)+1:] for name in keys),existing=existing)
+        else:
+            stream.copy_selected(root,'state/'+ROOT,keys)
 
     def capture_one(key,*,composite=False):
         path=root/key
-        if path.is_symlink():raise ArtifactError('Linked Visualiser publication')
         with ExitStack() as guard:
-            try:guard.enter_context(lock(path/'job.lock',shared=True))
-            except BlockingIOError:return  # Only a busy lock permits skipping a live writer.
-            record=read_metadata(path/'status.json')
-            if record.get('state') not in ('ready','evicted'):return
-            if record.get('components') and not composite:
-                deferred.add(key)
-                return
-            selected=record.get('selection',{})
-            if not isinstance(selected.get('jobs'),list) or not selected['jobs']:
-                raise ArtifactError('Missing retained publication source identities')
-            if not all(known_source(c,queue,selected.get('owner'),job.get('attempt'),job)
-                       for job in selected['jobs']):
-                return  # Publication belongs to work newer than the SQL snapshot.
-            keys=publication(root,key,record)
-            if any(child not in copied for child in record.get('components',[])):return
-            if stream is None:
-                copy_selected(path,destination/key,(name[len(key)+1:] for name in keys))
-            else:
-                stream.copy_selected(root,'state/'+ROOT,keys)
+            with pin():
+                try:info=path.lstat()
+                except FileNotFoundError:
+                    # A completed retirement between visits is allowed. A
+                    # missing receipt in a surviving directory is still fatal.
+                    root.stat()
+                    return
+                if not stat.S_ISDIR(info.st_mode):raise ArtifactError('Invalid Visualiser publication directory')
+                try:guard.enter_context(lock(path/'job.lock',shared=True))
+                except BlockingIOError:return
+                record=read_metadata(path/'status.json')
+                if record.get('state') not in ('ready','evicted'):return
+                if record.get('components') and not composite:
+                    deferred.add(key)
+                    return
+                selected=record.get('selection',{})
+                if not isinstance(selected.get('jobs'),list) or not selected['jobs']:
+                    raise ArtifactError('Missing retained publication source identities')
+                if not all(known_source(c,queue,selected.get('owner'),job.get('attempt'),job)
+                           for job in selected['jobs']):
+                    return
+                # Explicit authorised reads may refresh access.json even
+                # under a shared job lock. Exclude them only for metadata.
+                with capture_lock(path/'access.lock'):
+                    keys=_metadata(root,key,record)
+                    if any(child not in copied for child in record.get('components',[])):return
+                    copy(key,keys)
+            if record['state']=='ready' and not record.get('components'):
+                copy(key,_payload(root,key,record),existing=True)
             if not record.get('components'):copied.add(key)
             result['evictions' if record['state']=='evicted' else 'publications']+=1
 
-    with os.scandir(root) as entries:
-        for entry in entries:
-            if HEX.fullmatch(entry.name):capture_one(entry.name)
-    for key in deferred:capture_one(key,composite=True)
+    outcome='failed'
+    try:
+        with pin(),os.scandir(root) as entries:
+            names.add_all(entry.name for entry in entries if HEX.fullmatch(entry.name))
+        for key in names:capture_one(key)
+        for key in deferred:capture_one(key,composite=True)
+        outcome='complete'
+    finally:
+        if trace and count:
+            _log_maintenance_lock('publication_windows', acquisitions=count,
+                held_us=held//1000, longest_us=longest//1000, wait_us=waited//1000, outcome=outcome)
 
 
 def capture(state,destination,c=None,queue=None,*,stream=None):
@@ -234,11 +289,10 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
     destination=Path(destination)/ROOT
     destination.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     with workspace(destination.parent), ExitStack() as guards:
-        start_phase = guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
         if stream is None:destination.mkdir(mode=0o700)
         _capture_publications(root,destination,c,queue,stream,result)
         keys=DiskMap()
-        start_phase('check_preferences_and_budget')
+        start_phase = guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
         from jasmine_web.batch.visualiser_storage import BUDGET,budget
         if (root/BUDGET).exists():
             budget(root);keys.add(BUDGET)
@@ -276,13 +330,12 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
         start_phase('copy_files' if stream is None else 'stream_files')
         if stream is None:
             copy_selected(root,destination,keys,existing=True)
-            start_phase('verify_copy')
-            verify(Path(destination).parents[1],result)
         else:
             # Publications were already streamed under their individual locks.
             # Keep maintenance and summary locks through the remaining reads.
             stream.copy_selected(root,'state/'+ROOT,keys)
         start_phase('release_locks')
+    if stream is None:verify(Path(destination).parents[1],result)
     return result
 
 

@@ -169,13 +169,11 @@ class VisualiserBackupFilesTests(unittest.TestCase):
             self.capture()
         rows = [json.loads(line.removeprefix('multirun_backup_visualiser_lock '))
                 for line in journal.getvalue().splitlines()]
-        self.assertEqual([r['event'] for r in rows], ['acquired', 'released'])
-        self.assertLessEqual(rows[0]['at_us'], rows[1]['at_us'])
-        self.assertGreaterEqual(rows[0]['wait_us'], 0)
-        self.assertGreater(rows[1]['held_us'], 0)
-        self.assertEqual(rows[1]['outcome'], 'failed')
-        self.assertEqual(rows[1]['last_phase'], 'capture_publications')
-        self.assertEqual(rows[1]['phases_us'], {'capture_publications': rows[1]['held_us']})
+        self.assertEqual([r['event'] for r in rows],['publication_windows'])
+        self.assertEqual(rows[0]['outcome'],'failed')
+        self.assertEqual(rows[0]['acquisitions'],2)
+        self.assertGreaterEqual(rows[0]['held_us'],rows[0]['longest_us'])
+        self.assertGreaterEqual(rows[0]['wait_us'],0)
         with lock(self.cache/'maintenance.lock'):
             pass
 
@@ -191,7 +189,7 @@ class VisualiserBackupFilesTests(unittest.TestCase):
             self.capture()
         self.assertEqual(journal.getvalue(), '')
 
-    def test_streaming_reads_run_between_acquisition_and_release_messages(self):
+    def test_bulk_streaming_releases_maintenance_and_retains_the_job_lock(self):
         from jasmine_web.batch.performance_review import set_control
         set_control(self.state, True)
         path = self.cache/'maintenance.lock'
@@ -204,24 +202,28 @@ class VisualiserBackupFilesTests(unittest.TestCase):
                 release.update(timing)
             events.append(event)
         def copy(root, destination, keys):
-            with self.assertRaises(BlockingIOError), lock(path):
-                pass
             job=self.cache/self.key/'job.lock'
-            if self.key+'/status.json' in keys:
+            access=job.parent/'access.lock'
+            if self.key+'/published.json' in keys:
                 with self.assertRaises(BlockingIOError), lock(job):
                     pass
-                with lock(job,shared=True):
-                    events.append('publication')
+                with lock(path),lock(access),lock(job,shared=True):
+                    events.append('payload')
+            elif self.key+'/status.json' in keys:
+                for held in (job,path,access):
+                    with self.assertRaises(BlockingIOError),lock(held):pass
+                events.append('receipt')
             else:
-                with lock(job):
-                    events.append('remaining')
+                with self.assertRaises(BlockingIOError),lock(path):pass
+                with self.assertRaises(BlockingIOError),lock(self.cache/'summaries/.cache.lock'):pass
+                with lock(job):events.append('remaining')
         with patch.object(archive, '_log_maintenance_lock', side_effect=log):
             archive.capture(self.state, self.target, stream=SimpleNamespace(copy_selected=copy))
-        self.assertEqual(events, ['acquired', 'publication', 'remaining', 'released'])
+        self.assertEqual(events, ['receipt','payload','publication_windows','acquired','remaining','released'])
         self.assertEqual(release['outcome'], 'complete')
         self.assertEqual(release['last_phase'], 'release_locks')
         phases = release['phases_us']
-        self.assertEqual(list(phases), ['capture_publications', 'check_preferences_and_budget',
+        self.assertEqual(list(phases), ['check_preferences_and_budget',
                                         'wait_for_summary_lock', 'check_summaries', 'stream_files', 'release_locks'])
         # Durations are rounded down individually to whole microseconds.
         self.assertIn(release['held_us'] - sum(phases.values()), range(len(phases)))
@@ -230,7 +232,7 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         from jasmine_web.batch.performance_review import set_control
         set_control(self.state, True)
         def fail_copy(root,destination,keys):
-            if self.key+'/status.json' in keys:return
+            if any(k.startswith(self.key+'/') for k in keys):return
             raise OSError('private diagnostic')
         journal = io.StringIO()
         with redirect_stderr(journal), self.assertRaisesRegex(OSError, 'private diagnostic'):
@@ -348,6 +350,36 @@ class VisualiserBackupFilesTests(unittest.TestCase):
             archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=fail))
         with lock(self.cache/self.key/'job.lock'),lock(self.cache/'maintenance.lock'):
             pass
+
+    def test_other_publications_can_retire_or_arrive_during_copy(self):
+        other='b'*64
+        late='c'*64
+        shutil.copytree(self.cache/self.key,self.cache/other)
+        original=archive.copy_selected
+        def copy(source,*args,**kw):
+            if source==self.cache/self.key and kw.get('existing'):
+                with lock(self.cache/'maintenance.lock'),lock(self.cache/other/'job.lock'):
+                    shutil.rmtree(self.cache/other)
+                    shutil.copytree(self.cache/self.key,self.cache/late)
+                with self.assertRaises(BlockingIOError),lock(source/'job.lock'):pass
+            return original(source,*args,**kw)
+        with patch.object(archive,'copy_selected',copy):
+            result=self.capture()
+        self.assertTrue((self.cache/late).exists())
+        self.assertEqual(result['publications'],1)
+        self.assertFalse((self.target/archive.ROOT/late).exists())
+        archive.verify(self.target,result)
+
+    def test_missing_status_in_existing_directory_is_not_retirement(self):
+        (self.cache/self.key/'status.json').unlink()
+        with self.assertRaises(FileNotFoundError):self.capture()
+
+    def test_bulk_write_failure_releases_job_and_does_not_publish(self):
+        def fail(root,destination,keys):
+            if self.key+'/published.json' in keys:raise BlockingIOError('stream unavailable')
+        with self.assertRaisesRegex(BlockingIOError,'stream unavailable'):
+            archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=fail))
+        with lock(self.cache/self.key/'job.lock'),lock(self.cache/'maintenance.lock'):pass
 
     def test_corrupt_summary_is_rejected(self):
         (self.summary.root/self.summary_key/'metrics.json').write_bytes(b'corrupt')

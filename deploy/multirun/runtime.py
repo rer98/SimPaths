@@ -428,6 +428,7 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                                                                   defer_model_cpu=True)) if scheduler else None,
                           after_claim=claimed,
                           completion_handover=service.visualiser.completion_handover if scheduler else None,
+                          poll_during_checks=scheduler is not None,
                           validation_scope=getattr(service,'validation_scope',None),
                           validation_timeout_seconds=getattr(args,'validation_timeout_seconds',10800),
                           stops_ready=service.stops_ready)
@@ -459,12 +460,16 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                             continue
                         housekeeping_due = time.monotonic() >= next_housekeeping
                         if housekeeping_due:
-                            with timing.stage('cleanup'), worker.maintenance():
+                            def cleanup():
                                 with timing.stage('cleanup_work'):
                                     retire_finished_work()
+                            with timing.stage('cleanup'):
+                                if worker.run_cleanup(cleanup, timing, stop.is_set):
+                                    health.progress()
                         if scheduler is not None:
-                            worker.admit_ready(max_claims=None, timing=timing, follow_running_only=True,
-                                               stop_requested=stop.is_set)
+                            if worker.admit_ready(max_claims=None, timing=timing, follow_running_only=True,
+                                                  stop_requested=stop.is_set):
+                                health.progress()
                         else:
                             if worker.tick(max_claims=32):
                                 health.progress()

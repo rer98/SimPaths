@@ -163,6 +163,7 @@ class VisualiserBackupFilesTests(unittest.TestCase):
             self.capture()
         self.assertEqual(journal.getvalue(), '')
         set_control(self.state, True)
+        self.target=self.root/'corrupt-backup-state'
         (self.cache/self.key/'published.json').write_bytes(b'corrupt')
         with redirect_stderr(journal), self.assertRaises(ArtifactError):
             self.capture()
@@ -173,8 +174,8 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         self.assertGreaterEqual(rows[0]['wait_us'], 0)
         self.assertGreater(rows[1]['held_us'], 0)
         self.assertEqual(rows[1]['outcome'], 'failed')
-        self.assertEqual(rows[1]['last_phase'], 'check_publications')
-        self.assertEqual(rows[1]['phases_us'], {'check_publications': rows[1]['held_us']})
+        self.assertEqual(rows[1]['last_phase'], 'capture_publications')
+        self.assertEqual(rows[1]['phases_us'], {'capture_publications': rows[1]['held_us']})
         with lock(self.cache/'maintenance.lock'):
             pass
 
@@ -205,14 +206,22 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         def copy(root, destination, keys):
             with self.assertRaises(BlockingIOError), lock(path):
                 pass
-            events.append('copy')
+            job=self.cache/self.key/'job.lock'
+            if self.key+'/status.json' in keys:
+                with self.assertRaises(BlockingIOError), lock(job):
+                    pass
+                with lock(job,shared=True):
+                    events.append('publication')
+            else:
+                with lock(job):
+                    events.append('remaining')
         with patch.object(archive, '_log_maintenance_lock', side_effect=log):
             archive.capture(self.state, self.target, stream=SimpleNamespace(copy_selected=copy))
-        self.assertEqual(events, ['acquired', 'copy', 'released'])
+        self.assertEqual(events, ['acquired', 'publication', 'remaining', 'released'])
         self.assertEqual(release['outcome'], 'complete')
         self.assertEqual(release['last_phase'], 'release_locks')
         phases = release['phases_us']
-        self.assertEqual(list(phases), ['check_publications', 'check_preferences_and_budget',
+        self.assertEqual(list(phases), ['capture_publications', 'check_preferences_and_budget',
                                         'wait_for_summary_lock', 'check_summaries', 'stream_files', 'release_locks'])
         # Durations are rounded down individually to whole microseconds.
         self.assertIn(release['held_us'] - sum(phases.values()), range(len(phases)))
@@ -220,7 +229,8 @@ class VisualiserBackupFilesTests(unittest.TestCase):
     def test_failed_stream_reports_its_phase_without_logging_private_error_detail(self):
         from jasmine_web.batch.performance_review import set_control
         set_control(self.state, True)
-        def fail_copy(*args):
+        def fail_copy(root,destination,keys):
+            if self.key+'/status.json' in keys:return
             raise OSError('private diagnostic')
         journal = io.StringIO()
         with redirect_stderr(journal), self.assertRaisesRegex(OSError, 'private diagnostic'):
@@ -261,6 +271,83 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         with lock(self.cache/self.key/'job.lock'):
             record=self.capture()
         self.assertEqual(record['publications'],0);self.assertEqual(record['summaries'],1)
+
+    def test_directory_capture_uses_one_job_lock_even_with_many_skipped_records(self):
+        for i in range(48):
+            folder=self.cache/f'{i:064x}'
+            folder.mkdir(mode=0o700)
+            atomic_json(folder/'status.json',dict(state='processing'))
+        other=self.cache/('b'*64)
+        shutil.copytree(self.cache/self.key,other)
+        live=set()
+        original=archive.copy_selected
+
+        @contextmanager
+        def tracked(path,**options):
+            with lock(path,**options) as fd:
+                if path.name!='job.lock':
+                    yield fd
+                    return
+                self.assertFalse(live)
+                self.assertTrue(options['shared'])
+                live.add(path.parent)
+                try:yield fd
+                finally:live.remove(path.parent)
+
+        def copy(source,*args,**kwargs):
+            self.assertEqual(live,set() if source==self.cache else {source})
+            return original(source,*args,**kwargs)
+
+        with patch('jasmine_web.batch.downloads.lock',tracked),patch.object(archive,'copy_selected',copy):
+            result=self.capture()
+        self.assertEqual(result['publications'],2)
+        self.assertFalse(live)
+        archive.verify(self.target,result)
+
+    def test_composite_requires_every_copied_component_even_if_a_writer_is_busy(self):
+        other='b'*64
+        composite='0'*64
+        shutil.copytree(self.cache/self.key,self.cache/other)
+        (self.cache/composite).mkdir(mode=0o700)
+        atomic_json(self.cache/composite/'status.json',dict(self.record,components=[self.key,other]))
+        with lock(self.cache/other/'job.lock'):
+            partial=self.capture()
+        self.assertEqual(partial['publications'],1)
+        self.assertFalse((self.target/archive.ROOT/composite).exists())
+        archive.verify(self.target,partial)
+        complete=self.root/'complete'
+        result=archive.capture(self.state,complete)
+        self.assertEqual(result['publications'],3)
+        archive.verify(complete,result)
+
+    def test_deferred_composite_rechecks_receipt_after_relocking(self):
+        composite='0'*64
+        folder=self.cache/composite
+        folder.mkdir(mode=0o700)
+        atomic_json(folder/'status.json',dict(self.record,components=[self.key]))
+        acquisitions=[]
+        @contextmanager
+        def changed(path,**options):
+            if path==folder/'job.lock':
+                if acquisitions:
+                    with lock(path):
+                        atomic_json(folder/'status.json',dict(self.record,components=['f'*64]))
+                acquisitions.append(path)
+            with lock(path,**options) as fd:yield fd
+        with patch('jasmine_web.batch.downloads.lock',changed):
+            result=self.capture()
+        self.assertEqual(len(acquisitions),2)
+        self.assertEqual(result['publications'],1)
+        self.assertFalse((self.target/archive.ROOT/composite).exists())
+        archive.verify(self.target,result)
+
+    def test_stream_write_error_is_never_treated_as_a_busy_job_lock(self):
+        def fail(root,destination,keys):
+            if self.key+'/status.json' in keys:raise BlockingIOError('writer failed')
+        with self.assertRaisesRegex(BlockingIOError,'writer failed'):
+            archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=fail))
+        with lock(self.cache/self.key/'job.lock'),lock(self.cache/'maintenance.lock'):
+            pass
 
     def test_corrupt_summary_is_rejected(self):
         (self.summary.root/self.summary_key/'metrics.json').write_bytes(b'corrupt')

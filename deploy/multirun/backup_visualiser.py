@@ -7,6 +7,7 @@ scratch and live processors. Immutable receipts survive inactive restoration.
 from contextlib import ExitStack,contextmanager
 import json
 import math
+import os
 from pathlib import Path
 import re
 import stat
@@ -15,7 +16,7 @@ import time
 
 from .artifacts import ArtifactError
 from .backup_files import copy_selected,file_hash,read_metadata,walk
-from .backup_inventory import DiskMap, FileTree
+from .backup_inventory import DiskMap, FileTree, workspace
 
 FORMAT='simpaths.visualiser.retained-backup.v3'
 PREVIOUS_FORMAT='simpaths.visualiser.retained-backup.v2'
@@ -64,7 +65,7 @@ def _maintenance_lock(state, path):
 
     started = time.monotonic_ns()
     acquired = None
-    phase = 'check_publications'
+    phase = 'capture_publications'
     phase_start = None
     phases_us = {}
     outcome = 'failed'
@@ -177,8 +178,51 @@ def known_source(c,queue,owner,attempt,identity=None):
     return bool(row and (identity is None or row['identity']==identity))
 
 
-def capture(state,destination,c=None,queue=None,*,stream=None):
+def _capture_publications(root,destination,c,queue,stream,result):
+    """Pin only the publication currently being validated and copied.
+
+    The caller retains maintenance.lock throughout. Workers already writing are
+    omitted. A composite refers to individual publications, never another
+    composite, so defer its receipt until its immutable components are in the
+    archive. Never assume an earlier, unlocked receipt is still current.
+    """
     from jasmine_web.batch.downloads import lock
+    copied=DiskMap()
+    deferred=DiskMap()
+
+    def capture_one(key,*,composite=False):
+        path=root/key
+        if path.is_symlink():raise ArtifactError('Linked Visualiser publication')
+        with ExitStack() as guard:
+            try:guard.enter_context(lock(path/'job.lock',shared=True))
+            except BlockingIOError:return  # Only a busy lock permits skipping a live writer.
+            record=read_metadata(path/'status.json')
+            if record.get('state') not in ('ready','evicted'):return
+            if record.get('components') and not composite:
+                deferred.add(key)
+                return
+            selected=record.get('selection',{})
+            if not isinstance(selected.get('jobs'),list) or not selected['jobs']:
+                raise ArtifactError('Missing retained publication source identities')
+            if not all(known_source(c,queue,selected.get('owner'),job.get('attempt'),job)
+                       for job in selected['jobs']):
+                return  # Publication belongs to work newer than the SQL snapshot.
+            keys=publication(root,key,record)
+            if any(child not in copied for child in record.get('components',[])):return
+            if stream is None:
+                copy_selected(path,destination/key,(name[len(key)+1:] for name in keys))
+            else:
+                stream.copy_selected(root,'state/'+ROOT,keys)
+            if not record.get('components'):copied.add(key)
+            result['evictions' if record['state']=='evicted' else 'publications']+=1
+
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if HEX.fullmatch(entry.name):capture_one(entry.name)
+    for key in deferred:capture_one(key,composite=True)
+
+
+def capture(state,destination,c=None,queue=None,*,stream=None):
     root=Path(state)/ROOT
     result=dict(format=FORMAT,publications=0,summaries=0,evictions=0,experiment_views=0)
     if not root.exists():
@@ -187,32 +231,13 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
             verify_retention(c,queue,state)
         return result
     if root.is_symlink():raise ArtifactError('Linked Visualiser storage')
-    with ExitStack() as guards:
+    destination=Path(destination)/ROOT
+    destination.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with workspace(destination.parent), ExitStack() as guards:
         start_phase = guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
-        keys=DiskMap();records=DiskMap()
-        # Ready publication reads keep working: backup takes shared reader locks.
-        for path in sorted(root.iterdir()):
-            if not HEX.fullmatch(path.name):continue
-            if path.is_symlink():raise ArtifactError('Linked Visualiser publication')
-            try:guards.enter_context(lock(path/'job.lock',shared=True))
-            except BlockingIOError:continue  # Never capture a partial live calculation.
-            record=read_metadata(path/'status.json')
-            if record.get('state') not in ('ready','evicted'):continue
-            selected=record.get('selection',{})
-            if not isinstance(selected.get('jobs'),list) or not selected['jobs']:
-                raise ArtifactError('Missing retained publication source identities')
-            if not all(known_source(c,queue,selected.get('owner'),job.get('attempt'),job)
-                       for job in selected.get('jobs',[])):
-                continue  # Publication belongs to work newer than the SQL snapshot.
-            records[path.name]=record
-        # A composite is restorable only if every immutable component is included.
-        missing=DiskMap()
-        for key,record in records.items():
-            if any(k not in records for k in record.get('components',[])):missing.add(key)
-        for key in missing: del records[key]
-        for key,record in records.items():
-            keys.add_all(publication(root,key,record))
-            result['evictions' if record['state']=='evicted' else 'publications']+=1
+        if stream is None:destination.mkdir(mode=0o700)
+        _capture_publications(root,destination,c,queue,stream,result)
+        keys=DiskMap()
         start_phase('check_preferences_and_budget')
         from jasmine_web.batch.visualiser_storage import BUDGET,budget
         if (root/BUDGET).exists():
@@ -249,16 +274,13 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
             start_phase('verify_retention')
             verify_retention(c,queue,state)
         start_phase('copy_files' if stream is None else 'stream_files')
-        destination=Path(destination)/ROOT
-        destination.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         if stream is None:
-            copy_selected(root,destination,keys)
+            copy_selected(root,destination,keys,existing=True)
             start_phase('verify_copy')
             verify(Path(destination).parents[1],result)
         else:
-            # Keep the same publication/summary locks through the actual reads.
-            # Source receipts above and the streamed file hashes describe exactly
-            # these committed entries; no plaintext copy is created.
+            # Publications were already streamed under their individual locks.
+            # Keep maintenance and summary locks through the remaining reads.
             stream.copy_selected(root,'state/'+ROOT,keys)
         start_phase('release_locks')
     return result

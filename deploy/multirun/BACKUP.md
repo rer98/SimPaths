@@ -89,7 +89,12 @@ a Docker image backup. See [release retention](RELEASES.md#retention-image-prote
 Committed per-seed Visualiser summaries and ready publications/indexed chart
 sections are included with their checksums, provenance and fixed expiry records.
 Only data matching the captured database snapshot is selected; busy unfinished
-publications, scratch and transient locks are omitted. See
+publications, scratch and transient locks are omitted. Capture holds the cache
+maintenance lock throughout this step. It holds one shared publication lock at
+a time, from checking the receipt through copying its files. A composite is
+included only after its components have been copied and its receipt has been
+checked again under lock. Publication count therefore affects capture time and
+storage, without requiring an open descriptor per publication. See
 [Visualiser retention and recovery](VISUALISER_RETENTION.md). Regenerable download
 ZIPs are omitted. Maintenance locks and an inactive restore marker are not source
 payload. The updated tool still reads old offline `v1`/online `v2` backups, which

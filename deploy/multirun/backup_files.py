@@ -150,7 +150,7 @@ def copy_tree(source, destination, *, exclude=(), indexed=False):
     return tree, before
 
 
-def copy_selected(source, destination, keys):
+def copy_selected(source, destination, keys, *, existing=False):
     """Retain selected immutable files, checking their identities again after copying."""
     from .backup_inventory import DiskMap, FileTree
     source = existing_directory(source)
@@ -161,7 +161,10 @@ def copy_selected(source, destination, keys):
             directories.add('/'.join(parts[:i]))
         with open_file(source, key) as stream:
             before[key] = identity(os.fstat(stream.fileno()))
-    destination.mkdir(mode=0o700)
+    # A private staging tree may already contain independently copied
+    # publications. Subdirectories and files are still created exclusively.
+    if existing:existing_directory(destination)
+    else:destination.mkdir(mode=0o700)
     for key in directories:
         (destination/key).mkdir(mode=0o700)
     for key, info in before.items():

@@ -7,7 +7,7 @@ The separate SingleRun frontend and its state registry are not imported or chang
 @author ross richardson
 """
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import json
 import os
 from pathlib import Path
@@ -60,8 +60,56 @@ def frozen_release(state, image):
 
 
 def retire_finished(queue, executor, *, timing=None):
-    from jasmine_web.batch.backup_guard import defer_cleanup
-    return defer_cleanup(_retire_finished)(queue,executor,timing=timing)
+    from jasmine_web.batch.backup_guard import BackupBusy, file_guard
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(file_guard(getattr(queue,'backup_state',None)))
+        except BackupBusy:
+            return _transfer_pending_donors(queue, executor, timing=timing)
+        return _retire_finished(queue,executor,timing=timing)
+
+
+def _transfer_pending_donors(queue, executor, *, timing=None):
+    """Allow funded donors to start without retiring any backup inputs."""
+    from jasmine_web.batch.local_executor import read_json
+    transfers = getattr(getattr(executor, 'workspace_quotas', None), 'chart_workspaces', None)
+    if transfers is None:
+        return
+    stage = timing.stage if timing is not None else nullcontext
+    with stage('finished_attempt_query'):
+        prefix = transfers.v.handover_prefix
+        pending = []
+        for offer in queue.pending_processing_handovers(prefix):
+            attempt = str(offer['source_attempt_id'])
+            if offer['processor'] != prefix + attempt:
+                continue
+            # Reconcile an interrupted opening. Avoid reloading large experiment
+            # specifications while a funded writer waits for work.
+            marker = transfers.index / (attempt + '.json')
+            try:
+                state = read_json(marker).get('state')
+            except FileNotFoundError:
+                # Either a new offer or a concurrent withdrawal. Recheck in SQL.
+                state = None
+            if state not in ('ready','unused'):
+                pending.append(attempt)
+        if not pending:
+            return
+        with queue._connection() as c:
+            rows = c.execute("""SELECT a.*,j.configuration_id,e.specification,j.resources,
+                    j.dataset_id,j.model_digest,j.prepared_fingerprint,j.execution_run
+                FROM attempts a JOIN jobs j ON j.id=a.job_id JOIN experiments e ON e.id=j.experiment_id
+                JOIN processing_reservations p ON p.source_attempt_id=a.id AND p.pool_id=a.pool_id
+                WHERE a.pool_id=%s AND a.phase='finished' AND a.outcome='success'
+                  AND a.id=ANY(%s::uuid[]) AND p.handover_pending AND p.source_experiment_id=e.id
+                  AND p.processor=%s || a.id::text
+                  AND COALESCE(e.specification->>'operation','simulation')<>'prepare'
+                  AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.attempt_id=a.id AND r.released_at IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM workspace_retirements w WHERE w.attempt_id=a.id)
+                ORDER BY a.finished_at,a.id""", (queue.pool_id, pending, prefix)).fetchall()
+    for row in rows:
+        with stage('finished_workspace_cleanup'):
+            executor.settle_finished_donor(queue._lease(row,row))
 
 
 def _retire_finished(queue, executor, *, timing=None):

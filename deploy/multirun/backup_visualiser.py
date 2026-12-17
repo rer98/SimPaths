@@ -22,11 +22,13 @@ FORMAT='simpaths.visualiser.retained-backup.v3'
 PREVIOUS_FORMAT='simpaths.visualiser.retained-backup.v2'
 LEGACY_FORMAT='simpaths.visualiser.retained-backup.v1'
 ROOT='execution/visualiser-cache'
+LOCK_WAIT_SECONDS=30
+EXTRA_MAINTENANCE_SECONDS=300
 HEX=re.compile('[a-f0-9]{64}')
 
 
 @contextmanager
-def capture_lock(path,*,seconds=30):
+def capture_lock(path,*,seconds=LOCK_WAIT_SECONDS):
     """Wait for brief cache housekeeping without discarding the streamed backup."""
     from jasmine_web.batch.backup_guard import VisualiserBackupBusy
     from jasmine_web.batch.downloads import lock
@@ -43,6 +45,25 @@ def capture_lock(path,*,seconds=30):
         yield
 
 
+class _MaintenanceWait:
+    """Share extra waiting time across the maintenance acquisitions of one capture.
+
+    Only wait longer before acquiring any Visualiser lock. Access and summary
+    locks are nested under maintenance and keep their normal short timeout.
+    """
+    def __init__(self, root):
+        self.path=root/'maintenance.lock'
+        self.remaining=EXTRA_MAINTENANCE_SECONDS
+
+    @contextmanager
+    def acquire(self):
+        start=time.monotonic()
+        with capture_lock(self.path,seconds=LOCK_WAIT_SECONDS+self.remaining):
+            extra=max(0,time.monotonic()-start-LOCK_WAIT_SECONDS)
+            self.remaining=max(0,self.remaining-extra)
+            yield
+
+
 def _log_maintenance_lock(event, **timing):
     record = dict(event=event, at_us=time.time_ns() // 1000, **timing)
     try:
@@ -52,14 +73,14 @@ def _log_maintenance_lock(event, **timing):
 
 
 @contextmanager
-def _maintenance_lock(state, path):
+def _maintenance_lock(state, maintenance):
     from jasmine_web.batch.performance_review import read_control
     try:
         trace = read_control(state)['enabled']
     except (OSError, ValueError, TypeError, KeyError):
         trace = False
     if not trace:
-        with capture_lock(path):
+        with maintenance.acquire():
             yield lambda name: None
         return
 
@@ -77,7 +98,7 @@ def _maintenance_lock(state, path):
         phase, phase_start = name, now
 
     try:
-        with capture_lock(path):
+        with maintenance.acquire():
             phase_start = acquired = time.monotonic_ns()
             _log_maintenance_lock('acquired', wait_us=(acquired - started) // 1000)
             yield start_phase
@@ -190,7 +211,7 @@ def known_source(c,queue,owner,attempt,identity=None):
     return bool(row and (identity is None or row['identity']==identity))
 
 
-def _capture_publications(root,destination,c,queue,stream,result):
+def _capture_publications(root,destination,c,queue,stream,result,maintenance):
     """Freeze names, then hand off from maintenance to one shared job lock.
 
     Admission may rewrite eviction receipts under maintenance alone. Capture
@@ -212,7 +233,7 @@ def _capture_publications(root,destination,c,queue,stream,result):
         started=time.monotonic_ns()
         acquired=None
         try:
-            with capture_lock(root/'maintenance.lock'):
+            with maintenance.acquire():
                 acquired=time.monotonic_ns()
                 yield
         finally:
@@ -290,9 +311,10 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
     destination.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     with workspace(destination.parent), ExitStack() as guards:
         if stream is None:destination.mkdir(mode=0o700)
-        _capture_publications(root,destination,c,queue,stream,result)
+        maintenance=_MaintenanceWait(root)
+        _capture_publications(root,destination,c,queue,stream,result,maintenance)
         keys=DiskMap()
-        start_phase = guards.enter_context(_maintenance_lock(state, root/'maintenance.lock'))
+        start_phase = guards.enter_context(_maintenance_lock(state, maintenance))
         from jasmine_web.batch.visualiser_storage import BUDGET,budget
         if (root/BUDGET).exists():
             budget(root);keys.add(BUDGET)

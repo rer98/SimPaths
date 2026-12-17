@@ -184,7 +184,7 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         journal = io.StringIO()
         original = archive.capture_lock
         with (redirect_stderr(journal), lock(self.cache/'maintenance.lock'),
-              patch.object(archive, 'capture_lock', lambda path: original(path, seconds=0)),
+              patch.object(archive, 'capture_lock', lambda path, **kwargs: original(path, seconds=0)),
               self.assertRaises(VisualiserBackupBusy)):
             self.capture()
         self.assertEqual(journal.getvalue(), '')
@@ -262,6 +262,81 @@ class VisualiserBackupFilesTests(unittest.TestCase):
                     archive.verify(destination,result)
                     self.assertEqual((result['publications'],result['summaries']),(1,1))
                 finally:release.set();worker.join(3)
+
+    def test_maintenance_wait_budget_is_shared_and_only_charges_excess_wait(self):
+        now=0
+        waits=iter([10,80,270,40,20])
+        allowances=[]
+        @contextmanager
+        def simulated(path,*,seconds):
+            nonlocal now
+            allowances.append(seconds)
+            now+=next(waits)
+            yield
+        with patch.object(archive,'capture_lock',simulated), patch.object(archive,'time',SimpleNamespace(monotonic=lambda:now)):
+            wait=archive._MaintenanceWait(self.cache)
+            for _ in range(5):
+                with wait.acquire():
+                    now+=2000  # Actual copying never consumes the extra wait allowance.
+            self.assertEqual(allowances,[330,330,280,40,30])
+            self.assertEqual(archive._MaintenanceWait(self.cache).remaining,300)
+
+    def test_capture_shares_one_maintenance_allowance_and_keeps_nested_lock_limits(self):
+        original=archive.capture_lock
+        calls=[]
+        elapsed=0
+        @contextmanager
+        def observed(path,*,seconds=archive.LOCK_WAIT_SECONDS):
+            nonlocal elapsed
+            calls.append((path.name,seconds))
+            if path.name=='maintenance.lock':
+                elapsed+=50
+            with original(path,seconds=seconds):
+                yield
+        with patch.object(archive,'capture_lock',observed), patch.object(archive.time,'monotonic',lambda:elapsed):
+            record=self.capture()
+        self.assertEqual(calls,[('maintenance.lock',330),('maintenance.lock',310),
+                                ('access.lock',30),('maintenance.lock',290),('.cache.lock',30)])
+        archive.verify(self.target,record)
+
+    def test_maintenance_stall_after_streaming_does_not_restart_or_duplicate_payload(self):
+        from contextlib import ExitStack
+        other='b'*64
+        shutil.copytree(self.cache/self.key,self.cache/other)
+        copies=[]
+        elapsed=0
+        with ExitStack() as blocker:
+            def stream(root, prefix, keys):
+                selected=list(keys)
+                copies.extend(selected)
+                if elapsed==0 and any(k.endswith('/published.json') for k in selected):
+                    blocker.enter_context(lock(self.cache/'maintenance.lock'))
+            def pause(seconds):
+                nonlocal elapsed
+                elapsed+=seconds
+                if elapsed>=45:
+                    blocker.close()
+            with patch.object(archive.time,'monotonic',lambda:elapsed), patch.object(archive.time,'sleep',pause):
+                result=archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=stream))
+        self.assertGreaterEqual(elapsed,45)
+        self.assertEqual(result['publications'],2)
+        for key in (self.key,other):
+            self.assertEqual(copies.count(key+'/published.json'),1)
+            self.assertEqual(copies.count(key+'/status.json'),1)
+
+    def test_exhausted_extra_wait_fails_closed_without_skipping_the_busy_publication(self):
+        from jasmine_web.batch.backup_guard import VisualiserBackupBusy
+        elapsed=0
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed+=seconds
+        with (lock(self.cache/'maintenance.lock'),patch.object(archive.time,'monotonic',lambda:elapsed),
+                patch.object(archive.time,'sleep',advance),self.assertRaises(VisualiserBackupBusy)):
+            self.capture()
+        self.assertAlmostEqual(elapsed,330)
+        self.assertFalse((self.target/archive.ROOT/self.key/'published.json').exists())
+        with lock(self.cache/'maintenance.lock'):
+            pass
 
     def test_cache_lock_wait_remains_bounded(self):
         from jasmine_web.batch.backup_guard import VisualiserBackupBusy

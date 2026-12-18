@@ -171,7 +171,10 @@ class VisualiserBackupFilesTests(unittest.TestCase):
                 for line in journal.getvalue().splitlines()]
         self.assertEqual([r['event'] for r in rows],['publication_windows'])
         self.assertEqual(rows[0]['outcome'],'failed')
-        self.assertEqual(rows[0]['acquisitions'],2)
+        # The first capture established job.lock. Only name enumeration
+        # needs maintenance on the second visit to this ready publication.
+        self.assertEqual(rows[0]['acquisitions'],1)
+        self.assertEqual(rows[0]['shared_ready'],1)
         self.assertGreaterEqual(rows[0]['held_us'],rows[0]['longest_us'])
         self.assertGreaterEqual(rows[0]['wait_us'],0)
         with lock(self.cache/'maintenance.lock'):
@@ -343,6 +346,155 @@ class VisualiserBackupFilesTests(unittest.TestCase):
         with lock(self.cache/'maintenance.lock'):
             with self.assertRaises(VisualiserBackupBusy):
                 with archive.capture_lock(self.cache/'maintenance.lock',seconds=0):pass
+
+    def test_existing_ready_publications_continue_during_global_maintenance(self):
+        from contextlib import ExitStack
+        with lock(self.cache/self.key/'job.lock'):
+            pass
+        for i in range(23):
+            shutil.copytree(self.cache/self.key,self.cache/f'{i:064x}')
+        seen=set()
+        original=archive.copy_selected
+        with ExitStack() as busy:
+            def copy(source,dest,keys,**options):
+                if source==self.cache:
+                    self.assertEqual(len(seen),24)
+                    with self.assertRaises(BlockingIOError),lock(self.cache/'maintenance.lock'):
+                        pass
+                else:
+                    with self.assertRaises(BlockingIOError),lock(source/'job.lock'):
+                        pass
+                    if options.get('existing'):
+                        self.assertNotIn(source.name,seen)
+                        seen.add(source.name)
+                        if len(seen)==1:
+                            busy.enter_context(lock(self.cache/'maintenance.lock'))
+                        elif len(seen)==24:
+                            busy.close()
+                    else:
+                        with self.assertRaises(BlockingIOError),lock(source/'access.lock'):
+                            pass
+                return original(source,dest,keys,**options)
+            with patch.object(archive,'copy_selected',copy),patch.object(archive.time,'sleep',
+                    side_effect=AssertionError('Unnecessary maintenance wait')):
+                result=self.capture()
+        self.assertEqual(result['publications'],24)
+        archive.verify(self.target,result)
+
+    def test_replaced_job_lock_rechecked_under_maintenance(self):
+        path=self.cache/self.key
+        with lock(path/'job.lock'):
+            pass
+        original=archive.open_file
+        def replaced(root,key):
+            fd=original(root,key)
+            (path/'job.lock').unlink()
+            with lock(path/'job.lock'):
+                atomic_json(path/'status.json',dict(self.record,state='evicted',evicted_at=1))
+            return fd
+        def copy(root,prefix,keys):
+            if self.key+'/status.json' in keys:
+                with self.assertRaises(BlockingIOError),lock(path/'job.lock'):
+                    pass
+                with self.assertRaises(BlockingIOError),lock(self.cache/'maintenance.lock'):
+                    pass
+        with patch.object(archive,'open_file',replaced):
+            result=archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=copy))
+        self.assertEqual((result['publications'],result['evictions']),(0,1))
+
+    def test_retired_during_job_open_does_not_recreate_directory(self):
+        path=self.cache/self.key
+        with lock(path/'job.lock'):
+            pass
+        original=archive.open_file
+        def retired(root,key):
+            fd=original(root,key)
+            with lock(path/'job.lock'):
+                shutil.rmtree(path)
+            return fd
+        with patch.object(archive,'open_file',retired):
+            result=self.capture()
+        self.assertEqual(result['publications'],0)
+        self.assertFalse(path.exists())
+
+    def test_existing_job_lock_cannot_mask_missing_status(self):
+        with lock(self.cache/self.key/'job.lock'):
+            pass
+        (self.cache/self.key/'status.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.capture()
+
+    def test_changed_receipt_before_writing_rechecked_under_maintenance(self):
+        path=self.cache/self.key
+        with lock(path/'job.lock'):
+            pass
+        original=archive.read_metadata
+        def change(file):
+            result=original(file)
+            if file==path/'status.json' and result['state']=='ready':
+                atomic_json(file,dict(result,state='evicted',evicted_at=1))
+            return result
+        with patch.object(archive,'read_metadata',change):
+            result=self.capture()
+        self.assertEqual((result['publications'],result['evictions']),(0,1))
+        self.assertFalse((self.target/archive.ROOT/self.key/'published.json').exists())
+
+    def test_replaced_receipt_during_stream_aborts_without_replay(self):
+        path=self.cache/self.key
+        with lock(path/'job.lock'):
+            pass
+        copies=[]
+        def change(root,prefix,keys):
+            copies.extend(keys)
+            atomic_json(path/'status.json',dict(self.record,state='queued'))
+        with self.assertRaisesRegex(ArtifactError,'receipt changed'):
+            archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=change))
+        self.assertEqual(copies,[self.key+'/status.json'])
+        with lock(path/'job.lock'),lock(path/'access.lock'),lock(self.cache/'maintenance.lock'):
+            pass
+
+    def test_evicted_entry_releases_reader_before_waiting_for_maintenance(self):
+        path=self.cache/self.key
+        with lock(path/'job.lock'):
+            atomic_json(path/'status.json',dict(self.record,state='evicted',evicted_at=1))
+        original=archive._MaintenanceWait.acquire
+        calls=[]
+        @contextmanager
+        def observe(wait):
+            with lock(path/'job.lock'):
+                calls.append('free')
+            with original(wait):
+                yield
+        with patch.object(archive._MaintenanceWait,'acquire',observe):
+            result=self.capture()
+        self.assertEqual(result['evictions'],1)
+        self.assertEqual(len(calls),3)
+
+    def test_ready_publication_still_requires_authorised_snapshot(self):
+        with lock(self.cache/self.key/'job.lock'):
+            pass
+        with patch.object(archive,'known_source',return_value=False) as check:
+            result=self.capture()
+        self.assertEqual(result['publications'],0)
+        self.assertEqual(result['summaries'],0)
+        self.assertGreaterEqual(check.call_count,2)
+
+    def test_existing_job_lock_symlink_rejected(self):
+        path=self.cache/self.key
+        (path/'job.lock').symlink_to(path/'status.json')
+        with self.assertRaises((OSError,ArtifactError)):
+            self.capture()
+
+    def test_ready_stream_failure_cannot_be_mistaken_for_a_busy_job(self):
+        path=self.cache/self.key
+        with lock(path/'job.lock'):
+            pass
+        def fail(root,prefix,keys):
+            raise BlockingIOError('stream stopped')
+        with self.assertRaisesRegex(BlockingIOError,'stream stopped'):
+            archive.capture(self.state,self.target,stream=SimpleNamespace(copy_selected=fail))
+        with lock(path/'job.lock'),lock(path/'access.lock'):
+            pass
 
     def test_busy_processor_is_omitted_instead_of_copying_partial_publication(self):
         with lock(self.cache/self.key/'job.lock'):

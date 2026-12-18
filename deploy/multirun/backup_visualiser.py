@@ -5,6 +5,7 @@ scratch and live processors. Immutable receipts survive inactive restoration.
 @author ross richardson
 """
 from contextlib import ExitStack,contextmanager
+import fcntl
 import json
 import math
 import os
@@ -15,7 +16,7 @@ import sys
 import time
 
 from .artifacts import ArtifactError
-from .backup_files import copy_selected,file_hash,read_metadata,walk
+from .backup_files import copy_selected,file_hash,identity,open_file,read_metadata,walk
 from .backup_inventory import DiskMap, FileTree, workspace
 
 FORMAT='simpaths.visualiser.retained-backup.v3'
@@ -211,12 +212,44 @@ def known_source(c,queue,owner,attempt,identity=None):
     return bool(row and (identity is None or row['identity']==identity))
 
 
-def _capture_publications(root,destination,c,queue,stream,result,maintenance):
-    """Freeze names, then hand off from maintenance to one shared job lock.
+def _pin_ready(path, guard):
+    """Read only an established publication under its existing reader lock.
 
-    Admission may rewrite eviction receipts under maintenance alone. Capture
-    metadata before unlocking. Only immutable payloads are read afterwards,
-    still excluding retirement, eviction and processing for that key.
+    Never create a lock in a directory being retired. A name may have been
+    recycled between opening and flock, so verify the linked inode afterwards.
+    On uncertainty release the descriptor before taking maintenance in the
+    usual order. No archive bytes have been written at this point.
+    """
+    with ExitStack() as probe:
+        try:
+            try:
+                job = probe.enter_context(open_file(path, 'job.lock'))
+            except ArtifactError:
+                # Retirement can unlink an open descriptor before validation.
+                # Revalidate the directory and lock under maintenance.
+                return None
+            fcntl.flock(job, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            locked = os.fstat(job.fileno())
+            if locked.st_nlink != 1 or not os.path.samestat(locked, (path/'job.lock').lstat()):
+                return None
+            receipt = path/'status.json'
+            version = identity(receipt.lstat())
+            record = read_metadata(receipt)
+            if record.get('state') != 'ready' or version != identity(receipt.lstat()):
+                return None
+        except (FileNotFoundError, BlockingIOError):
+            return None
+        guard.enter_context(probe.pop_all())
+        return record, version
+
+
+def _capture_publications(root,destination,c,queue,stream,result,maintenance):
+    """Freeze names and pin one publication at a time.
+
+    Processing, retirement and eviction need exclusive ownership of job.lock.
+    Admission can independently replace an eviction marker. Keep maintenance
+    for those records, legacy entries and races, and verify the precise ready
+    receipt survives metadata capture on the shared-reader path.
     """
     from jasmine_web.batch.downloads import lock
     from jasmine_web.batch.performance_review import read_control
@@ -225,7 +258,7 @@ def _capture_publications(root,destination,c,queue,stream,result,maintenance):
     except (OSError,ValueError,TypeError,KeyError):
         trace=False
     names,copied,deferred=DiskMap(),DiskMap(),DiskMap()
-    count=held=longest=waited=0
+    count=held=longest=waited=shared_ready=0
 
     @contextmanager
     def pin():
@@ -251,19 +284,27 @@ def _capture_publications(root,destination,c,queue,stream,result,maintenance):
             stream.copy_selected(root,'state/'+ROOT,keys)
 
     def capture_one(key,*,composite=False):
+        nonlocal shared_ready
         path=root/key
         with ExitStack() as guard:
-            with pin():
-                try:info=path.lstat()
-                except FileNotFoundError:
-                    # A completed retirement between visits is allowed. A
-                    # missing receipt in a surviving directory is still fatal.
-                    root.stat()
-                    return
-                if not stat.S_ISDIR(info.st_mode):raise ArtifactError('Invalid Visualiser publication directory')
-                try:guard.enter_context(lock(path/'job.lock',shared=True))
-                except BlockingIOError:return
-                record=read_metadata(path/'status.json')
+            # Recheck deferred comparisons under maintenance after components.
+            ready = None if composite else _pin_ready(path, guard)
+            with ExitStack() as metadata:
+                if ready is not None:
+                    shared_ready += 1
+                    record, version = ready
+                else:
+                    metadata.enter_context(pin())
+                    try:info=path.lstat()
+                    except FileNotFoundError:
+                        # A completed retirement between visits is allowed. A
+                        # missing receipt in a surviving directory is still fatal.
+                        root.stat()
+                        return
+                    if not stat.S_ISDIR(info.st_mode):raise ArtifactError('Invalid Visualiser publication directory')
+                    try:guard.enter_context(lock(path/'job.lock',shared=True))
+                    except BlockingIOError:return
+                    record=read_metadata(path/'status.json')
                 if record.get('state') not in ('ready','evicted'):return
                 if record.get('components') and not composite:
                     deferred.add(key)
@@ -280,6 +321,8 @@ def _capture_publications(root,destination,c,queue,stream,result,maintenance):
                     keys=_metadata(root,key,record)
                     if any(child not in copied for child in record.get('components',[])):return
                     copy(key,keys)
+                    if ready is not None and identity((path/'status.json').lstat()) != version:
+                        raise ArtifactError('Visualiser receipt changed during backup')
             if record['state']=='ready' and not record.get('components'):
                 copy(key,_payload(root,key,record),existing=True)
             if not record.get('components'):copied.add(key)
@@ -294,7 +337,7 @@ def _capture_publications(root,destination,c,queue,stream,result,maintenance):
         outcome='complete'
     finally:
         if trace and count:
-            _log_maintenance_lock('publication_windows', acquisitions=count,
+            _log_maintenance_lock('publication_windows', acquisitions=count, shared_ready=shared_ready,
                 held_us=held//1000, longest_us=longest//1000, wait_us=waited//1000, outcome=outcome)
 
 

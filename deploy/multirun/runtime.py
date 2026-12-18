@@ -49,6 +49,8 @@ class DispatcherHealth:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.web = (False, 'Dispatcher is starting.')
+        self._resume_on_poll = False
+        self._resumed = False
         self.lock = threading.Lock()
         self.last_progress = clock()
         self.checked = None
@@ -63,7 +65,26 @@ class DispatcherHealth:
             self.waiting = self.since = None
             self.confirmed = self.unknown = False
 
+    def completed_pass(self):
+        self._resume_on_poll = self._resumed = False
+        self.web = (True, '')
+
+    def polled(self):
+        # A completed worker poll includes a fresh queue.recover transaction.
+        # Every readiness request still checks a separate database connection.
+        if self._resume_on_poll:
+            self._resume_on_poll = False
+            self._resumed = True
+            self.web = (True, 'The scheduler is recovering after a database connection timeout.')
+
     def failed(self, error):
+        try:
+            from psycopg.errors import ConnectionTimeout
+        except ImportError:
+            self._resume_on_poll = False
+        else:
+            self._resume_on_poll = (isinstance(error, ConnectionTimeout)
+                                    and self.web[0] and not self._resumed)
         if getattr(error, 'sqlstate', None) == '55P03':
             self.web = (self.web[0], 'The scheduler is retrying a database lock. Submitted jobs remain recorded.')
         else:
@@ -450,32 +471,34 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                     timing = AdmissionTiming()
                     delay = 1
                     try:
-                        with timing.stage('poll_running'):
-                            completed = worker.tick(claim_new=False)
-                        if completed:
-                            health.progress()
-                        if completed or worker.leases:
-                            next_housekeeping = 0
-                        if service.stops_ready.is_set():
-                            continue
-                        housekeeping_due = time.monotonic() >= next_housekeeping
-                        if housekeeping_due:
-                            def cleanup():
-                                with timing.stage('cleanup_work'):
-                                    retire_finished_work()
-                            with timing.stage('cleanup'):
-                                if worker.run_cleanup(cleanup, timing, stop.is_set):
+                        with q.dispatcher_connections(stop, timing.counts):
+                            with timing.stage('poll_running'):
+                                completed = worker.tick(claim_new=False)
+                            health.polled()
+                            if completed:
+                                health.progress()
+                            if completed or worker.leases:
+                                next_housekeeping = 0
+                            if service.stops_ready.is_set():
+                                continue
+                            housekeeping_due = time.monotonic() >= next_housekeeping
+                            if housekeeping_due:
+                                def cleanup():
+                                    with timing.stage('cleanup_work'):
+                                        retire_finished_work()
+                                with timing.stage('cleanup'):
+                                    if worker.run_cleanup(cleanup, timing, stop.is_set):
+                                        health.progress()
+                            if scheduler is not None:
+                                if worker.admit_ready(max_claims=None, timing=timing, follow_running_only=True,
+                                                      stop_requested=stop.is_set):
                                     health.progress()
-                        if scheduler is not None:
-                            if worker.admit_ready(max_claims=None, timing=timing, follow_running_only=True,
-                                                  stop_requested=stop.is_set):
+                            else:
+                                if worker.tick(max_claims=32):
+                                    health.progress()
+                            health.completed_pass()
+                            if timing.decisions.keys() & {'no_eligible_candidate', 'update_pause'}:
                                 health.progress()
-                        else:
-                            if worker.tick(max_claims=32):
-                                health.progress()
-                        health.web = (True, '')
-                        if timing.decisions.keys() & {'no_eligible_candidate', 'update_pause'}:
-                            health.progress()
                     except Exception as error:
                         timing.decisions['dispatcher_error'] += 1
                         health.failed(error)

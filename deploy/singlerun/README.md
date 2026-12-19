@@ -86,10 +86,16 @@ Keep the option disabled for untested allocations and larger workloads.
 
 ## Resource limits and checks
 
-The worker requires at least 704 MiB free before calculation, allowing up
-to 96 MiB each for the publication and chart sections and leaving 512 MiB
-at that check. This is a preflight check. Other writes can still exhaust
-space. The Node heap limit is 384 MiB per sequential invocation. Python
+The worker requires at least 704 MiB free in both the session allowance
+and the filesystem before calculation. This allows up to 96 MiB each for
+the publication and chart sections and leaves 512 MiB at that check.
+Other writes can still exhaust space.
+
+The Build reserve applies separately. For example, with a 2 GiB Build
+reserve and 1 GiB free, the Visualiser can prepare a completed run.
+Another Build stays blocked until the user frees enough space.
+
+The Node heap limit is 384 MiB per sequential invocation. Python
 uses an 896 MiB address-space limit when reading and indexing aggregates.
 The helper has a 660 second timeout. These budgets still need testing
 inside each packaged session with its actual CPU, memory and storage quota.

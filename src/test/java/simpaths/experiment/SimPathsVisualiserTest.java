@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.io.TempDir;
 import simpaths.model.SimPathsModel;
 import simpaths.model.enums.Country;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static simpaths.experiment.SimPathsVisualiser.Phase.*;
 
 class SimPathsVisualiserTest {
@@ -147,6 +150,25 @@ class SimPathsVisualiserTest {
             assertNull(charts.read(UUID.randomUUID(), java.util.Map.of()));
             assertTrue(StorageProtection.reasons(valid.directory().resolve("csv/Person.csv")).isEmpty());
             assertFalse(Files.exists(root()));
+        }
+    }
+
+    @Test void completedResultsUseTheirOwnStorageThresholdWhenAnotherBuildIsBlocked() throws Exception {
+        var session = mock(SessionStorage.class);
+        long minimum = 704L * 1024 * 1024;
+        when(session.status())
+                .thenReturn(Map.of("buildBlocked", true, "remainingBytes", minimum))
+                .thenReturn(Map.of("buildBlocked", true, "remainingBytes", minimum - 1));
+        var first = run(1, true);
+        var second = run(2, true);
+        try (var worker = new SimPathsVisualiser(root(), session,
+                (run, inputs, work) -> writeResult(run, work))) {
+            worker.submit(first);
+            waitFor(worker, first, READY);
+            worker.submit(second);
+            waitFor(worker, second, LOW_STORAGE);
+            assertTrue(Files.exists(result(first).resolve("receipt.json")));
+            assertFalse(Files.exists(result(second)));
         }
     }
 

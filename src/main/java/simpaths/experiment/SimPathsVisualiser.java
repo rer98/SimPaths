@@ -159,7 +159,7 @@ final class SimPathsVisualiser implements AutoCloseable {
 
     private boolean hasCapacity() throws IOException {
         var status = storage.status();
-        if (Boolean.TRUE.equals(status.get("buildBlocked"))) return false;
+        // A completed run can still publish when the session has too little space for another Build.
         long free = Files.getFileStore(root.getParent()).getUsableSpace();
         if (status.get("remainingBytes") instanceof Long remaining) free = Math.min(free, remaining);
         // Leave 512 MiB for the session after up to 192 MiB of aggregate files.

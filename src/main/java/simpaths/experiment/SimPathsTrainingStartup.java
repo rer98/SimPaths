@@ -134,6 +134,6 @@ public final class SimPathsTrainingStartup implements WebStartupProvider {
         SimPathsStart.configureWeb(SimPathsStartupConfig.quickStart());
         SimPathsSetupService.registerConverters();
         SimulationServer.setStartupProvider(new SimPathsTrainingStartup());
-        SimulationServer.main(new String[0]);
+        SimPathsVisualiser.startServer();
     }
 }

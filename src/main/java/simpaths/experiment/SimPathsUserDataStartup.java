@@ -218,6 +218,6 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         SimPathsSetupService.registerConverters();
         current = new SimPathsUserDataStartup();
         SimulationServer.setStartupProvider(current);
-        SimulationServer.main(new String[0]);
+        SimPathsVisualiser.startServer();
     }
 }

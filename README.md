@@ -27,3 +27,26 @@ build, validate and deploy updated Quick Start, configurable training and
 user-supplied data images. These workflows run from SimPaths with matching
 JAS-mine-core and JAS-mine-web checkouts. The separate development/coordinating
 repository is not required.
+
+### Checking SingleRun exports for the Visualiser
+
+The web process keeps completed runs in `SimulationServer.completedRuns()`
+across Reset and subsequent Builds. Use each record's ID to distinguish runs
+even when their seeds match. For SimPaths, `SimPathsVisualiserInputs.seed(run)`
+accounts for the model's fixed-seed setting.
+
+Open `SimPathsVisualiserInputs.open(run)` in a try-with-resources block on a
+processing thread. Check `status()` before using `csvDirectory()` and keep
+the handle open until processing finishes. The session cleanup tool then
+protects just `Person.csv` and `BenefitUnit.csv` for that reader. Closing the
+handle releases the claim and leaves the files in place.
+
+The initial implementation requires both exports every year from the start
+through the end of the simulation, with at least one year after the start.
+The calculator uses the first year as the initial population. The check reads
+both files to verify run numbers, headers, row widths and annual coverage.
+`AVAILABLE` means the inputs passed these checks. Chart calculation and
+publication are separate steps. Keep raw paths and settings on the server.
+
+For the optional local background worker, see
+[Preparing SingleRun Visualiser results](deploy/singlerun/README.md).

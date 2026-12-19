@@ -9,7 +9,6 @@ import java.util.Map;
 import microsim.data.db.DatabaseUtils;
 import microsim.engine.SimulationEngine;
 import microsim.gui.shell.MicrosimShell;
-import microsim.web.SimulationServer;
 import simpaths.data.Parameters;
 import simpaths.model.SimPathsModel;
 import simpaths.model.enums.Country;
@@ -175,7 +174,7 @@ public final class SimPathsQuickStart {
             throw new IllegalArgumentException("Usage: SimPathsQuickStart [--desktop|--web]");
         configure();
         if (args.length == 1 && args[0].equals("--web")) {
-            SimulationServer.main(new String[0]);
+            SimPathsVisualiser.startServer();
         } else {
             var engine = SimulationEngine.getInstance();
             var shell = new MicrosimShell(engine);

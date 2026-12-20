@@ -35,7 +35,14 @@ def main(argv=None):
                              'never prune images, containers or volumes')
     parser.add_argument('--frontend', type=Path, help='JAS-mine-web checkout supplying shared tools; otherwise JASMINE_WEB_REPO or ~/git/JAS-mine/JAS-mine-web')
     parser.add_argument('--tag-suffix', default='', help='Optional unique candidate suffix; preserves existing interactive aliases')
+    parser.add_argument('--visualiser-bundle', type=Path,
+                        help='Matched SingleRun worker and dashboard for a tagged training candidate')
     args = parser.parse_args(argv)
+    extra = ()
+    if args.visualiser_bundle:
+        if args.profile != 'training' or not args.tag_suffix:
+            parser.error('--visualiser-bundle requires --profile training and a candidate --tag-suffix')
+        extra = ('--visualiser-bundle', str(args.visualiser_bundle.expanduser().absolute()))
     import re
     if args.tag_suffix and not re.fullmatch(r'[a-z0-9][a-z0-9_.-]{0,64}', args.tag_suffix):
         parser.error('Use a short lowercase candidate tag suffix')
@@ -53,7 +60,7 @@ def main(argv=None):
     shared = load_web_tool('local_images.py', args.frontend)
     jobs = [shared.ImageBuild(
         name=profile, image=f'simpaths-interactive:uk-{profile}' + ('-'+args.tag_suffix if args.tag_suffix else ''),
-        package_command=(sys.executable, str(args.repo / f'deploy/web-{profile}/package_image.py')),
+        package_command=(sys.executable, str(args.repo / f'deploy/web-{profile}/package_image.py'), *extra),
     ) for profile in profiles]
     return shared.build_images(
         jobs, work_root=args.work_root, min_free_gib=args.min_free_gib,

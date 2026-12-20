@@ -36,6 +36,10 @@ Preparation and packaging under `web-quickstart/`, `web-training/` and
 `web-user-data/` remain standalone: they do not require JAS-mine-web. Shared
 operations are documented in JAS-mine-web's `docs/model-image-tools.md`.
 
+For a configurable training candidate with the SingleRun Visualiser, see
+[Package the worker and dashboard](singlerun/README.md#package-the-worker-and-dashboard).
+Ordinary builds omit the Visualiser. The candidate uses a separate tag.
+
 ## Full image builds
 
 Build/install the matching JAS-mine-core and package SimPaths with Java 25 and

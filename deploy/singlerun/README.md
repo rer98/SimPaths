@@ -5,10 +5,100 @@ Local SingleRun Visualiser worker setup, limits and checks.
 
 # Preparing SingleRun Visualiser results
 
-This is a local development option for Linux. Quick Start, configurable
+The worker runs inside a Linux SingleRun session. Quick Start, configurable
 training and user-data web sessions enable the worker only when
 `SIMPATHS_VISUALISER_HOME` is set. The desktop and MultiRun entry points
 do not start it. Existing service images do not include this runtime.
+
+## Package the worker and dashboard
+
+The optional image build covers configurable UK training only. Use clean,
+reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web. Build the
+matching Java 25 jars as described in [WEB_IMAGES.md](../WEB_IMAGES.md).
+Use Python 3.11 or later for packaging and the official Linux x64 Node
+22.23.1 distribution on PATH, with its LICENSE beside the bin directory.
+
+Set these absolute paths before running the commands from the SimPaths root.
+
+| Variable | Contents |
+| --- | --- |
+| `JASMINE_WEB` | Matching JAS-mine-web checkout |
+| `VISUALISER` | Visualiser Git checkout containing the revision below |
+| `VISUALISER_BUILD` | Approved [calculator build](../multirun/visualiser/BUILDING.md) including build.json and notices |
+| `DEPS` | Trusted dashboard npm installation from the pinned Visualiser package-lock.json, including node_modules |
+| `BUNDLE` | New release directory outside all repositories, under an existing private directory |
+
+The dashboard uses the Visualiser application's npm lock. The calculator
+compiler has its own lock. The calculator runs inside the session without
+a MultiRun service connection.
+
+```bash
+python3 -B deploy/singlerun/bundle.py build --web "$JASMINE_WEB" \
+  --calculator "$VISUALISER_BUILD" --visualiser "$VISUALISER" \
+  --dependencies "$DEPS" --output "$BUNDLE"
+python3 -B deploy/singlerun/bundle.py verify "$BUNDLE"
+```
+
+Verification checks the reviewed calculator and Node executable hashes,
+dashboard revision, file inventory and content hashes. Save the printed
+SHA256SUMS digest in the trusted release record along with the source
+commits and JAR hash. A checksum file shipped with a bundle cannot establish
+its provenance. Keep the bundle immutable after approval.
+
+For a context-only rehearsal use the following command with a new path on a
+filesystem with room for the UK training inputs and worker.
+
+```bash
+python3 -B deploy/web-training/package_image.py --output "$CONTEXT" --visualiser-bundle "$BUNDLE"
+```
+
+For a local Docker candidate, use the usual builder with a fresh suffix.
+It makes and removes its own temporary context. The normal training tag
+and the active catalogue stay unchanged.
+
+```bash
+suffix="visualiser-$(date -u +%Y%m%d-%H%M%S)"
+python3 -B deploy/build_local_images.py --profile training --frontend "$JASMINE_WEB" \
+  --visualiser-bundle "$BUNDLE" --tag-suffix "$suffix"
+image="simpaths-interactive:uk-training-$suffix"
+docker image inspect --format '{{.Id}} {{index .Config.Labels "org.simpaths.visualiser.bundle"}}' "$image"
+```
+
+Match the image label to the recorded manifest digest. The Docker build
+installs the distro Python runtime, places the worker in a root-owned
+directory and checks imports and Node as UID 10001. The private results
+directory belongs to that UID on the session's writable layer. There is no
+extra volume. The image leaves concurrent Build disabled by default.
+
+## Installation and rollback
+
+1. Follow the [release guide](../MAINTAINER_GUIDE.md) to qualify the exact
+   image ID and matching web revision in isolation. Keep the previous image,
+   catalogue, web release and settings available for rollback.
+2. Verify the bundle against the release record. Install only the contents
+   of `viewer/` in a new versioned directory outside public static files and
+   session storage. Use root-owned directories (0755) and files (0644) under
+   trusted parents, with no symlinks. For example, as the installer, set
+   `VIEWER` to the new absolute directory and run
+   `install -d -m 0755 "$VIEWER"` then `install -m 0644 "$BUNDLE"/viewer/* "$VIEWER/"`.
+   Compare the installed files with `diff -qr "$BUNDLE/viewer" "$VIEWER"`.
+3. In the isolated catalogue select the exact candidate for
+   `simpaths-uk-training`. In the **private executor** environment set
+   `JASMINE_SINGLE_VISUALISER_DIR` to the installed absolute path and
+   `JASMINE_SINGLE_VISUALISER_MODELS=simpaths-uk-training`.
+   The installed service reads `/etc/simpaths-online/singlerun.env`.
+   Run its normal preflight. It checks ownership, revision and assets.
+4. Check the installed browser workflow with public training data. Complete
+   a run, rebuild, read earlier charts during Build, then compare successive
+   simulations and export the displayed data. Check access after closing
+   either tab, actual cookie expiry, Leave and idle removal of the container
+   and results. Use the actual session quota. Record the results before
+   promotion. Keep existing resource and admission limits.
+5. During an approved release window drain active sessions and activate
+   the qualified versions together. For rollback drain sessions, restore
+   the previous image reference, web release and private settings, then
+   repeat preflight and the training smoke test. Disabling only the viewer
+   leaves the worker active in an enabled image.
 
 ## Local setup
 

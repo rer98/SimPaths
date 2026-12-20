@@ -9,6 +9,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 
 spec = importlib.util.spec_from_file_location('training_package', Path(__file__).with_name('package_image.py'))
@@ -43,10 +44,42 @@ class PackagingTests(unittest.TestCase):
             for relative in ['input/input.mv.db', 'input/private.csv', 'input/EUROMODoutput/private.txt',
                              'input/InitialPopulations/private.csv']:
                 self.assertFalse((output / relative).exists())
+            self.assertFalse((output/'worker').exists())
+            self.assertEqual((output/'Dockerfile').read_text(), 'fixture')
+            with self.assertRaisesRegex(ValueError, 'Visualiser'):
+                module.package(repo, root/'candidate', root/'bundle')
             self.assertTrue((output / 'input/parameters.xlsx').exists())
             self.assertTrue((output / 'input/EUROMODoutput/training/UK_2019.txt').exists())
             with self.assertRaises(ValueError):
                 module.package(repo, output)
+
+            # A matched candidate adds only the worker to the usual context.
+            with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
+                for name in ('simpaths/experiment/SimPathsVisualiser.class',
+                             'microsim/web/server/CompletedRun.class',
+                             'microsim/web/server/WebBuildQueue.class',
+                             'microsim/web/SimulationServer$RunResults.class'):
+                    archive.writestr(name, b'fixture')
+            fragment = repo/'deploy/singlerun/Dockerfile.inc'
+            fragment.parent.mkdir()
+            fragment.write_text(Path(__file__).resolve().parents[1].joinpath('singlerun/Dockerfile.inc').read_text())
+            bundle = root/'bundle'
+            for path in (bundle/'worker/prepare.py', bundle/'viewer/viewer.js'):
+                path.parent.mkdir(parents=True)
+                path.write_text('fixture')
+            verifier = Mock()
+            verifier.verify.return_value = 'a'*64
+            candidate = root/'candidate'
+            with patch.dict('sys.modules', bundle=verifier):
+                module.package(repo, candidate, bundle)
+            verifier.verify.assert_called_once_with(bundle)
+            self.assertTrue((candidate/'worker/prepare.py').is_file())
+            self.assertFalse((candidate/'viewer').exists())
+            dockerfile = (candidate/'Dockerfile').read_text()
+            self.assertIn('install -d -m 0700 -o 10001 -g 10001 /app/.simpaths-visualiser', dockerfile)
+            self.assertIn('ENV SIMPATHS_VISUALISER_HOME=', dockerfile)
+            self.assertEqual(dockerfile.split('USER ')[-1].splitlines()[0], '10001:10001')
+            self.assertIn('org.simpaths.visualiser.bundle="'+'a'*64+'"', dockerfile)
 
 
 if __name__ == '__main__':

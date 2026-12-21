@@ -551,7 +551,10 @@ def main():
         page.on('pageerror',lambda error: report['page_errors'].append(str(error)))
         try:
             page.goto(args.url)
-            page.locator('.model-card').filter(has_text='SimPaths UK - user-supplied data').click()
+            # The isolated acceptance catalogue replaces the prefix of the model ID.
+            launch = page.locator('form[action="/launch"]').filter(
+                has=page.locator('input[name="model_key"][value$="-user-data"]'))
+            launch.locator('.single-model .launch-btn, .model-card').click()
             sid = wait_for_session(page, report)
             if args.memory_trial:
                 import docker

@@ -372,8 +372,10 @@ for storage checks and explicit context packaging. These builds update the local
 images to a server. Record immutable image IDs alongside acceptance evidence.
 
 Start a dedicated local frontend using JAS-mine-web's documented VM-development
-configuration, with its SimPaths catalogue and a private PostgreSQL DSN. Restart it
-after changing catalogue settings. These two tests use that running frontend
+configuration and a private PostgreSQL DSN. For both interactive profiles, use
+the [developer catalogue instructions](https://github.com/rer98/JAS-mine-web/blob/main/deploy/simpaths/README.md#testing-all-four-profiles).
+The public SimPaths UK page offers the user-data workflow only. Restart the
+frontend after changing catalogue settings. These two tests use that running frontend
 (default `http://127.0.0.1:5001`, configurable with `--url`) and create/delete only
 their own sessions. Run them sequentially, leaving existing manual sessions first
 if the configured session capacity is one.

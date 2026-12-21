@@ -86,6 +86,8 @@ class PackagingTests(unittest.TestCase):
             self.assertIn('simpaths.experiment.SimPathsUserDataStartup', generated)
             self.assertNotIn('--prepare-only', generated)
             self.assertNotIn('SimPathsTrainingStartup', generated)
+            self.assertIn('mkdir -m 0700 /app/.simpaths-visualiser', generated)
+            self.assertIn('chown 10001:10001 /app/.simpaths-visualiser', generated)
             self.assertIn('ENV SIMPATHS_VISUALISER_HOME=/opt/simpaths-visualiser', generated)
             self.assertIn('org.simpaths.visualiser.bundle="'+'a'*64+'"', generated)
             self.assertEqual(generated.split('USER ')[-1].splitlines()[0], '10001:10001')

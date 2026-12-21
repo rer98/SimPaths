@@ -21,6 +21,11 @@ evidence and remaining acceptance work for both services. The invited VPS previe
 is now installed; use the [administrator guide](SIMPATHS_ONLINE_ADMIN_GUIDE.md)
 for routine operations and the checklist for further installation or validation.
 
+Before promoting a UK model, Visualiser or integration update, run the
+[offline Visualiser coverage and browser checks](acceptance/VISUALISER_COVERAGE.md)
+on public fixtures for each affected service. Resolve missing views and
+record the review of new views with the release evidence.
+
 ## Updates after the first VM deployment
 
 The first deployment is a recorded, tested starting release. Use the selected

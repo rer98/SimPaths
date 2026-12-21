@@ -72,6 +72,11 @@ extra volume. The image leaves concurrent Build disabled by default.
 
 ## Installation and rollback
 
+Before promoting a UK model, Visualiser or integration update, run the
+[offline Visualiser coverage and browser checks](../acceptance/VISUALISER_COVERAGE.md)
+on public fixtures for each affected service. Resolve missing views and
+record the review of new views with the release evidence.
+
 1. Follow the [release guide](../MAINTAINER_GUIDE.md) to qualify the exact
    image ID and matching web revision in isolation. Keep the previous image,
    catalogue, web release and settings available for rollback.

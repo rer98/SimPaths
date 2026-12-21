@@ -7,6 +7,11 @@ SimPaths Online deployment readiness, verified local evidence and installation o
 
 # SimPaths Online deployment readiness
 
+Before promoting a UK model, Visualiser or integration update, run the
+[offline Visualiser coverage and browser checks](acceptance/VISUALISER_COVERAGE.md)
+on public fixtures for each affected service. Resolve missing views and
+record the review of new views with the release evidence.
+
 **Reviewed:** 22 October 2026. **Deployment status:** Ross supplied the provisioning
 notice for a Contabo Cloud VPS 12 (2026), Hub Europe, on 21 October. Account creation
 and the initial order have therefore progressed to a provisioned VPS. Matteo

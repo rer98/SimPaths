@@ -6,6 +6,11 @@ MultiRun model release registration, compatible upgrades and immutable resource 
 
 # Retained MultiRun model releases
 
+Before promoting a UK model, Visualiser or integration update, run the
+[offline Visualiser coverage and browser checks](../acceptance/VISUALISER_COVERAGE.md)
+on public fixtures for each affected service. Resolve missing views and
+record the review of new views with the release evidence.
+
 An operator can register a newer, reviewed SimPaths release and select it for new
 input preparation. Existing datasets, accepted reviews, queued configurations and
 retries continue using their original JAR, runtime image and resource allowances.

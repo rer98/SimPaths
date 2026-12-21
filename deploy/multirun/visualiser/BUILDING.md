@@ -95,6 +95,11 @@ This provenance is private build metadata; the website's data flow is unchanged.
 
 ## Required acceptance
 
+Before promoting a UK model, Visualiser or integration update, run the
+[offline Visualiser coverage and browser checks](../../acceptance/VISUALISER_COVERAGE.md)
+on public fixtures for each affected service. Resolve missing views and
+record the review of new views with the release evidence.
+
 Run the metadata guard checks, annual streaming/parser and seed-paired parity
 checks, compiled charts and the real ZIP-to-local-chart round trip. The optional
 JSDOM checks use a separately supplied test dependency directory. The production

@@ -106,7 +106,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         packager = release.quickstart_packager(self.repo)
         profile = {'profile': packager.profile_for(20000), 'profile_id': packager.profile_id(20000)}
         migration = {'format_version': 1, 'principal': 'JASMINE_WEB_READER',
-                     'source_database_sha256': 'before-db', 'database_sha256': 'after-db'}
+                     'source_database_sha256': 'before-db', 'database_sha256': 'after-db',
+                     'compaction_source_database_sha256': 'migrated-db'}
+        compaction = {'format_version': 1, 'passed': True, 'logical_contents_preserved': True,
+                      'source_database_sha256': 'migrated-db', 'database_sha256': 'after-db',
+                      'logical_sql_sha256': 'a' * 64, 'original_bytes': 2000000, 'compacted_bytes': 200000}
         image = SimpleNamespace(id='sha256:base', tag=Mock())
         candidate = SimpleNamespace(id='sha256:candidate')
         client = SimpleNamespace(ping=Mock(), images=SimpleNamespace(
@@ -127,6 +131,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 return json.dumps(profile).encode()
             if path.endswith('query-access.json'):
                 return json.dumps(migration).encode()
+            if path == '/app/input-compaction.json':
+                return json.dumps(compaction).encode()
             if path.endswith('COPYRIGHT.md'):
                 return b'fixture'
             if path.endswith('release.json'):
@@ -157,6 +163,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(report['images'][0]['revisions']['release_tools'], 'revision')
         self.assertNotIn('coordinator', report['images'][0]['revisions'])
         self.assertEqual(report['images'][0]['base_reference'], 'prepared:20000')
+        self.assertEqual(report['images'][0]['query_access_receipt'], migration)
+        self.assertEqual(report['images'][0]['input_compaction'], compaction)
         self.assertEqual(report['source_inventory_sha256'],release.digest(out/'source-inventory.json'))
         self.assertEqual(report['images'][0]['source_inventory_sha256'],report['source_inventory_sha256'])
         inventory=json.loads((out/'source-inventory.json').read_text())

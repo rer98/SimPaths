@@ -1,5 +1,5 @@
 # (C) Copyright 2026, by Ross Richardson
-# Optional UK training worker. Inherit the model CMD and keep results on the session quota.
+# Optional UK SingleRun worker. Inherit the model CMD and keep results on the session quota.
 # @author ross richardson
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3 libstdc++6 \

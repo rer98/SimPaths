@@ -36,12 +36,12 @@ def main(argv=None):
     parser.add_argument('--frontend', type=Path, help='JAS-mine-web checkout supplying shared tools; otherwise JASMINE_WEB_REPO or ~/git/JAS-mine/JAS-mine-web')
     parser.add_argument('--tag-suffix', default='', help='Optional unique candidate suffix; preserves existing interactive aliases')
     parser.add_argument('--visualiser-bundle', type=Path,
-                        help='Matched SingleRun worker and dashboard for a tagged training candidate')
+                        help='Matched SingleRun worker and dashboard for a tagged training or user-data candidate')
     args = parser.parse_args(argv)
     extra = ()
     if args.visualiser_bundle:
-        if args.profile != 'training' or not args.tag_suffix:
-            parser.error('--visualiser-bundle requires --profile training and a candidate --tag-suffix')
+        if args.profile not in PROFILES or not args.tag_suffix:
+            parser.error('--visualiser-bundle requires --profile training or --profile user-data and a candidate --tag-suffix')
         extra = ('--visualiser-bundle', str(args.visualiser_bundle.expanduser().absolute()))
     import re
     if args.tag_suffix and not re.fullmatch(r'[a-z0-9][a-z0-9_.-]{0,64}', args.tag_suffix):

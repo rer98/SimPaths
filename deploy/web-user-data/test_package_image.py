@@ -9,6 +9,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 
 spec = importlib.util.spec_from_file_location('user_data_package', Path(__file__).with_name('package_image.py'))
@@ -32,6 +33,11 @@ class PackagingTests(unittest.TestCase):
                 path = repo / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture')
+            deploy = Path(__file__).resolve().parents[1]
+            dockerfile = (deploy/'web-user-data/Dockerfile').read_text()
+            (repo/'deploy/web-user-data/Dockerfile').write_text(dockerfile)
+            (repo/'deploy/singlerun').mkdir()
+            (repo/'deploy/singlerun/Dockerfile.inc').write_text((deploy/'singlerun/Dockerfile.inc').read_text())
             with zipfile.ZipFile(repo / 'singlerun.jar', 'w') as archive:
                 archive.writestr('simpaths/experiment/SimPathsInputCompaction.class', b'fixture')
                 archive.writestr('simpaths/experiment/SimPathsUserDataStartup.class', b'fixture')
@@ -47,6 +53,42 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue((output / 'input/EUROMODoutput/training/UK_2019.txt').exists())
             with self.assertRaises(ValueError):
                 module.package(repo, output)
+            self.assertEqual((output/'Dockerfile').read_text(), dockerfile)
+            self.assertFalse((output/'worker').exists())
+
+            bundle = root/'bundle'
+            for name in ['worker/prepare.py', 'worker/lib/helper.py', 'viewer/viewer.js']:
+                path = bundle/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture')
+            candidate = root/'candidate'
+            with self.assertRaisesRegex(ValueError, 'Visualiser'):
+                module.package(repo, candidate, bundle)
+            with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
+                for name in ('simpaths/experiment/SimPathsVisualiser.class',
+                             'microsim/web/server/CompletedRun.class',
+                             'microsim/web/server/WebBuildQueue.class',
+                             'microsim/web/SimulationServer$RunResults.class'):
+                    archive.writestr(name, b'fixture')
+            verifier = Mock()
+            verifier.verify.side_effect = [ValueError('Invalid bundle'), 'a'*64]
+            with patch.dict('sys.modules', bundle=verifier):
+                with self.assertRaisesRegex(ValueError, 'Invalid bundle'):
+                    module.package(repo, candidate, bundle)
+                self.assertFalse(candidate.exists())
+                module.package(repo, candidate, bundle)
+            verifier.verify.assert_called_with(bundle)
+            def inventory(directory):
+                return {str(p.relative_to(directory)) for p in directory.rglob('*') if p.is_file()}
+            self.assertEqual(inventory(candidate), inventory(output) | {'worker/prepare.py', 'worker/lib/helper.py'})
+            generated = (candidate/'Dockerfile').read_text()
+            self.assertTrue(generated.startswith(dockerfile))
+            self.assertIn('simpaths.experiment.SimPathsUserDataStartup', generated)
+            self.assertNotIn('--prepare-only', generated)
+            self.assertNotIn('SimPathsTrainingStartup', generated)
+            self.assertIn('ENV SIMPATHS_VISUALISER_HOME=/opt/simpaths-visualiser', generated)
+            self.assertIn('org.simpaths.visualiser.bundle="'+'a'*64+'"', generated)
+            self.assertEqual(generated.split('USER ')[-1].splitlines()[0], '10001:10001')
 
 
 if __name__ == '__main__':

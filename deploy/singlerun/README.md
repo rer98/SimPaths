@@ -12,8 +12,12 @@ do not start it. Existing service images do not include this runtime.
 
 ## Package the worker and dashboard
 
-The optional image build covers configurable UK training only. Use clean,
-reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web. Build the
+The optional image build supports UK `user-data` and configurable UK `training`.
+Each candidate uses one explicit profile and a separate tag. Both profiles use
+the same verified bundle. Only the worker goes into the model image. The
+dashboard is installed separately. Ordinary builds omit both.
+
+Use clean, reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web. Build the
 matching Java 25 jars as described in [WEB_IMAGES.md](../WEB_IMAGES.md).
 Use Python 3.11 or later for packaging and the official Linux x64 Node
 22.23.1 distribution on PATH, with its LICENSE beside the bin directory.
@@ -45,24 +49,32 @@ SHA256SUMS digest in the trusted release record along with the source
 commits and JAR hash. A checksum file shipped with a bundle cannot establish
 its provenance. Keep the bundle immutable after approval.
 
-For a context-only rehearsal use the following command with a new path on a
-filesystem with room for the UK training inputs and worker.
+For a context-only rehearsal use a new path with room for the public inputs
+and worker. Choose `user-data` for the upload workflow or `training` for the
+prebuilt training database. Keep the selected profile for the following steps.
 
 ```bash
-python3 -B deploy/web-training/package_image.py --output "$CONTEXT" --visualiser-bundle "$BUNDLE"
+profile=user-data
+python3 -B "deploy/web-$profile/package_image.py" --output "$CONTEXT" --visualiser-bundle "$BUNDLE"
 ```
 
 For a local Docker candidate, use the usual builder with a fresh suffix.
-It makes and removes its own temporary context. The normal training tag
-and the active catalogue stay unchanged.
+It makes and removes its own temporary context. The normal image tags
+and active catalogue stay unchanged. The builder requires 8 GiB free by
+default on the context and Docker filesystems.
 
 ```bash
 suffix="visualiser-$(date -u +%Y%m%d-%H%M%S)"
-python3 -B deploy/build_local_images.py --profile training --frontend "$JASMINE_WEB" \
+python3 -B deploy/build_local_images.py --profile "$profile" --frontend "$JASMINE_WEB" \
   --visualiser-bundle "$BUNDLE" --tag-suffix "$suffix"
-image="simpaths-interactive:uk-training-$suffix"
+image="simpaths-interactive:uk-$profile-$suffix"
 docker image inspect --format '{{.Id}} {{index .Config.Labels "org.simpaths.visualiser.bundle"}}' "$image"
 ```
+
+The `user-data` image retains `SimPathsUserDataStartup`. It starts without
+a prepared database. Public population and UKMOD files remain inactive until
+the user selects them. The usual isolated preparation step still runs before
+Build. Use a clean checkout with only approved public examples and workbooks.
 
 Match the image label to the recorded manifest digest. The Docker build
 installs the distro Python runtime, places the worker in a root-owned
@@ -88,21 +100,26 @@ record the review of new views with the release evidence.
    `install -d -m 0755 "$VIEWER"` then `install -m 0644 "$BUNDLE"/viewer/* "$VIEWER/"`.
    Compare the installed files with `diff -qr "$BUNDLE/viewer" "$VIEWER"`.
 3. In the isolated catalogue select the exact candidate for
-   `simpaths-uk-training`. In the **private executor** environment set
-   `JASMINE_SINGLE_VISUALISER_DIR` to the installed absolute path and
-   `JASMINE_SINGLE_VISUALISER_MODELS=simpaths-uk-training`.
+   `simpaths-uk-user-data` or `simpaths-uk-training`. In the **private executor**
+   environment set `JASMINE_SINGLE_VISUALISER_DIR` to the installed absolute
+   path and `JASMINE_SINGLE_VISUALISER_MODELS` to the selected model ID.
+   Only list both IDs (comma-separated without spaces) when both have been
+   qualified with the same bundle. Review aggregate and download permissions
+   for each profile before enabling it.
    The installed service reads `/etc/simpaths-online/singlerun.env`.
    Run its normal preflight. It checks ownership, revision and assets.
-4. Check the installed browser workflow with public training data. Complete
-   a run, rebuild, read earlier charts during Build, then compare successive
-   simulations and export the displayed data. Check access after closing
-   either tab, actual cookie expiry, Leave and idle removal of the container
+4. Check the installed browser workflow with public training data. For
+   `user-data`, exercise both explicit example selection and uploading public
+   files in fresh sessions. Check that the Visualiser link stays hidden until
+   the first publication is ready. Rebuild, read earlier charts during Build,
+   then compare successive simulations and export the displayed data. Check
+   access after closing either tab, cookie expiry, Leave and idle removal of the container
    and results. Use the actual session quota. Record the results before
    promotion. Keep existing resource and admission limits.
 5. During an approved release window drain active sessions and activate
    the qualified versions together. For rollback drain sessions, restore
    the previous image reference, web release and private settings, then
-   repeat preflight and the training smoke test. Disabling only the viewer
+   repeat preflight and the selected profile’s smoke test. Disabling only the viewer
    leaves the worker active in an enabled image.
 
 ## Local setup

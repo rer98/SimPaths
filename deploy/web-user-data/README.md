@@ -46,9 +46,11 @@ the prepared database directly.
 
 ## Configure and prepare your inputs
 
-The **Configure SimPaths UK with your data** window opens at startup. You can
-Cancel to read this guide or inspect the simulation page; click **Build** to
-return when preparation is still required.
+The **Configure SimPaths UK with your data** window opens at startup.
+Choose **Cancel** to read this guide or inspect the simulation page. Click
+**Build** to return when preparation is still required. To end the session,
+choose **Leave** at the top right and confirm. This deletes your uploads and
+results and ends access in any open Visualiser tabs.
 
 1. Set **Input dataset** to **My uploaded files** and choose the **Start year**.
     Supported start years are **2011–2024**; your population file must match.

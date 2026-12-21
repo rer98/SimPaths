@@ -22,7 +22,8 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             repo = root / 'repo'
-            fixtures = ['input/InitialPopulations/training/population_initial_UK_2019.csv',
+            fixtures = ['input/InitialPopulations/training/population_initial_UK_2021.csv',
+                        'input/EUROMODoutput/training/DatabaseCountryYear.xlsx',
                         'input/EUROMODoutput/training/EUROMODpolicySchedule.xlsx',
                         'input/EUROMODoutput/training/UK_2019.txt',
                         'input/input.mv.db', 'input/private.csv', 'input/EUROMODoutput/private.txt',
@@ -45,7 +46,13 @@ class PackagingTests(unittest.TestCase):
                 archive.writestr('microsim/web/server/BackendAuth.class', b'fixture')
                 archive.writestr('microsim/web/server/WorkbookBudget.class', b'fixture')
             output = root / 'context'
+            metadata = repo/'input/EUROMODoutput/training/DatabaseCountryYear.xlsx'
+            metadata.unlink()
+            with self.assertRaisesRegex(ValueError, 'DatabaseCountryYear'):
+                module.package(repo, output)
+            metadata.write_text('fixture')
             module.package(repo, output)
+            self.assertTrue((output/'input/InitialPopulations/training/population_initial_UK_2021.csv').is_file())
             for relative in ['input/input.mv.db', 'input/private.csv', 'input/EUROMODoutput/private.txt',
                              'input/InitialPopulations/private.csv']:
                 self.assertFalse((output / relative).exists())

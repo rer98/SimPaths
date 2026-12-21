@@ -52,6 +52,10 @@ Choose **Cancel** to read this guide or inspect the simulation page. Click
 choose **Leave** at the top right and confirm. This deletes your uploads and
 results and ends access in any open Visualiser tabs.
 
+To practise with the public data, click **Use defaults** and follow
+[Try the bundled examples](#try-the-bundled-examples). To use your own data,
+follow these steps.
+
 1. Set **Input dataset** to **My uploaded files** and choose the **Start year**.
     Supported start years are **2011–2024**; your population file must match.
 
@@ -101,19 +105,28 @@ file chooser itself leaves you in the configuration window.
 
 ## Try the bundled examples
 
-To practise without supplying files, select **Bundled public training examples
-(2019)**, choose start year **2019**, and click **Use bundled example schedule**.
-Then review and Continue as above. Selecting the dataset alone does not fill in
-the policy table.
+Click **Use defaults** to select the public UK population, fill in its start
+year and load the supplied UKMOD schedule. The current examples start in 2019.
+You can edit the schedule or change the selections before clicking **Review
+selected actions**. Preparation starts only after you click **Continue**.
+After successful preparation, the simulation page uses the model defaults
+for the selected start year, replacing any earlier sidebar edits.
 
-The examples remain separate from your uploads. With **My uploaded files**
-selected, missing population or donor files are reported rather than silently
-replaced with training examples. This configuration does not use SimPaths training
-mode: subsequent Builds do not copy the bundled training schedule over your
-chosen policy schedule. Any staged replacement workbooks apply in either dataset
-mode. Before the first preparation, discard them if you want to retain the
-supplied workbook defaults. Discarding uploads does not undo an earlier
-successful preparation or edits to active workbooks.
+If you have pending uploads, the page asks before discarding them. Declining
+keeps your selections and files. Confirming removes the pending uploads
+immediately, even if you later cancel startup.
+
+**Use defaults** also selects **Start from the original parameter workbooks**.
+This restores the workbooks supplied at the start of the session when
+preparation succeeds. Clear that checkbox to keep your active workbook edits.
+Replacement workbooks you upload after choosing defaults take precedence in
+either case. To fill in only the policy table, click **Use bundled example
+schedule** instead. This keeps your dataset selection and pending files.
+
+The public data are for practice. This configuration keeps training mode
+off so subsequent Builds preserve your chosen schedule. If you select **My
+uploaded files**, the model reports missing population and donor files
+without substituting examples.
 
 ## Parameter workbooks and later input changes
 

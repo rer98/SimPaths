@@ -50,8 +50,16 @@ def package(profile, repo, output, visualiser_bundle=None):
     for directory, suffixes in [('InitialPopulations/training', {'.csv'}),
                                 ('EUROMODoutput/training', {'.txt', '.xlsx'})]:
         selected.extend(p for p in (repo / 'input' / directory).iterdir() if p.suffix.lower() in suffixes)
-    for required in ['InitialPopulations/training/population_initial_UK_2019.csv',
-                     'EUROMODoutput/training/EUROMODpolicySchedule.xlsx']:
+    # The configurable training profile is fixed to 2019. User-data startup
+    # reads its example year from the supplied UK metadata and checks the CSV.
+    required_files = ['EUROMODoutput/training/EUROMODpolicySchedule.xlsx']
+    if profile == 'training':
+        required_files.append('InitialPopulations/training/population_initial_UK_2019.csv')
+    else:
+        required_files.append('EUROMODoutput/training/DatabaseCountryYear.xlsx')
+        if not any(p.match('population_initial_UK_[0-9][0-9][0-9][0-9].csv') for p in selected):
+            raise ValueError('Missing supplied training population')
+    for required in required_files:
         if repo / 'input' / required not in selected:
             raise ValueError(f'Missing supplied training file: {required}')
     deployment = repo / f'deploy/web-{profile}'

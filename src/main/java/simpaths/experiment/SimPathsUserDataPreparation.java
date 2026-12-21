@@ -164,7 +164,7 @@ public final class SimPathsUserDataPreparation {
             int year = Integer.parseInt(args[0]);
             SimPathsWebInputBudget.validateDirectory(Path.of("input"));
             Parameters.setTrainingFlag(false); Parameters.validateStartYear(year);
-            Parameters.startYear = year; Parameters.endYear = Math.max(year,2026);
+            Parameters.startYear = year; Parameters.endYear = SimPathsStartupConfig.userData(year).endYear();
             Parameters.setWorkingDirectory(Path.of(".").toAbsolutePath().normalize().toString());
             SimPathsSetupService.registerConverters();
             Parameters.setTaxDonorInputFileName("tax_donor_population_UK");

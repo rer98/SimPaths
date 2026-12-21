@@ -270,7 +270,7 @@ public class SimPathsStart implements ExperimentBuilder, microsim.web.server.Web
         if (webProfile != null) {
             model.setPopSize(webProfile.populationSize());
             model.setEndYear(webProfile.endYear());
-            model.setFixRandomSeed(true);
+            if (webProfile.training()) model.setFixRandomSeed(true);
             model.setRandomSeedIfFixed(webProfile.seed());
         }
         SimPathsQuickStart.attach(model);

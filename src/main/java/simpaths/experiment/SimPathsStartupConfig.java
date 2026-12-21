@@ -3,6 +3,7 @@ package simpaths.experiment;
 import microsim.parameter.ParameterConstraints;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import simpaths.model.SimPathsModel;
 import simpaths.model.enums.Country;
 
 /* (C) Copyright 2026, by Ross Richardson
@@ -20,7 +21,9 @@ public record SimPathsStartupConfig(Country country, int startYear, int endYear,
         this(country, startYear, endYear, populationSize, seed, includeObserver, true);
     }
     public static SimPathsStartupConfig userData(int year) {
-        return new SimPathsStartupConfig(Country.UK, year, Math.max(year, 2026), 50000, 606L, true, false);
+        var model = new SimPathsModel(Country.UK, year);
+        return new SimPathsStartupConfig(Country.UK, year, Math.max(year, model.getEndYear()),
+                model.getPopSize(), model.getRandomSeedIfFixed(), true, false);
     }
     public SimPathsStartupConfig {
         if (country != Country.UK || endYear < startYear || populationSize <= 0

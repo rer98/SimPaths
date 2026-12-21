@@ -18,6 +18,8 @@ import simpaths.model.enums.Country;
 public final class SimPathsUserDataStartup implements WebStartupProvider {
     private static SimPathsUserDataStartup current;
     private final Path input, workspace, uploads;
+    private Integer exampleYear;
+    private Path suppliedWorkbooks;
     private boolean ready;
     private int preparedYear;
     private Map<String, String> approvedFiles;
@@ -40,22 +42,68 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         try { current.validateBuild(); }
         catch (Exception e) { throw new IllegalArgumentException(e.getMessage(), e); }
     }
+    // Only the interactive launcher takes a copy, before Input Files or preparation can
+    // change any active workbook. MultiRun supplies its own inputs for each preparation.
+    void initialiseExamples() throws IOException {
+        Path metadata = input.resolve("EUROMODoutput/training/DatabaseCountryYear.xlsx");
+        if (!Files.isRegularFile(metadata, LinkOption.NOFOLLOW_LINKS)) return;
+        try (var stream = Files.newInputStream(metadata); var book = WorkbookFactory.create(stream)) {
+            var sheet = book.getSheet("Data");
+            if (sheet == null) return;
+            var format = new DataFormatter(Locale.UK);
+            for (var row : sheet) {
+                if (!"UK".equals(format.formatCellValue(row.getCell(0)).trim())) continue;
+                int year = Integer.parseInt(format.formatCellValue(row.getCell(1)).trim());
+                Parameters.validateStartYear(year);
+                Path population = input.resolve("InitialPopulations/training/population_initial_UK_"+year+".csv");
+                if (exampleYear != null || !Files.isRegularFile(population, LinkOption.NOFOLLOW_LINKS)) {
+                    exampleYear = null;
+                    return;
+                }
+                exampleYear = year;
+            }
+        } catch (IOException | RuntimeException invalidMetadata) {
+            exampleYear = null;
+            return; // An invalid example must not prevent users from supplying their own data.
+        }
+        if (exampleYear == null) return;
+        Files.createDirectories(workspace);
+        suppliedWorkbooks = Files.createTempDirectory(workspace, "supplied-");
+        for (var entry : parameterWorkbooks(input).entrySet())
+            Files.copy(entry.getValue(), suppliedWorkbooks.resolve(entry.getKey()));
+    }
+
     @Override public Map<String, Object> describe() {
-        return Map.of("title", "Configure SimPaths UK with your data",
-                "description", "Upload a starting population and UKMOD output files, or explicitly use the bundled examples. Review the policy schedule before preparing. UKMOD itself runs externally. Dataset choices are locked after the first Build.",
+        var rows = exampleSchedule();
+        var sources = new ArrayList<Map<String,String>>();
+        sources.add(Map.of("value", "uploads", "label", "My uploaded files"));
+        if (exampleYear != null)
+            sources.add(Map.of("value", "examples", "label", "Bundled public training examples ("+exampleYear+")"));
+        var definition = new LinkedHashMap<String,Object>(Map.of(
+                "title", "Configure SimPaths UK with your data",
+                "description", "Supply your own inputs or click “Use defaults” to practise with the public UK population, policy schedule and original workbooks. UKMOD runs externally. Dataset choices are locked after the first Build.",
                 "choices", List.of(), "fields", List.of(
-                        Map.of("id", "source", "label", "Input dataset", "type", "select", "value", "uploads",
-                                "options", List.of(Map.of("value", "uploads", "label", "My uploaded files"), Map.of("value", "examples", "label", "Bundled public training examples (2019)"))),
-                        Map.of("id", "year", "label", "Start year (must match the population file)", "type", "number", "value", "2019", "min", 2011, "max", 2024)),
+                        Map.of("id", "source", "label", "Input dataset", "type", "select", "value", "uploads", "options", sources),
+                        Map.of("id", "year", "label", "Start year (must match the population file)", "type", "number",
+                                "value", exampleYear == null ? "" : exampleYear.toString(),
+                                "min", Parameters.getMinStartYear(), "max", Parameters.getMaxStartYear())),
                 "uploads", List.of(Map.of("id", "population", "label", "Starting-population CSV", "prefix", "InitialPopulations/", "accept", ".csv"),
                         Map.of("id", "donors", "label", "UKMOD output files", "prefix", "EUROMODoutput/", "accept", ".txt"),
                         Map.of("id", "workbooks", "label", "Replacement parameter workbooks", "prefix", "", "accept", ".xlsx,.xls")),
                 "candidateFiles", candidateNames(), "table", Map.of(
                         "id", "schedule", "title", "Policy schedule",
-                        "description", "Enter uploaded UKMOD filenames. A blank policy start year omits that policy. System year must match the year used in UKMOD. The earliest policy applies if none starts before the simulation.",
+                        "description", "Enter the UKMOD filenames for your chosen dataset. A blank policy start year omits that policy. System year must match the year used in UKMOD. The earliest policy applies if none starts before the simulation.",
                         "columns", List.of(Map.of("label","Filename","type","text"),Map.of("label","Policy start year","type","number"),
                                 Map.of("label","Policy system year","type","number"),Map.of("label","Description","type","text")),
-                        "addLabel", "Add policy", "exampleLabel", "Use bundled example schedule", "exampleRows", exampleSchedule()));
+                        "addLabel", "Add policy", "exampleLabel", "Use bundled example schedule", "exampleRows", rows)));
+        if (exampleYear != null && !rows.isEmpty()) {
+            definition.put("choices", List.of(Map.of("id", "useSuppliedWorkbooks",
+                    "label", "Start from the original parameter workbooks. Uploaded replacements take precedence.")));
+            definition.put("defaults", Map.of("source", "examples", "year", exampleYear.toString(), "useSuppliedWorkbooks", true));
+        } else {
+            definition.put("description", "The public example defaults are unavailable. Supply your own starting population, UKMOD files and policy schedule.");
+        }
+        return definition;
     }
     private List<String> candidateNames() {
         if (!Files.isDirectory(uploads)) return List.of();
@@ -96,7 +144,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         int year;
         try { year = Integer.parseInt(request.get("year").toString()); }
         catch (Exception e) { throw new IllegalArgumentException("Choose an integer start year"); }
-        if (year < 2011 || year > 2024) throw new IllegalArgumentException("SimPaths supports UK start years 2011–2024");
+        Parameters.validateStartYear(year);
         return year;
     }
     private List<List<String>> schedule(Map<String,Object> request) {
@@ -119,14 +167,28 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         if (result.isEmpty()) throw new IllegalArgumentException("At least one policy needs a start year");
         return List.copyOf(result);
     }
+    private static Map<String,Path> parameterWorkbooks(Path directory) throws IOException {
+        var files = new TreeMap<String,Path>();
+        try (var stream = Files.list(directory)) {
+            for (Path file : stream.toList()) {
+                String name = file.getFileName().toString();
+                if (!name.matches("[A-Za-z0-9_-]+\\.xlsx?") ||
+                        Set.of("DatabaseCountryYear.xlsx", "EUROMODpolicySchedule.xlsx").contains(name)) continue;
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+                    throw new IllegalArgumentException("Invalid workbook: " + name);
+                files.put(name, file);
+            }
+        }
+        return files;
+    }
     private Map<String,Path> selectedFiles(Map<String,Object> request) throws IOException {
         int year = year(request); boolean examples = "examples".equals(request.get("source"));
         if (!examples && !"uploads".equals(request.get("source"))) throw new IllegalArgumentException("Choose an input dataset");
-        if (examples && year!=2019) throw new IllegalArgumentException("Bundled population examples are for 2019");
-        var files = new TreeMap<String,Path>();
-        try (var stream = Files.list(input)) {
-            stream.filter(p -> p.getFileName().toString().matches("[A-Za-z0-9_-]+\\.xlsx?")).forEach(p -> files.put(p.getFileName().toString(), p));
-        }
+        if (examples && exampleYear == null) throw new IllegalArgumentException("Bundled population unavailable");
+        if (examples && year != exampleYear) throw new IllegalArgumentException("Bundled population examples are for "+exampleYear);
+        boolean restore = Boolean.TRUE.equals(request.get("useSuppliedWorkbooks"));
+        if (restore && suppliedWorkbooks == null) throw new IllegalArgumentException("Original workbooks unavailable");
+        var files = parameterWorkbooks(restore ? suppliedWorkbooks : input);
         // Parameter uploads override defaults in either mode; example selection never replaces uploaded files in place.
         for (String name : candidateNames()) if (!name.contains("/")) files.put(name, uploads.resolve(name));
         String pop = "population_initial_UK_"+year+".csv";
@@ -148,7 +210,6 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
             if (!header.containsAll(Arrays.asList(Parameters.DONOR_POLICY_VARIABLES)))
                 throw new IllegalArgumentException("UKMOD header is missing required policy columns");
         }
-        files.remove("DatabaseCountryYear.xlsx"); files.remove("EUROMODpolicySchedule.xlsx");
         return files;
     }
     private static void validatePopulationHeader(Path path) {
@@ -169,9 +230,17 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         return result;
     }
     @Override public Map<String,Object> reviewRequest(Map<String,Object> request) throws Exception {
-        if (!Set.of("source","year","schedule").equals(request.keySet())) throw new IllegalArgumentException("Unexpected startup fields");
+        var keys = new HashSet<>(request.keySet());
+        if (keys.remove("useSuppliedWorkbooks") &&
+                (suppliedWorkbooks == null || !(request.get("useSuppliedWorkbooks") instanceof Boolean)))
+            throw new IllegalArgumentException("Invalid workbook selection");
+        if (!keys.equals(Set.of("source","year","schedule")))
+            throw new IllegalArgumentException("Unexpected startup fields");
         var rows = schedule(request); var files = selectedFiles(request);
         return Map.of("warnings", List.of("Click Continue to prepare the selected UK population and tax/benefit donor data. After successful validation, this will replace the active input database, generated donor CSV, selected inputs and policy schedule.",
+                Boolean.TRUE.equals(request.get("useSuppliedWorkbooks"))
+                        ? "Preparation will restore the original parameter workbooks, with any newly uploaded replacements."
+                        : "Preparation will use the active parameter workbooks, with any uploaded replacements.",
                 "The bundled training files remain available as examples. This configuration disables training mode, so Build will not copy the training policy schedule over your selection.",
                 "If inputs are missing or invalid, preparation cannot complete and Build remains unavailable. Correct the inputs and review your selections again."),
                 "schedule", rows, "files", versions(files), "year", year(request), "source", request.get("source"));
@@ -212,11 +281,13 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
             try (var out = Files.newOutputStream(target)) { book.write(out); }
         }
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         Parameters.setTrainingFlag(false);
-        SimPathsStart.configureWeb(SimPathsStartupConfig.userData(2019));
-        SimPathsSetupService.registerConverters();
         current = new SimPathsUserDataStartup();
+        current.initialiseExamples();
+        SimPathsStart.configureWeb(SimPathsStartupConfig.userData(
+                current.exampleYear == null ? Parameters.getMaxStartYear() : current.exampleYear));
+        SimPathsSetupService.registerConverters();
         SimulationServer.setStartupProvider(current);
         SimPathsVisualiser.startServer();
     }

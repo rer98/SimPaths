@@ -41,6 +41,73 @@ class SimPathsUserDataStartupTest {
         startup.discardUploads();
         assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request()));
     }
+    private Path examples(int year) throws IOException {
+        Path input = root.resolve("input");
+        Path policies = Files.createDirectories(input.resolve("EUROMODoutput/training"));
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            var sheet = book.createSheet("Data");
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue("Country"); header.createCell(1).setCellValue("Year");
+            var row = sheet.createRow(1);
+            row.createCell(0).setCellValue("UK"); row.createCell(1).setCellValue(year);
+            try (var out = Files.newOutputStream(policies.resolve("DatabaseCountryYear.xlsx"))) { book.write(out); }
+        }
+        SimPathsUserDataStartup.writeSchedule(policies.resolve("EUROMODpolicySchedule.xlsx"),
+                List.of(List.of("policy.txt","2020","2020","Example")));
+        Files.writeString(policies.resolve("policy.txt"), String.join("\t",simpaths.data.Parameters.DONOR_POLICY_VARIABLES)+"\n");
+        var headers = java.util.stream.Stream.of(simpaths.data.Parameters.PERSON_VARIABLES_INITIAL,
+                simpaths.data.Parameters.BENEFIT_UNIT_VARIABLES_INITIAL,simpaths.data.Parameters.HOUSEHOLD_VARIABLES_INITIAL)
+                .flatMap(Arrays::stream).distinct().toList();
+        Files.writeString(Files.createDirectories(input.resolve("InitialPopulations/training"))
+                .resolve("population_initial_UK_"+year+".csv"), String.join(",",headers)+"\n");
+        return input;
+    }
+    @Test void missingPopulationDoesNotOfferDefaultsOrSilentlyChooseAnotherYear() throws Exception {
+        Path input = examples(2021);
+        Path population = input.resolve("InitialPopulations/training/population_initial_UK_2021.csv");
+        Files.move(population, population.resolveSibling("population_initial_UK_2019.csv"));
+        var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
+        startup.initialiseExamples();
+        assertFalse(startup.describe().containsKey("defaults"));
+        var request = new HashMap<>(request());
+        request.put("source","examples");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+    }
+    @Test void defaultsUseMetadataAndOriginalWorkbooksWithoutChangingActiveInputsOnReview() throws Exception {
+        Path input = examples(2021);
+        Path workbook = input.resolve("reg_wages.xlsx");
+        Files.writeString(workbook,"original");
+        var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
+        startup.initialiseExamples();
+        var definition = startup.describe();
+        assertEquals(Map.of("source","examples","year","2021","useSuppliedWorkbooks",true), definition.get("defaults"));
+        var selection = new HashMap<String,Object>();
+        ((Map<?,?>)definition.get("defaults")).forEach((k,v)->selection.put((String)k,v));
+        selection.put("schedule", ((Map<?,?>)definition.get("table")).get("exampleRows"));
+        Files.writeString(workbook,"modified after startup");
+        var review = startup.reviewRequest(selection);
+        assertEquals(2021,review.get("year"));
+        assertTrue(((Map<?,?>)review.get("files")).get("reg_wages.xlsx").toString().startsWith("8:"));
+        assertEquals("modified after startup", Files.readString(workbook));
+        assertFalse(Files.exists(input.resolve("input.mv.db")));
+        assertThrows(IllegalArgumentException.class, startup::validateBuild);
+        selection.put("useSuppliedWorkbooks",false);
+        var active = startup.reviewRequest(selection);
+        assertNotEquals(active.get("files"), review.get("files"));
+        selection.put("useSuppliedWorkbooks","true");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+        selection.put("year","2019");selection.remove("useSuppliedWorkbooks");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+    }
+    @Test void userProfileFollowsModelDefaults() {
+        var model = new simpaths.model.SimPathsModel(simpaths.model.enums.Country.UK, 2021);
+        var profile = SimPathsStartupConfig.userData(2021);
+        assertEquals(model.getPopSize(),profile.populationSize());
+        assertEquals(model.getEndYear(),profile.endYear());
+        assertEquals(model.getRandomSeedIfFixed(),profile.seed());
+        assertEquals(2021,profile.startYear());
+        assertFalse(profile.training());
+    }
     @Test void userProfileDoesNotInheritTrainingEndYearCeiling() {
         var user = SimPathsStartupConfig.userData(2019);
         assertDoesNotThrow(() -> user.validateBuildParameters(Map.of("endYear",2040)));

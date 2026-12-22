@@ -32,6 +32,8 @@ def sources():
         'batch/test_processing_capacity.py','batch/test_administration.py','test_batch_administration.py',
         'test_batch_update_reporting_ui.py','test_batch_capacity_reporting_ui.py',
         'browser/batch_administration.py','batch/test_docker_worker.py','batch/container_program.py')]
+    paths += [('SimPaths',MODEL,MODEL/'deploy'/name) for name in (
+        'follow_multirun_update.py','test_follow_multirun_update.py')]
     paths += [('SimPaths',MODEL,MODEL/'deploy/multirun'/name) for name in (
         'application_update.py','update_package.py','test_application_update.py','test_update_package.py',
         'test_update_workflow.py','update_workflow_proof.py','backup.py','backup_live.py','backup_stream.py')]
@@ -51,7 +53,7 @@ def main():
         names=['test_update_admission','test_batch_update_admission','test_processing_handover',
             'test_resource_growth','test_processing_capacity','test_administration','test_batch_administration',
             'test_batch_update_reporting_ui','test_batch_capacity_reporting_ui',
-            'deploy.multirun.test_application_update','deploy.multirun.test_update_package',
+            'deploy.test_follow_multirun_update','deploy.multirun.test_application_update','deploy.multirun.test_update_package',
             'deploy.multirun.test_update_workflow']
         result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
         report.update(tests=result.testsRun,errors=len(result.errors),failures=len(result.failures),skipped=len(result.skipped),

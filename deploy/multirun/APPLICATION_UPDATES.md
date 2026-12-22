@@ -49,6 +49,42 @@ Incompatible database/storage changes and host operations needing a reboot or
 Docker/PostgreSQL interruption still require their own maintenance procedure.
 This coordinator does not perform arbitrary schema migrations or host updates.
 
+## Prepare an automated drain release
+
+Use the [operator launcher](../follow_multirun_update.py) for routine qualified
+`drain` updates after the admission controls have been installed. From the
+SimPaths checkout, prepare a fresh release directory before signing off its
+qualification evidence.
+
+```bash
+python3 -B deploy/follow_multirun_update.py prepare RELEASE_DIRECTORY
+```
+
+Include the resulting `follow.py` digest in the release checks and verify it
+before use. The command refuses to overwrite an existing launcher. Keep each
+qualified release intact, including its own copy of the launcher. For a new
+release always generate a fresh copy from the repository.
+
+After the installer validates the release and uploads its `package` directory,
+it sends the checked launcher as an argument to the operator's Python process
+over SSH. Its arguments are `start REVIEWED_PLAN_SHA256 PRIVATE_UPLOAD_DIRECTORY`.
+Use `existing` in place of `start` to follow an already recorded update. Use
+a fresh private directory for receiving `verified.json` and check the candidate,
+reference and verification receipt before the post-install audit. A disconnect
+before the coordinator acknowledges the request requires checking status first.
+
+The launcher checks the backup schedule and services before staging and
+requesting the drain. It keeps the launch gap between the five-minute backup
+checks on the managed host. **Do not wait for an empty queue or zero chart
+processors before requesting a production drain.** Until the request is
+accepted, new work can keep replacing every completed task. Once accepted,
+the coordinator controls admission and checks active reservations again
+before installation. The launcher reports changes to those counts. Pending
+handovers can remain in the report through installation.
+
+A controlled benchmark can separately require an idle pool to avoid mixing
+workloads in its measurements. Keep that condition in the trial preflight.
+
 ## Start and inspect an update
 
 First build and qualify the exact update package and stage it in the root-owned

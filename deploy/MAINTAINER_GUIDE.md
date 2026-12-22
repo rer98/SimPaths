@@ -42,6 +42,9 @@ server execution. Its live mode is restricted to explicitly qualified,
 same-schema interface/administration/notification changes. Running simulations
 retain their containers; other application components use a drain. This needs
 the initial schema-038 installation and installed-host acceptance before use.
+For subsequent production drain packages, [prepare the release launcher](multirun/APPLICATION_UPDATES.md#prepare-an-automated-drain-release)
+before qualification. Request the drain even when models or Visualiser workers
+are busy so the coordinator can pause new starts.
 
 | Change | Update route | Effect on accepted work |
 | --- | --- | --- |

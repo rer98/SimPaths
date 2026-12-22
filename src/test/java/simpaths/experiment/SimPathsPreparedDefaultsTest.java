@@ -12,6 +12,7 @@ import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import simpaths.model.SimPathsModel;
+import simpaths.experiment.SimPathsPreparedDonors.Reuse;
 import simpaths.model.enums.Country;
 import static org.junit.jupiter.api.Assertions.*;
 import static simpaths.experiment.SimPathsPreparedDefaults.*;
@@ -83,12 +84,91 @@ class SimPathsPreparedDefaultsTest {
         assertNull(forYear(home,jar,2019,false));
     }
 
+    @Test void replaceSurveyOnlyWhenAllDonorDependenciesMatch() throws Exception {
+        var image = forModel(home,jar,true);
+        var donors = image.donors();
+        assertFalse(donors.lookup().matchesSample(model,input));
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        Files.writeString(input.resolve(SimPathsPreparedPopulation.survey(2019)),"new survey");
+        assertEquals(Reuse.NONE,donors.stage(input,2019,List.of(List.of("policy.txt","2019","2020","Public")),Long.MAX_VALUE));
+        assertEquals(Reuse.NONE,donors.stage(input,2019,List.of(List.of("policy.txt","2020","2019","Public")),Long.MAX_VALUE));
+        for (String name : List.of("system_bu_names.xlsx","economic_time_series.xlsx","EUROMODoutput/policy.txt")) {
+            Files.writeString(input.resolve(name),"modified");
+            assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+            Files.writeString(input.resolve(name),"original");
+        }
+        Files.writeString(input.resolve("reg_wages.xlsx"),"model only");
+        assertEquals(Reuse.DONORS,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        assertFalse(Files.exists(input.resolve("DatabaseCountryYear.xlsx")));
+        for (String name : List.of("input.mv.db","tax_donor_population_UK.csv")) {
+            assertFalse(Files.isSameFile(home.resolve(name),input.resolve(name)));
+            assertEquals(-1L,Files.mismatch(home.resolve(name),input.resolve(name)));
+        }
+        var previous = SimPathsPreparedDonors.installed(input,2019,rows,null);
+        assertNull(previous.lookup());
+        var next = Files.createDirectory(root.resolve("next"));
+        for (String name : sources) {
+            Files.createDirectories(next.resolve(name).getParent());
+            Files.copy(input.resolve(name),next.resolve(name));
+        }
+        Files.move(next.resolve(SimPathsPreparedPopulation.survey(2019)),next.resolve(SimPathsPreparedPopulation.survey(2020)));
+        assertEquals(Reuse.DONORS,previous.stage(next,2020,rows,Long.MAX_VALUE));
+        assertTrue(Files.exists(next.resolve("tax_donor_population_UK.csv")));
+    }
+
+    @Test void economicEditRecalculatesOnlyFromVerifiedDonorRecords() throws Exception {
+        var donors = forModel(home,jar,true).donors();
+        Files.writeString(input.resolve("economic_time_series.xlsx"),"modified");
+        for (String name : List.of("system_bu_names.xlsx","EUROMODoutput/policy.txt")) {
+            Files.writeString(input.resolve(name),"modified");
+            assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+            Files.writeString(input.resolve(name),"original");
+        }
+        assertEquals(Reuse.NONE,donors.stage(input,2020,rows,Long.MAX_VALUE));
+        var changed = List.of(List.of("policy.txt","2019","2020","Public"));
+        assertEquals(Reuse.NONE,donors.stage(input,2019,changed,Long.MAX_VALUE));
+        var ambiguous = List.of(rows.getFirst(),List.of("policy.txt","2020","2019","Public"));
+        var duplicate = new SimPathsPreparedDonors(donors.population(),ambiguous,donors.inputs(),donors.csvHash(),null);
+        assertEquals(Reuse.NONE,duplicate.stage(input,2019,ambiguous,Long.MAX_VALUE));
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,1));
+        Files.writeString(home.resolve("tax_donor_population_UK.csv"),"XX");
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        Files.writeString(home.resolve("tax_donor_population_UK.csv"),"UK");
+        assertEquals(Reuse.RECALCULATE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        assertEquals("modified",Files.readString(input.resolve("economic_time_series.xlsx")));
+        assertEquals(-1L,Files.mismatch(home.resolve("input.mv.db"),input.resolve("input.mv.db")));
+        assertFalse(Files.exists(input.resolve("DatabaseCountryYear.xlsx")));
+    }
+
+    @Test void discardIncompleteDonorCopiesAndRespectCombinedBudget() throws Exception {
+        var donors = forModel(home,jar,false).donors();
+        Files.writeString(input.resolve(SimPathsPreparedPopulation.survey(2019)),"changed");
+        var db = home.resolve("input.mv.db");
+        var csv = home.resolve("tax_donor_population_UK.csv");
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Files.size(db)+Files.size(csv)-1));
+        assertFalse(Files.exists(input.resolve(csv.getFileName())));
+        Files.writeString(csv,"XX");
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        Files.delete(csv);
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        Files.createSymbolicLink(csv,Files.writeString(root.resolve("outside"),"UK"));
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        Files.delete(csv);
+        Files.writeString(csv,"UK");
+        Files.writeString(db,"bad");
+        assertEquals(Reuse.NONE,donors.stage(input,2019,rows,Long.MAX_VALUE));
+        for (String name : OUTPUTS) assertFalse(Files.exists(input.resolve(name)));
+    }
+
     @Test void nonemptyProcessedTableDisqualifiesPopulationEvenWithMatchingHashes() throws Exception {
         try (var connection = DriverManager.getConnection("jdbc:h2:file:"+home.resolve("input"),"sa","");
              var statement = connection.createStatement()) {
             statement.execute("INSERT INTO PROCESSED VALUES(1)");
         }
         receipt(null);
+        var donors = forModel(home,jar,false).donors();
+        assertEquals(Reuse.NONE,donors.stage(input,2020,rows,Long.MAX_VALUE));
+        assertFalse(Files.exists(input.resolve("tax_donor_population_UK.csv")));
         assertFalse(forYear(home,jar,2019,false).population().stage(input,2019,Long.MAX_VALUE));
         assertFalse(Files.exists(input.resolve("input.mv.db")));
     }

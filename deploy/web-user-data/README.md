@@ -123,12 +123,25 @@ a private copy of the prepared database. Build can also load the prepared
 UKMOD donor lookup. The model still samples the population at Build using
 your chosen settings.
 
-If you change the schedule, supply other UKMOD files or replace a preparation
-workbook, the service can reuse the survey tables when the population file
-and year still match. It prepares the donor data again and Build creates a
-new lookup. This can still take several minutes. If you change the population
-or its year, or the service cannot verify the tables, it imports the population
-and prepares the donor data together.
+If you change the schedule, supply other UKMOD files or replace
+`system_bu_names.xlsx`, the service can keep the survey tables when the
+population file and year still match. It prepares the donor data again
+and Build creates a new lookup. This can still take several minutes.
+
+If you change only `economic_time_series.xlsx`, the service can keep the
+survey, donor CSV and imported UKMOD records. SimPaths recalculates the
+tax-unit results and matching keys using the new workbook. Build creates
+a fresh lookup. If the service cannot verify the imported records or the
+schedule uses the same system year more than once, it prepares the donor
+data again.
+
+If you change only the population or its year, the service imports your
+selected population. It can retain the donor tables and donor CSV when
+the schedule, UKMOD files and both preparation workbooks match a verified
+source. Build can also use the supplied donor lookup if it matches those
+tables and settings. If neither part can be verified, the service prepares
+both from your selections. All these changes take place before the first
+Build. The simulation population is still sampled during Build.
 
 After successful preparation, the simulation page uses the model defaults
 for the selected start year, replacing any earlier sidebar edits.

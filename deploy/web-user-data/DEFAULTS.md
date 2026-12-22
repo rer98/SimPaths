@@ -34,28 +34,72 @@ service compares SHA-256 digests of the selected population, UKMOD files,
 workbook choices. Selecting active workbooks is compatible with reuse.
 Unselected uploads do not influence this check.
 
-## Reusing just the starting population
+## Independent preparation before the first Build
 
-When the complete database is ineligible, the service checks the last
-successful preparation in this session, then the image for the same model
-JAR and year. The selected population CSV must match the recorded SHA-256
-digest byte for byte. This applies to uploaded CSVs too. Reuse requires space
-for a private database copy within the disk and session budgets, keeping the
-2 GiB working reserve. The service checks the copied database digest, opens
-it read-only, checks the required tables and requires an empty `PROCESSED`
-table. An invalid or missing copy, a different year or a different population
-leads to ordinary import if no other source qualifies.
+If complete reuse is unavailable, SingleRun checks the image for the
+running model JAR and the last successful preparation in this session.
+The source can be different for each attempt. The worker always uses a
+private copy from one source. Users cannot upload a database or a prepared
+donor CSV. Files with identical names are compared by content.
 
-The worker skips only the population importer. It validates the inputs,
-loads the selected workbooks and generates a new donor CSV. It recreates
-the donor tables and matching keys for the confirmed schedule, including
-when only inflation changes. Build constructs a new donor lookup and samples
-the population normally. The worker never substitutes a previous donor result
-when preparation fails. Installation still requires successful validation,
-query grants and compaction. Only the current session and the read-only image
-can supply a database. A user cannot upload one.
+SingleRun checks the image first, then the last session preparation.
+It tries the first two cases for each source before checking for a
+reusable survey alone.
 
-Both worker paths and the offline image build use the
+| Verified inputs after complete defaults were ruled out | Preparation |
+| --- | --- |
+| Matching donor inputs with a changed survey CSV or year | Import the selected survey and retain donor tables and CSV. |
+| Only `economic_time_series.xlsx` changed among preparation inputs, with unique system years | Keep the survey, donor CSV and imported records. Recalculate tax-unit results and matching keys. |
+| Matching survey CSV and year, neither previous case eligible | Keep survey tables and regenerate the donor CSV, donor tables and matching keys. |
+| No verified source | Import the survey and prepare donors from scratch. |
+
+A private copy must fit the disk and session budgets while keeping a 2 GiB
+working reserve. If a generated donor CSV exceeds the worker's 512 MiB limit
+for staged inputs, the worker regenerates it during preparation.
+The service checks the database copy against its recorded SHA-256 digest
+before opening it read-only. It checks the required tables
+and requires an empty `PROCESSED` table. Reusing the survey requires the
+same year and population CSV digest.
+
+### Recalculating after an economic workbook change
+
+The imported records depend on the selected UKMOD files, normalised
+schedule, benefit-unit mapping and model version. Their hashes or schedule
+values must match, as must the survey, start year, database and donor CSV.
+The worker validates the selected workbook and reloads the policy schedule
+and benefit-unit mapping. It calls the model's usual
+`Parameters.loadTimeSeriesFactorForTaxDonor()` and
+`TaxDonorDataParser.populateDonorTaxUnitTables()` for all scheduled years.
+The latter updates existing tax-unit policies using the imported persons.
+No workbook cell comparison or independent calculation of inflation is
+needed. Build must create fresh donor indices. This route cannot select
+the original lookup or a saved simulation population.
+
+The model retrieves policies by system year. Repeated system years can
+make that retrieval ambiguous, so these schedules still use a fresh donor
+import after an economic edit. Check these dependencies on each new model
+release.
+
+### Replacing the starting population
+
+Reusing donors requires the same normalised schedule, including both year
+fields, and matching SHA-256 digests for every selected UKMOD file,
+`system_bu_names.xlsx` and `economic_time_series.xlsx`. The copied donor
+CSV must also match its recorded digest. A different starting year does
+not change the policy system years. The worker rejects saved population
+records and unexpected additional UK surveys. It replaces the three UK
+survey tables using the model's CSV importer, preserving the schema and
+constraints added by donor preparation. It updates the default start year
+in `PROCESSED` and writes fresh country and year metadata. This path never
+selects a saved simulation sample.
+
+A failed verification discards the incomplete copy. A worker failure stops
+preparation and leaves the active inputs in place. Every worker path
+validates the inputs and resulting database and provisions query access
+before compaction and reversible installation. MultiRun preparations do
+not retain these SingleRun receipts.
+
+All worker paths and the offline image build use the
 [verified input compactor](../multirun/INPUT_COMPACTION.md). For an
 uncompacted database of size D it checks for D + 512 MiB of additional free
 space. During interactive preparation this comes from the same 10 GiB
@@ -123,11 +167,20 @@ Setting the runtime variable to `false` in the candidate disables reuse.
    dataset. Check both combinations of one upload and one supplied source,
    including matching filenames in both locations. Confirm the isolated
    worker runs for each of those cases.
-   For the same population file and year, look for **Reusing verified starting
-   population tables** and fresh donor preparation. Compare all logical tables,
-   matching keys, schema and donor CSV with an independent full preparation.
-   For a changed CSV, check for **Importing the starting population**. Test
-   a failed replacement and verify that the active database is unchanged.
+   With a changed schedule and the same population, check for **Reusing
+   verified starting population tables** and fresh donor preparation.
+   Change a policy year's inflation value separately and check for
+   **Recalculating UKMOD tax units and matching keys from verified donor
+   records**. Confirm the edit changes matching keys against the baseline.
+   Compare the result with independent full preparation, including all
+   logical tables, keys, schema, donor CSV, donor order, values by system
+   year and ordered matching lists. Verify fresh indices at Build and
+   repeat after restoring the original workbook.
+   For a changed survey with unchanged donor inputs, check for **Importing
+   the starting population** and **Reusing verified UKMOD donor tables and
+   CSV**. Compare with independent full preparation for both the same and
+   a changed survey year. Verify the lookup at Build. Test a failed
+   replacement and verify that the active database is unchanged.
 4. In an optional sample candidate, check the processed-dataset message, then
    change the seed, population target and an editable workbook on separate
    Builds. Each change must trigger ordinary sampling. Repeat the comparison

@@ -24,12 +24,17 @@ record SimPathsPreparedPopulation(int year, String surveyHash, Path database, St
 
     boolean stage(Path candidate, int selectedYear, long copyBudget) throws IOException {
         if (year != selectedYear || surveyHash == null || databaseHash == null) return false;
+        if (!surveyHash.equals(hash(candidate.resolve(survey(year))))) return false;
+        return copyDatabase(candidate, copyBudget);
+    }
+
+    boolean copyDatabase(Path candidate, long copyBudget) throws IOException {
+        if (databaseHash == null) return false;
         Path copy = candidate.resolve("input.mv.db");
         if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Expected a fresh preparation directory");
         boolean ready = false;
         try {
-            if (!surveyHash.equals(hash(candidate.resolve(survey(year))))
-                    || !Files.isRegularFile(database, LinkOption.NOFOLLOW_LINKS)
+            if (!Files.isRegularFile(database, LinkOption.NOFOLLOW_LINKS)
                     || Files.size(database) > copyBudget) return false;
             // Check the actual copy before opening H2. Never open an uploaded database.
             try (var in = Files.newInputStream(database, LinkOption.NOFOLLOW_LINKS)) {

@@ -27,7 +27,8 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
     private String inputGuide;
     private boolean ready;
     private SimPathsPreparedDefaults preparedDefaults;
-    private SimPathsPreparedPopulation preparedPopulation;
+    private boolean interactive;
+    private SimPathsPreparedDonors previousInputs;
 
     static void attach(simpaths.model.SimPathsModel model) {
         if (current == null) return;
@@ -65,6 +66,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
     // Only the interactive launcher takes a copy, before Input Files or preparation can
     // change any active workbook. MultiRun supplies its own inputs for each preparation.
     void initialiseExamples() throws IOException {
+        interactive = true;
         Path guide = input.resolve(GUIDE);
         if (Files.isRegularFile(guide, LinkOption.NOFOLLOW_LINKS)) {
             try (var stream = Files.newInputStream(guide, LinkOption.NOFOLLOW_LINKS)) {
@@ -355,11 +357,12 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         var files = selectedFiles(request); int year = year(request);
         preparedDefaults = null;
         var rows = schedule(request);
-        var image = SimPathsPreparedDefaults.forYear(year);
-        var candidate = defaultsRequested(request) ? image : null;
+        var image = interactive ? SimPathsPreparedDefaults.forModel() : null;
+        var candidate = defaultsRequested(request) && image != null && image.year() == year ? image : null;
         preparedDefaults = SimPathsUserDataPreparation.run(input, workspace, files, rows, year, progress, candidate,
-                preparedPopulation, image == null ? null : image.population());
-        preparedPopulation = SimPathsPreparedPopulation.installed(input, year);
+                image == null ? null : image.donors(), previousInputs);
+        // MultiRun prepares independent datasets and never retains a session receipt.
+        if (interactive) previousInputs = SimPathsPreparedDonors.installed(input, year, rows, preparedDefaults);
         preparedYear = year;
         approvedFiles = versions(datasetFiles());
         Parameters.setTrainingFlag(false);

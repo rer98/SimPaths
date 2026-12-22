@@ -51,7 +51,8 @@ class PackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'verified SingleRun defaults'):
                 module.package(repo, output)
             with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
-                for name in ('SimPathsDefaultPackage', 'SimPathsPreparedDefaults', 'SimPathsPreparedPopulation', 'SimPathsSampleCheck'):
+                for name in ('SimPathsDefaultPackage', 'SimPathsPreparedDefaults', 'SimPathsPreparedPopulation',
+                             'SimPathsPreparedDonors', 'SimPathsPreparedDonors$Reuse', 'SimPathsSampleCheck'):
                     archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
             metadata.unlink()
             with self.assertRaisesRegex(ValueError, 'DatabaseCountryYear'):

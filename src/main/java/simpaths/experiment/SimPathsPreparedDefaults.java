@@ -33,8 +33,19 @@ final class SimPathsPreparedDefaults {
         this.allowSample = allowSample;
     }
 
-    static SimPathsPreparedDefaults forYear(int year) {
-        return forYear(HOME, Path.of("app.jar"), year, "true".equals(System.getenv(SWITCH)));
+    static SimPathsPreparedDefaults forModel() {
+        return forModel(HOME, Path.of("app.jar"), "true".equals(System.getenv(SWITCH)));
+    }
+
+    int year() { return receipt.year(); }
+
+    SimPathsPreparedDefaults lookupOnly() {
+        return new SimPathsPreparedDefaults(home, receipt, false);
+    }
+
+    SimPathsPreparedDonors donors() {
+        return new SimPathsPreparedDonors(population(), receipt.schedule(), receipt.inputs(),
+                receipt.outputs().get("tax_donor_population_UK.csv"), lookupOnly());
     }
 
     static SimPathsPreparedDefaults find(Path home, Path jar, int year, List<List<String>> rows, boolean allowSample) {
@@ -53,11 +64,16 @@ final class SimPathsPreparedDefaults {
     }
 
     static SimPathsPreparedDefaults forYear(Path home, Path jar, int year, boolean allowSample) {
+        var image = forModel(home, jar, allowSample);
+        return image != null && year == image.year() ? image : null;
+    }
+
+    static SimPathsPreparedDefaults forModel(Path home, Path jar, boolean allowSample) {
         try {
             Path file = home.resolve("receipt.json");
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
             var r = new ObjectMapper().readValue(file.toFile(), Receipt.class);
-            if (r.version() != 1 || year != r.year() || r.schedule() == null || r.inputs() == null
+            if (r.version() != 1 || r.year() < 1900 || r.year() > 2500 || r.schedule() == null || r.inputs() == null
                     || !hash(jar).equals(r.jar()) || !r.outputs().keySet().equals(Set.copyOf(OUTPUTS))) return null;
             return new SimPathsPreparedDefaults(home, r, allowSample);
         } catch (IOException | RuntimeException invalid) {

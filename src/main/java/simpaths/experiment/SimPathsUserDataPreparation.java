@@ -11,6 +11,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 import simpaths.data.Parameters;
+import simpaths.experiment.SimPathsPreparedDonors.Reuse;
 import simpaths.data.XLSXfileWriter;
 import simpaths.data.startingpop.DataParser;
 import simpaths.model.enums.Country;
@@ -34,13 +35,13 @@ public final class SimPathsUserDataPreparation {
     }
     static SimPathsPreparedDefaults run(Path input, Path workspace, Map<String,Path> sources,
             List<List<String>> schedule, int year, Consumer<String> progress, SimPathsPreparedDefaults defaults,
-            SimPathsPreparedPopulation... populations) throws Exception {
-        try { return runAttempt(input, workspace, sources, schedule, year, progress, defaults, populations); }
+            SimPathsPreparedDonors... prepared) throws Exception {
+        try { return runAttempt(input, workspace, sources, schedule, year, progress, defaults, prepared); }
         catch (Exception failure) { throw SimPathsPreparationStorage.forDisplay(failure); }
     }
     private static SimPathsPreparedDefaults runAttempt(Path input, Path workspace, Map<String,Path> sources, List<List<String>> schedule,
             int year, Consumer<String> progress, SimPathsPreparedDefaults defaults,
-            SimPathsPreparedPopulation... populations) throws Exception {
+            SimPathsPreparedDonors... prepared) throws Exception {
         String heapOption = preparationHeapOption(System.getenv("SIMPATHS_PREPARATION_HEAP_MIB"));
         Files.createDirectories(workspace);
         long sourceBytes = 0;
@@ -70,16 +71,25 @@ public final class SimPathsUserDataPreparation {
             if (defaults != null) {
                 progress.accept("Checking prepared UK defaults against the selected inputs...");
                 if (!defaults.matchesSchedule(schedule) || !defaults.stage(candidate, sources.keySet())) {
-                    progress.accept("Checking whether the starting population can be reused separately.");
+                    progress.accept("Checking the starting population and UKMOD data separately.");
                     defaults = null;
                 }
             }
+            SimPathsPreparedDonors reusedDonors = null;
             if (defaults == null) {
-                boolean donorsOnly = false;
-                for (var population : populations) {
-                    if (population != null && population.stage(candidate, year, copyBudget)) {
-                        donorsOnly = true;
-                        break;
+                Reuse reuse = Reuse.NONE;
+                for (var source : prepared) {
+                    if (source == null) continue;
+                    reuse = source.stage(candidate, year, schedule, copyBudget);
+                    if (reuse == Reuse.DONORS) reusedDonors = source;
+                    if (reuse != Reuse.NONE) break;
+                }
+                if (reuse == Reuse.NONE) {
+                    for (var source : prepared) {
+                        if (source != null && source.population().stage(candidate, year, copyBudget)) {
+                            reuse = Reuse.SURVEY;
+                            break;
+                        }
                     }
                 }
                 String cp = Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator)))
@@ -90,7 +100,13 @@ public final class SimPathsUserDataPreparation {
                         heapOption, "-XX:+ExitOnOutOfMemoryError", "-Djava.awt.headless=true", "-Djava.io.tmpdir="+attempt.resolve("tmp"), "-cp", cp,
                         SimPathsUserDataPreparation.class.getName(), Integer.toString(year))
                         .directory(attempt.toFile()).redirectErrorStream(true);
-                if (donorsOnly) worker.command().add("donors-only");
+                switch (reuse) {
+                    case NONE -> { }
+                    case SURVEY -> worker.command().add("donors-only");
+                    case DONORS -> worker.command().addAll(List.of("population-only",
+                            Integer.toString(reusedDonors.population().year())));
+                    case RECALCULATE -> worker.command().add("recalculate-donors");
+                }
                 worker.environment().clear();
                 worker.environment().put("LANG", "C.UTF-8");
                 worker.environment().put("TMPDIR", attempt.resolve("tmp").toString());
@@ -131,7 +147,7 @@ public final class SimPathsUserDataPreparation {
             }
             progress.accept(defaults == null ? "Prepared inputs validated and installed. Configure parameters and Build."
                     : "Verified UK defaults installed. Configure parameters and Build.");
-            return defaults;
+            return reusedDonors == null ? defaults : reusedDonors.lookup();
         } catch (Exception e) {
             failure = e;
             throw e;
@@ -192,8 +208,12 @@ public final class SimPathsUserDataPreparation {
         String stage = "checking files";
         try {
             int year = Integer.parseInt(args[0]);
-            boolean donorsOnly = args.length == 2 && "donors-only".equals(args[1]);
-            if (args.length != 1 && !donorsOnly) throw new IllegalArgumentException("Invalid preparation mode");
+            Reuse reuse;
+            if (args.length == 1) reuse = Reuse.NONE;
+            else if (args.length == 2 && "donors-only".equals(args[1])) reuse = Reuse.SURVEY;
+            else if (args.length == 3 && "population-only".equals(args[1])) reuse = Reuse.DONORS;
+            else if (args.length == 2 && "recalculate-donors".equals(args[1])) reuse = Reuse.RECALCULATE;
+            else throw new IllegalArgumentException("Invalid preparation mode");
             SimPathsWebInputBudget.validateDirectory(Path.of("input"));
             Parameters.setTrainingFlag(false); Parameters.validateStartYear(year);
             Parameters.startYear = year; Parameters.endYear = SimPathsStartupConfig.userData(year).endYear();
@@ -204,7 +224,7 @@ public final class SimPathsUserDataPreparation {
             stage = "loading parameter workbooks"; progress.println("WEB_PREP:Loading parameter workbooks");
             Parameters.loadTimeSeriesFactorMaps(Country.UK); Parameters.instantiateAlignmentMaps();
             quietOut.checkStorage(); quietErr.checkStorage();
-            if (donorsOnly) {
+            if (reuse == Reuse.SURVEY || reuse == Reuse.RECALCULATE) {
                 if (!Files.isRegularFile(Path.of("input/input.mv.db"), LinkOption.NOFOLLOW_LINKS))
                     throw new IOException("Missing verified starting population");
                 progress.println("WEB_PREP:Reusing verified starting population tables.");
@@ -213,21 +233,38 @@ public final class SimPathsUserDataPreparation {
                 try (var connection = DriverManager.getConnection("jdbc:h2:file:"+Path.of("input/input").toAbsolutePath(),"sa", "")) {
                     // The legacy parser logs SQL exceptions. Detect those in this worker without changing desktop code.
                     quietErr.clearOutputSeen();
-                    DataParser.createDatabaseForPopulationInitialisationByYearFromCSV(Country.UK,
-                            "population_initial_UK", new ArrayList<>(List.of(year)), connection);
+                    if (reuse == Reuse.DONORS) {
+                        int previousYear = Integer.parseInt(args[2]);
+                        Parameters.validateStartYear(previousYear);
+                        DataParser.replaceUnprocessedUkSurvey(connection, previousYear, year);
+                    } else {
+                        DataParser.createDatabaseForPopulationInitialisationByYearFromCSV(Country.UK,
+                                "population_initial_UK", new ArrayList<>(List.of(year)), connection);
+                    }
                     quietOut.checkStorage(); quietErr.checkStorage();
                     if (quietErr.outputSeen()) throw new IOException("Population import reported an error");
                 }
             }
-            // Both paths recreate the donor CSV, all donor tables and inflation-dependent matching keys.
-            stage = "preparing tax/benefit donor data"; progress.println("WEB_PREP:Preparing tax/benefit donor data");
-            TaxDonorDataParser.constructAggregateTaxDonorPopulationCSVfile(Country.UK, false);
-            quietOut.checkStorage(); quietErr.checkStorage();
-            TaxDonorDataParser.databaseFromCSV(Country.UK, year, false);
-            quietOut.checkStorage(); quietErr.checkStorage();
-            Parameters.loadTimeSeriesFactorForTaxDonor(Country.UK);
-            TaxDonorDataParser.populateDonorTaxUnitTables(Country.UK, false);
-            quietOut.checkStorage(); quietErr.checkStorage();
+            if (reuse == Reuse.DONORS) {
+                progress.println("WEB_PREP:Reusing verified UKMOD donor tables and CSV.");
+            } else {
+                stage = "preparing tax/benefit donor data";
+                if (reuse == Reuse.RECALCULATE) {
+                    progress.println("WEB_PREP:Recalculating UKMOD tax units and matching keys from verified donor records.");
+                    // The skipped CSV generator normally initialises the system-year map.
+                    Parameters.calculateEUROMODpolicySchedule(Country.UK);
+                    Parameters.setCountryBenefitUnitName();
+                } else {
+                    progress.println("WEB_PREP:Preparing tax/benefit donor data");
+                    TaxDonorDataParser.constructAggregateTaxDonorPopulationCSVfile(Country.UK, false);
+                    quietOut.checkStorage(); quietErr.checkStorage();
+                    TaxDonorDataParser.databaseFromCSV(Country.UK, year, false);
+                    quietOut.checkStorage(); quietErr.checkStorage();
+                }
+                Parameters.loadTimeSeriesFactorForTaxDonor(Country.UK);
+                TaxDonorDataParser.populateDonorTaxUnitTables(Country.UK, false);
+                quietOut.checkStorage(); quietErr.checkStorage();
+            }
             stage = "validating prepared tables"; progress.println("WEB_PREP:Validating prepared tables");
             SimPathsSetupService.verifyDatabase(Path.of("input/input"), Country.UK, year);
             XLSXfileWriter.createXLSX(Parameters.getInputDirectory(), Parameters.DatabaseCountryYearFilename,

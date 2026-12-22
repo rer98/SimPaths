@@ -38,6 +38,35 @@ public class DataParser {
         }
     }
 
+    /** Import one UK survey into a disposable, verified copy with no saved simulation population.
+     * Preserve the schema and foreign keys created during donor preparation. */
+    public static void replaceUnprocessedUkSurvey(Connection conn, int previousYear, int year) throws SQLException {
+        String name = "population_initial_UK";
+        String csv = Parameters.getInputDirectoryInitialPopulations() + name + "_" + year + ".csv";
+        if (!new File(csv).isFile()) throw new IllegalArgumentException("Missing UK starting population");
+        try (var statement = conn.createStatement()) {
+            for (String table : List.of("PROCESSED", "HOUSEHOLD", "BENEFITUNIT", "PERSON")) {
+                try (var rows = statement.executeQuery("SELECT 1 FROM " + table + " LIMIT 1")) {
+                    if (rows.next()) throw new SQLException("Cannot replace a processed population");
+                }
+            }
+            // The ordinary parser drops target tables with CASCADE. Require a single survey.
+            try (var rows = statement.executeQuery("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
+                    + "WHERE TABLE_SCHEMA='PUBLIC' AND REGEXP_LIKE(TABLE_NAME, '^(PERSON|BENEFITUNIT|HOUSEHOLD)_UK_[0-9]+$')")) {
+                while (rows.next()) {
+                    if (!rows.getString(1).endsWith("_" + previousYear))
+                        throw new SQLException("Unexpected additional UK survey");
+                }
+            }
+            // Drop in dependency order without CASCADE so unexpected dependencies stop the import.
+            for (String table : List.of("PERSON_UK_", "BENEFITUNIT_UK_", "HOUSEHOLD_UK_"))
+                statement.execute("DROP TABLE " + table + previousYear);
+            if (year != previousYear)
+                statement.execute("ALTER TABLE PROCESSED ALTER COLUMN START_YEAR SET DEFAULT " + year);
+        }
+        if (!parse(csv, name, conn, Country.UK, year)) throw new SQLException("UK survey import failed");
+    }
+
 	private static void initialiseRepository(Connection conn, int startYear) {
 
 		Statement stat = null;
@@ -62,7 +91,7 @@ public class DataParser {
 	//CREATE PERSON AND HOUSEHOLD TABLES IN INPUT DATABASE BY USING SQL COMMANDS ON EUROMOD POPULATION DATA
 	//donorTables set to true means that this method is being used to create donor population tables, 
 	//as opposed to the initial population for simulation
-	private static void parse(String inputFileLocation, String inputFileName, Connection conn, Country country, int startyear) {
+	private static boolean parse(String inputFileLocation, String inputFileName, Connection conn, Country country, int startyear) {
 
 		//Set name of tables
 		String personTable = "person_" + country + "_" + startyear;
@@ -384,6 +413,7 @@ public class DataParser {
 				}
 
 				stat.execute("DROP TABLE IF EXISTS " + inputFileName + ";");
+				return true;
 			}
 		} catch(Exception e){
 		//	 throw new IllegalArgumentException("SQL Exception thrown!" + e.getMessage());
@@ -398,6 +428,7 @@ public class DataParser {
 				e.printStackTrace();
 			}
 		}
+		return false;
 	}
 
 	public static String stringAppender(Collection<String> strings) {

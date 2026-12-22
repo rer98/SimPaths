@@ -11,6 +11,7 @@ import microsim.web.server.CsvRecordReader;
 import microsim.web.server.WorkbookBudget;
 
 final class SimPathsWebInputBudget {
+    static final long TABULAR_BYTES = 512L * 1024 * 1024;
     static final long POLICY_BYTES = 4L * 1024 * 1024 * 1024;
     private SimPathsWebInputBudget() {}
 
@@ -32,7 +33,7 @@ final class SimPathsWebInputBudget {
                 String name=file.getFileName().toString().toLowerCase(Locale.ROOT);
                 if (name.endsWith(".xlsx") || name.endsWith(".xls")) WorkbookBudget.validate(file,name);
                 if (name.endsWith(".csv") || name.endsWith(".txt")) {
-                    if(Files.size(file)>512L*1024*1024) throw new IOException("Preparation input exceeds 512 MiB");
+                    if(Files.size(file)>TABULAR_BYTES) throw new IOException("Preparation input exceeds 512 MiB");
                     try(var rows=reader(file,name.endsWith(".txt")?'\t':',')) {
                         int count=0;
                         while(rows.readRecord()!=null) if(++count>2_000_000) throw new IOException("Input exceeds two million records");

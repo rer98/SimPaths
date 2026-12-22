@@ -293,6 +293,35 @@ class SummaryCache:
                 markers=[(key, receipt['identity'], 'evicted') for _, key, _, receipt in evicted])
         return dict(entries=len(retained), bytes=sum(entry[2] for entry in retained))
 
+    def prune_deleted_sources(self, sources):
+        """Remove exact, independently withdrawn sources in a single locked scan."""
+        targets=set()
+        for owner, configuration, job, attempt in sources:
+            if not all(isinstance(field,str) and field for field in (owner,configuration,job,attempt)):
+                raise ValueError('Incomplete retired source')
+            targets.add((owner,configuration,job,attempt))
+        if not targets:
+            return
+        with self._lock('.cache.lock'):
+            entries=self._entries()
+            holds=self.holds.load()
+            for owner,configuration,job,attempt in targets:
+                holds=self.holds.invalidate(holds,owner,configuration,job=job,attempt=attempt)
+            self.holds.save(holds)
+            retained=[]
+            invalidated=[]
+            for entry in entries:
+                identity=entry[3]['identity']
+                execution=identity.get('execution',{})
+                target=(identity['owner'],identity['configuration'],execution.get('job'),execution.get('attempt'))
+                if target in targets:
+                    self._remove(self.root/entry[1])
+                    invalidated.append((entry[1],identity,'invalidated'))
+                else:
+                    retained.append(entry)
+            self.usage.update(dict(invalidations=len(invalidated)),markers=invalidated)
+            self._evict(retained,holds=holds)
+
     def prune(self, *, owner=None, configuration=None, job=None, attempt=None, unless_held=False):
         """Enforce budgets, or explicitly invalidate an owner's/config's entries."""
         if configuration is not None and owner is None:

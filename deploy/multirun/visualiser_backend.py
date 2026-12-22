@@ -168,6 +168,11 @@ class VisualiserBackend:
             return dict(entries=0,bytes=0)
         return self.summary_cache.prune(owner=owner,configuration=configuration,unless_held=unless_held)
 
+    def prune_deleted_sources(self, sources):
+        """The caller holds the corresponding publication locks through retirement."""
+        if self.summary_cache is not None:
+            self.summary_cache.prune_deleted_sources(sources)
+
     def prune_source_summaries(self, *, owner, configuration, job, attempt, unless_held=False):
         """Retire one source without discarding another experiment's baseline."""
         if self.summary_cache is None:

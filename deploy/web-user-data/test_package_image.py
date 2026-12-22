@@ -47,11 +47,21 @@ class PackagingTests(unittest.TestCase):
                 archive.writestr('microsim/web/server/WorkbookBudget.class', b'fixture')
             output = root / 'context'
             metadata = repo/'input/EUROMODoutput/training/DatabaseCountryYear.xlsx'
+            with self.assertRaisesRegex(ValueError, 'verified SingleRun defaults'):
+                module.package(repo, output)
+            with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
+                for name in ('SimPathsDefaultPackage', 'SimPathsPreparedDefaults', 'SimPathsSampleCheck'):
+                    archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
             metadata.unlink()
             with self.assertRaisesRegex(ValueError, 'DatabaseCountryYear'):
                 module.package(repo, output)
             metadata.write_text('fixture')
             module.package(repo, output)
+            self.assertIn('ARG USE_PREPARED_SIMULATION_POPULATION=false', dockerfile)
+            self.assertIn('defaults prepare /app/input /app/app.jar', dockerfile)
+            self.assertIn('defaults ordinary; defaults save; defaults reload;', dockerfile)
+            self.assertIn('defaults publish /opt/simpaths-defaults', dockerfile)
+            self.assertIn('chmod 0444 /app/prepared-donor-lookup.bin.gz', dockerfile)
             self.assertTrue((output/'input/InitialPopulations/training/population_initial_UK_2021.csv').is_file())
             for relative in ['input/input.mv.db', 'input/private.csv', 'input/EUROMODoutput/private.txt',
                              'input/InitialPopulations/private.csv']:

@@ -29,14 +29,16 @@ public final class SimPathsInputCompaction {
         return path;
     }
 
-    private static String digest(InputStream stream) throws Exception {
-        var hash = MessageDigest.getInstance("SHA-256");
+    private static String digest(InputStream stream) throws IOException {
+        MessageDigest hash;
+        try { hash = MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
         byte[] buffer = new byte[1024 * 1024];
         for (int n; (n = stream.read(buffer)) != -1;) hash.update(buffer, 0, n);
         return HexFormat.of().formatHex(hash.digest());
     }
 
-    static String digest(Path file) throws Exception {
+    static String digest(Path file) throws IOException {
         try (var stream = Files.newInputStream(file)) { return digest(stream); }
     }
 

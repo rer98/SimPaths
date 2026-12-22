@@ -1,0 +1,185 @@
+/* (C) Copyright 2026, by Ross Richardson
+ * Check public example selection, private copies and the optional sample release comparison.
+ * @author ross richardson
+ */
+package simpaths.experiment;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.*;
+import java.nio.file.*;
+import java.sql.DriverManager;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import simpaths.model.SimPathsModel;
+import simpaths.model.enums.Country;
+import static org.junit.jupiter.api.Assertions.*;
+import static simpaths.experiment.SimPathsPreparedDefaults.*;
+
+class SimPathsPreparedDefaultsTest {
+    @TempDir Path root;
+    private Path home, input, jar;
+    private final List<List<String>> rows = List.of(List.of("policy.txt","2019","2019","Public"));
+    private final Set<String> sources = Set.of("reg_wages.xlsx", "alignment_targets_employment.xlsx",
+            "system_bu_names.xlsx", "economic_time_series.xlsx", "EUROMODoutput/policy.txt",
+            "InitialPopulations/population_initial_UK_2019.csv");
+    private final SimPathsModel model = new SimPathsModel(Country.UK, 2019);
+
+    @BeforeEach void fixture() throws Exception {
+        home = Files.createDirectory(root.resolve("public"));
+        input = Files.createDirectory(root.resolve("candidate"));
+        jar = Files.writeString(root.resolve("app.jar"), "model");
+        for (String name : sources) {
+            Files.createDirectories(input.resolve(name).getParent());
+            Files.writeString(input.resolve(name),"original");
+        }
+        try (var connection = DriverManager.getConnection("jdbc:h2:file:"+home.resolve("input"),"sa","");
+             var statement = connection.createStatement()) {
+            for (String table : List.of("HOUSEHOLD_UK_2019","BENEFITUNIT_UK_2019","PERSON_UK_2019",
+                    "DONORPERSON","DONORTAXUNIT","DONORPERSONPOLICY","DONORTAXUNITPOLICY"))
+                statement.execute("CREATE TABLE "+table+" AS SELECT 1 AS ID");
+        }
+        Files.writeString(home.resolve("DatabaseCountryYear.xlsx"),"2019");
+        Files.writeString(home.resolve("tax_donor_population_UK.csv"),"UK");
+        Files.writeString(home.resolve(SAMPLE),"saved");
+        receipt(hash(home.resolve(SAMPLE)));
+    }
+
+    private void receipt(String sample) throws Exception {
+        var data = new Receipt(1,2019,hash(jar),rows,hashes(input,sources),hashes(home,OUTPUTS),
+                "missing",sample,parameters(model));
+        new ObjectMapper().writeValue(home.resolve("receipt.json").toFile(),data);
+    }
+
+    @Test void onlyPublicExamplesAreCandidatesRegardlessOfWorkbookSelection() throws Exception {
+        var provider = new SimPathsUserDataStartup(input, root.resolve("work"));
+        for (boolean restore : List.of(true, false)) {
+            assertTrue(provider.defaultsRequested(Map.of("source","examples","useSuppliedWorkbooks",restore)));
+            assertFalse(provider.defaultsRequested(Map.of("source","uploads","useSuppliedWorkbooks",restore)));
+        }
+        provider.upload("EUROMODoutput/policy.txt",new ByteArrayInputStream("unused".getBytes()));
+        assertTrue(provider.defaultsRequested(Map.of("source","examples")));
+        assertFalse(provider.defaultsRequested(Map.of("source","uploads")));
+    }
+
+    @Test void modelEditsReuseDatabaseAndPreserveTheEditedFilesButInvalidateSavedSample() throws Exception {
+        var defaults = find(home,jar,2019,rows,true);
+        for (String name : List.of("reg_wages.xlsx","alignment_targets_employment.xlsx")) {
+            try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+                    var out = Files.newOutputStream(input.resolve(name))) {
+                book.createSheet("Parameters").createRow(0).createCell(0).setCellValue(0.125);
+                book.write(out);
+            }
+            var edited = hashes(input,sources);
+            assertTrue(defaults.stage(input,sources));
+            assertEquals(edited,hashes(input,sources));
+            assertEquals(hashes(home,OUTPUTS),hashes(input,OUTPUTS));
+            assertFalse(defaults.matchesSample(model,input));
+            for (String output : OUTPUTS) Files.delete(input.resolve(output));
+        }
+    }
+
+    @Test void changedModelWorkbookStillRequiresWorkbookValidation() throws Exception {
+        var defaults = find(home,jar,2019,rows,false);
+        Files.writeString(input.resolve("reg_wages.xlsx"),"invalid");
+        assertThrows(IOException.class, () -> defaults.stage(input,sources));
+        for (String output : OUTPUTS) assertFalse(Files.exists(input.resolve(output)));
+    }
+
+    @Test void exactDefaultsInstallIndependentWritableCopies() throws Exception {
+        var defaults = find(home,jar,2019,rows,false);
+        assertNotNull(defaults);
+        assertTrue(defaults.stage(input,sources));
+        for (String name : OUTPUTS) {
+            assertFalse(Files.isSameFile(input.resolve(name), home.resolve(name)));
+            assertEquals(-1L, Files.mismatch(input.resolve(name),home.resolve(name)));
+            assertTrue(Files.isWritable(input.resolve(name)));
+        }
+        assertFalse(defaults.lookupAvailable());
+    }
+
+    @Test void rejectDifferentJarYearScheduleAndMalformedReceipt() throws Exception {
+        assertNull(find(home,jar,2021,rows,false));
+        assertNull(find(home,jar,2019,List.of(List.of("policy.txt","2019","2020","Public")),false));
+        Files.writeString(jar,"other");
+        assertNull(find(home,jar,2019,rows,false));
+        Files.writeString(home.resolve("receipt.json"),"broken");
+        assertNull(find(home,jar,2019,rows,false));
+    }
+
+    @Test void sameLengthEditsAndIncompleteArtifactsNeverReachInstallation() throws Exception {
+        var defaults = find(home,jar,2019,rows,false);
+        for (String name : List.of("system_bu_names.xlsx", "economic_time_series.xlsx",
+                "InitialPopulations/population_initial_UK_2019.csv", "EUROMODoutput/policy.txt")) {
+            Path selected = input.resolve(name);
+            var time = Files.getLastModifiedTime(selected);
+            Files.writeString(selected,"modified");
+            Files.setLastModifiedTime(selected,time);
+            assertFalse(defaults.stage(input,sources));
+            Files.writeString(selected,"original");
+        }
+        assertFalse(defaults.stage(input,Set.of("reg_wages.xlsx")));
+        Files.writeString(home.resolve("tax_donor_population_UK.csv"),"bad");
+        assertFalse(defaults.stage(input,sources));
+        for (String name : OUTPUTS) assertFalse(Files.exists(input.resolve(name)));
+        Files.delete(home.resolve("input.mv.db"));
+        assertFalse(defaults.stage(input,sources));
+    }
+
+    @Test void sampleRequiresBothReleaseAndRuntimeApproval() throws Exception {
+        assertNull(find(home,jar,2019,rows,false).sampleFor(model,input,root));
+        var defaults = find(home,jar,2019,rows,true);
+        String selected = defaults.sampleFor(model,input,root);
+        assertNotNull(selected);
+        assertFalse(Files.isSameFile(home.resolve(SAMPLE),Path.of(selected+".mv.db")));
+        assertEquals(selected,defaults.sampleFor(model,input,root));
+        Files.writeString(home.resolve(SAMPLE),"wrong");
+        assertNull(find(home,jar,2019,rows,true).sampleFor(model,input,root));
+        receipt(null);
+        assertNull(find(home,jar,2019,rows,true).sampleFor(model,input,root));
+    }
+
+    @Test void recheckEffectiveParametersAndWorkbooksOnEveryBuild() throws Exception {
+        var defaults = find(home,jar,2019,rows,true);
+        assertTrue(defaults.matchesSample(model,input));
+        model.setRandomSeedIfFixed(607L);
+        assertFalse(defaults.matchesSample(model,input));
+        model.setRandomSeedIfFixed(606L);
+        model.setFixRandomSeed(false);
+        assertFalse(defaults.matchesSample(model,input));
+        model.setFixRandomSeed(true);
+        model.setPopSize(20000);
+        assertFalse(defaults.matchesSample(model,input));
+        model.setPopSize(50000);
+        model.setUseWeights(true);
+        assertFalse(defaults.matchesSample(model,input));
+        model.setUseWeights(false);
+        assertTrue(defaults.matchesSample(model,input));
+        Files.writeString(input.resolve("reg_wages.xlsx"),"modified");
+        assertFalse(defaults.matchesSample(model,input));
+        Files.writeString(input.resolve("reg_wages.xlsx"),"original");
+        model.setMaxAge(90);
+        assertFalse(defaults.matchesSample(model,input));
+    }
+
+    @Test void releaseCheckKeepsSeedOrderCoverageAndBenefitFlags() throws Exception {
+        Path csv = root.resolve("Person.csv");
+        Files.writeString(csv,"time,demEnterSample,flag\n2019,InputData,true\n2020,InputData,false\n");
+        String ordinary = SimPathsSampleCheck.export(csv,false,2019,2020);
+        assertThrows(IOException.class,()->SimPathsSampleCheck.export(csv,true,2019,2020));
+        Files.writeString(csv,"flag,time,demEnterSample\ntrue,2019,ProcessedInputData\nfalse,2020,ProcessedInputData\n");
+        assertEquals(ordinary,SimPathsSampleCheck.export(csv,true,2019,2020));
+        assertThrows(IOException.class,()->SimPathsSampleCheck.export(csv,true,2019,2021));
+        Files.writeString(csv,Files.readString(csv).replace("false","true"));
+        String changed = SimPathsSampleCheck.export(csv,true,2019,2020);
+        assertNotEquals(ordinary,changed);
+        var settings = parameters(model);
+        var baseline = new SimPathsSampleCheck.Result(settings,"initial",Map.of("Person",ordinary));
+        var save = new SimPathsSampleCheck.Result(settings,"initial",Map.of());
+        var different = new SimPathsSampleCheck.Result(settings,"initial",Map.of("Person",changed));
+        var reordered = new SimPathsSampleCheck.Result(settings,"other",baseline.exports());
+        assertEquals(settings,SimPathsSampleCheck.compare(2019,baseline,save,baseline));
+        assertThrows(IOException.class,()->SimPathsSampleCheck.compare(2019,baseline,save,different));
+        assertThrows(IOException.class,()->SimPathsSampleCheck.compare(2019,baseline,save,reordered));
+    }
+}

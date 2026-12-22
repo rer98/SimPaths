@@ -26,7 +26,7 @@ analysis.** See the [input-data guide](https://simpaths.org/getting-started/data
 | Starting population | A CSV named `population_initial_UK_YEAR.csv`, with `YEAR` matching the selected start year; for example, `population_initial_UK_2019.csv`. It must contain the person, benefit-unit and household variables expected by SimPaths. Renaming an arbitrary CSV is not enough. |
 | UKMOD output files | Compatible tab-separated `.txt` donor files containing the required tax/benefit variables. Filenames may contain letters, digits, underscores and hyphens, followed by `.txt`; use no spaces. Each active policy-schedule row must refer to a supplied file. |
 | Policy schedule | A table entered in the startup window specifying when each policy applies and the UKMOD system year used for its donor output. |
-| Parameter workbooks, if needed | Replacements for existing `.xls` or `.xlsx` inputs, with matching filenames and the sheets and columns the model expects. Keep them compatible with your dataset and simulation horizon. |
+| Optional preparation workbooks | Supply `system_bu_names.xlsx` or `economic_time_series.xlsx` if needed. Keep the original filenames, sheets and columns. |
 
 The starting population and tax/benefit donors are different inputs: the former
 contains the people whose lives will be simulated, while the latter provides
@@ -39,10 +39,9 @@ and [tax-benefit donor guide](https://simpaths.org/getting-started/data/tax-bene
 This web session reads UKMOD results; it does not run UKMOD itself. Direct upload
 of an `input.mv.db` database is not supported.
 
-Input preparation includes compaction and a complete database-content check before
-installing the prepared files. Allow time and temporary free space for this step.
-It is performed once per preparation; subsequent Builds and simulation runs use
-the prepared database directly.
+Preparing new inputs includes compacting the database and checking its contents.
+Allow time and temporary free space for this step. Subsequent Builds use the
+prepared database directly.
 
 ## Configure and prepare your inputs
 
@@ -66,9 +65,9 @@ follow these steps.
 3. Beside **UKMOD output files**, choose the donor files needed by your schedule.
     Their names appear in that section's own uploaded-files list.
 
-4. If your data or assumptions require different parameter inputs, upload them
-    under **Replacement parameter workbooks** before preparing. Otherwise retain
-    the supplied workbooks. See the workbook guidance below.
+4. Under **Optional preparation workbooks**, replace either or both files if
+    needed. For changes to regression coefficients or alignment targets, use
+    **Input Files** on the simulation page before Build.
 
 5. Complete **Policy schedule**, using **Add policy** for additional rows:
 
@@ -108,7 +107,17 @@ file chooser itself leaves you in the configuration window.
 Click **Use defaults** to select the public UK population, fill in its start
 year and load the supplied UKMOD schedule. The current examples start in 2019.
 You can edit the schedule or change the selections before clicking **Review
-selected actions**. Preparation starts only after you click **Continue**.
+selected actions**. The session applies your choices only after you click
+**Continue**.
+
+If you keep the defaults, the service checks the supplied files and installs
+a private copy of the prepared database. Build can also load the prepared
+UKMOD donor lookup. The model still samples the population at Build using
+your chosen settings. Changes to the policy schedule or either preparation
+workbook require fresh preparation, which can take several minutes. If the
+prepared defaults cannot be verified, the service prepares your selection
+normally.
+
 After successful preparation, the simulation page uses the model defaults
 for the selected start year, replacing any earlier sidebar edits.
 
@@ -130,18 +139,23 @@ without substituting examples.
 
 ## Parameter workbooks and later input changes
 
-**Replacement parameter workbooks** makes revised inputs available during startup
-preparation. These include inputs used to prepare the tax/benefit data, such as
-`system_bu_names.xlsx`, and workbooks containing model parameters and targets.
-Only existing workbook names can be replaced. `DatabaseCountryYear.xlsx` is
-managed by preparation, and `EUROMODpolicySchedule.xlsx` is produced from your
-policy table; neither is uploaded as a replacement workbook here.
+Startup accepts two optional workbooks. `system_bu_names.xlsx` identifies
+the benefit-unit variable in the donor data. Inflation in
+`economic_time_series.xlsx` affects donor matching. Supply any changes to
+these inputs at startup so the prepared data reflect your assumptions.
+The service generates `DatabaseCountryYear.xlsx` and creates
+`EUROMODpolicySchedule.xlsx` from the policy table.
 
-**Input Files** on the simulation page also permits changes to ordinary editable
-workbooks before Build, including after an ordinary Reset. It does not rerun
-startup imports. Supply any workbook needed by those imports through startup,
-so it is used when the database is prepared. Read-only files have an explanation
-beside them; their Edit and Upload buttons are unavailable.
+To vary a model parameter with the public examples, choose **Use defaults**,
+review the settings and click **Continue**. On the simulation page, use
+**Input Files** to edit or replace a workbook such as `reg_wages.xlsx` or
+`alignment_targets_employment.xlsx` before clicking **Build**. Build reads
+those workbooks while reusing the prepared population and donor tables.
+If you return to startup before Build, clear **Start from the original
+parameter workbooks** to keep those edits.
+
+**Input Files** remains available after Reset. Edits there do not rerun
+startup imports. Read-only files have an explanation beside them.
 
 Before the first Build, **Input Files → Configure startup inputs** lets you
 revisit your dataset choices. Changes require another review and preparation.

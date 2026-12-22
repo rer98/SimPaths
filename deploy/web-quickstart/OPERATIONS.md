@@ -109,8 +109,15 @@ desktop/web launch details.
 For both Quick Start profiles (20,000 and 50,000 people), the image builds the
 UKMOD donor lookup after compacting the input database. A successful first Build logs
 `Loaded prepared UKMOD donor lookup`. Build uses the database when the packaged
-lookup is missing, unreadable, or the effective policy schedule or input database
-differs. The lookup belongs beside `profile.json` and is generated for each
+lookup is missing, unreadable or incompatible with the effective policy schedule,
+base price year or donor data. Format 2 checks all columns of `DONORTAXUNIT` and
+`DONORTAXUNITPOLICY` in primary-key order. Replacing population tables or
+compacting the H2 file leaves the lookup eligible if those inputs are unchanged.
+Regenerate format 1 lookups with the matching release JAR. This check only
+covers lookup reuse. Dataset preparation must still verify the donor inputs,
+including the UKMOD files and preparation workbooks, before using those tables.
+
+The lookup belongs beside `profile.json` and is generated for each
 release image. For a local prepared workspace, generate it with
 `java -Djava.awt.headless=true -Xmx2g -cp singlerun.jar simpaths.experiment.SimPathsWebBootstrap --prepare-donor-lookup`.
 

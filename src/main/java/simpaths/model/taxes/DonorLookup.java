@@ -15,32 +15,75 @@ import simpaths.data.Parameters;
 
 import java.io.*;
 import java.nio.file.*;
-import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.*;
 import java.util.*;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 public final class DonorLookup {
     private static final Path BUNDLE = Path.of("prepared-donor-lookup.bin.gz");
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 2;
     private static Source installedSource;
 
-    private record Source(String databaseHash, int basePriceYear, Map<Integer, Pair<String, Integer>> schedule) {
-        static Source from(Path database) throws IOException {
-            try (var bytes = new DigestInputStream(Files.newInputStream(Path.of(database + ".mv.db")),
-                    MessageDigest.getInstance("SHA-256"))) {
-                bytes.transferTo(OutputStream.nullOutputStream());
-                return new Source(HexFormat.of().formatHex(bytes.getMessageDigest().digest()),
-                        Parameters.BASE_PRICE_YEAR, new TreeMap<>(Parameters.EUROMODpolicyScheduleSystemYearMap));
-            } catch (NoSuchAlgorithmException e) {
-                throw new IllegalStateException(e);
+    // Fingerprint the closed, prepared inputs to loadPool and index. Population imports
+    // and H2 compaction can change the database file without changing either donor table.
+    static String donorHash(Path database) throws IOException {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            try (var connection = DriverManager.getConnection(
+                        microsim.web.server.DatabaseQueryAccess.url(database, true), "sa", "");
+                 var statement = connection.createStatement();
+                 var out = new DataOutputStream(new BufferedOutputStream(
+                         new DigestOutputStream(OutputStream.nullOutputStream(), digest)))) {
+                for (String table : List.of("DONORTAXUNIT", "DONORTAXUNITPOLICY")) {
+                    out.writeUTF(table);
+                    // Both tables have an ID primary key. Include all columns, including
+                    // the matching keys which are represented by indices in the bundle.
+                    try (var rows = statement.executeQuery("SELECT * FROM " + table + " ORDER BY ID")) {
+                        var meta = rows.getMetaData();
+                        int count = meta.getColumnCount();
+                        out.writeInt(count);
+                        int[] types = new int[count + 1];
+                        for (int i = 1; i <= count; i++) {
+                            out.writeUTF(meta.getColumnName(i));
+                            types[i] = meta.getColumnType(i);
+                            out.writeInt(types[i]);
+                        }
+                        while (rows.next()) {
+                            out.writeBoolean(true);
+                            for (int i = 1; i <= count; i++) {
+                                long value = switch (types[i]) {
+                                    case Types.BIGINT, Types.INTEGER -> rows.getLong(i);
+                                    case Types.FLOAT, Types.DOUBLE -> Double.doubleToLongBits(rows.getDouble(i));
+                                    default -> throw new IOException("Unexpected donor column type in " + table);
+                                };
+                                out.writeBoolean(rows.wasNull());
+                                out.writeLong(value);
+                            }
+                        }
+                        out.writeBoolean(false);
+                    }
+                }
             }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (SQLException e) {
+            throw new IOException("Could not check prepared donor tables", e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private record Source(String donorHash, int basePriceYear, Map<Integer, Pair<String, Integer>> schedule) {
+        static Source from(Path database) throws IOException {
+            return new Source(DonorLookup.donorHash(database), Parameters.BASE_PRICE_YEAR,
+                    new TreeMap<>(Parameters.EUROMODpolicyScheduleSystemYearMap));
         }
 
         void write(DataOutputStream out) throws IOException {
-            out.writeUTF(databaseHash);
+            out.writeUTF(donorHash);
             out.writeInt(basePriceYear);
             out.writeInt(schedule.size());
             for (var entry : schedule.entrySet()) {
@@ -51,7 +94,7 @@ public final class DonorLookup {
         }
 
         boolean matches(DataInputStream in) throws IOException {
-            if (!databaseHash.equals(in.readUTF()) || basePriceYear != in.readInt()
+            if (!donorHash.equals(in.readUTF()) || basePriceYear != in.readInt()
                     || schedule.size() != in.readInt()) return false;
             for (var entry : schedule.entrySet()) {
                 if (entry.getKey() != in.readInt() || !entry.getValue().getKey().equals(in.readUTF())

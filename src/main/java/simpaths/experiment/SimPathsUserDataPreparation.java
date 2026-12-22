@@ -30,11 +30,15 @@ public final class SimPathsUserDataPreparation {
     }
     static void run(Path input, Path workspace, Map<String,Path> sources, List<List<String>> schedule,
             int year, Consumer<String> progress) throws Exception {
-        try { runAttempt(input, workspace, sources, schedule, year, progress); }
+        run(input, workspace, sources, schedule, year, progress, null);
+    }
+    static SimPathsPreparedDefaults run(Path input, Path workspace, Map<String,Path> sources,
+            List<List<String>> schedule, int year, Consumer<String> progress, SimPathsPreparedDefaults defaults) throws Exception {
+        try { return runAttempt(input, workspace, sources, schedule, year, progress, defaults); }
         catch (Exception failure) { throw SimPathsPreparationStorage.forDisplay(failure); }
     }
-    private static void runAttempt(Path input, Path workspace, Map<String,Path> sources, List<List<String>> schedule,
-            int year, Consumer<String> progress) throws Exception {
+    private static SimPathsPreparedDefaults runAttempt(Path input, Path workspace, Map<String,Path> sources, List<List<String>> schedule,
+            int year, Consumer<String> progress, SimPathsPreparedDefaults defaults) throws Exception {
         String heapOption = preparationHeapOption(System.getenv("SIMPATHS_PREPARATION_HEAP_MIB"));
         Files.createDirectories(workspace);
         long sourceBytes = 0;
@@ -56,40 +60,49 @@ public final class SimPathsUserDataPreparation {
                 Files.copy(entry.getValue(), target);
             }
             SimPathsUserDataStartup.writeSchedule(candidate.resolve("EUROMODpolicySchedule.xlsx"), schedule);
-            String cp = Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator)))
-                    .map(p -> Path.of(p).toAbsolutePath().toString()).collect(java.util.stream.Collectors.joining(File.pathSeparator));
-            Files.createDirectories(attempt.resolve("tmp"));
-            progress.accept("Starting isolated input preparation; the current input database is unchanged.");
-            var worker = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    heapOption, "-XX:+ExitOnOutOfMemoryError", "-Djava.awt.headless=true", "-Djava.io.tmpdir="+attempt.resolve("tmp"), "-cp", cp,
-                    SimPathsUserDataPreparation.class.getName(), Integer.toString(year))
-                    .directory(attempt.toFile()).redirectErrorStream(true);
-            worker.environment().clear();
-            worker.environment().put("LANG", "C.UTF-8");
-            worker.environment().put("TMPDIR", attempt.resolve("tmp").toString());
-            process = worker.start();
-            Process child = process;
-            shutdown = new Thread(child::destroyForcibly, "stop-input-preparation");
-            Runtime.getRuntime().addShutdownHook(shutdown);
-            // Read continuously so the worker cannot block on a full output pipe. Only known progress is published.
-            var reader = Thread.ofPlatform().daemon().start(() -> {
-                try (var lines = child.inputReader()) {
-                    for (String line; (line=SimPathsWebInputBudget.boundedLine(lines))!=null;) {
-                        if (line.startsWith("WEB_PREP:")) progress.accept(line.substring(9));
-                    }
-                } catch (IOException ignored) { }
-            });
-            if (!child.waitFor(60, TimeUnit.MINUTES)) {
-                child.destroyForcibly(); throw new IOException("Preparation exceeded one hour; reduce the input size or check the dataset");
+            if (defaults != null) {
+                progress.accept("Checking prepared UK defaults against the selected inputs...");
+                if (!defaults.stage(candidate, sources.keySet())) {
+                    progress.accept("Preparing inputs normally because the prepared defaults could not be verified.");
+                    defaults = null;
+                }
             }
-            reader.join(5000);
-            SimPathsPreparationStorage.requireWorkerSuccess(child.exitValue());
-            SimPathsSetupService.verifyDatabase(candidate.resolve("input"), Country.UK, year);
-            // The worker has exited: provision on the closed candidate, before installation
-            // and before the startup controller records approved file versions.
-            microsim.web.server.DatabaseQueryAccess.provision(candidate.resolve("input"));
-            progress.accept("Compacting prepared inputs and checking all database contents...");
-            SimPathsInputCompaction.compact(candidate.resolve("input"));
+            if (defaults == null) {
+                String cp = Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator)))
+                        .map(p -> Path.of(p).toAbsolutePath().toString()).collect(java.util.stream.Collectors.joining(File.pathSeparator));
+                Files.createDirectories(attempt.resolve("tmp"));
+                progress.accept("Starting isolated input preparation; the current input database is unchanged.");
+                var worker = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        heapOption, "-XX:+ExitOnOutOfMemoryError", "-Djava.awt.headless=true", "-Djava.io.tmpdir="+attempt.resolve("tmp"), "-cp", cp,
+                        SimPathsUserDataPreparation.class.getName(), Integer.toString(year))
+                        .directory(attempt.toFile()).redirectErrorStream(true);
+                worker.environment().clear();
+                worker.environment().put("LANG", "C.UTF-8");
+                worker.environment().put("TMPDIR", attempt.resolve("tmp").toString());
+                process = worker.start();
+                Process child = process;
+                shutdown = new Thread(child::destroyForcibly, "stop-input-preparation");
+                Runtime.getRuntime().addShutdownHook(shutdown);
+                // Read continuously so the worker cannot block on a full output pipe. Only known progress is published.
+                var reader = Thread.ofPlatform().daemon().start(() -> {
+                    try (var lines = child.inputReader()) {
+                        for (String line; (line=SimPathsWebInputBudget.boundedLine(lines))!=null;) {
+                            if (line.startsWith("WEB_PREP:")) progress.accept(line.substring(9));
+                        }
+                    } catch (IOException ignored) { }
+                });
+                if (!child.waitFor(60, TimeUnit.MINUTES)) {
+                    child.destroyForcibly(); throw new IOException("Preparation exceeded one hour; reduce the input size or check the dataset");
+                }
+                reader.join(5000);
+                SimPathsPreparationStorage.requireWorkerSuccess(child.exitValue());
+                SimPathsSetupService.verifyDatabase(candidate.resolve("input"), Country.UK, year);
+                // The worker has exited: provision on the closed candidate, before installation
+                // and before the startup controller records approved file versions.
+                microsim.web.server.DatabaseQueryAccess.provision(candidate.resolve("input"));
+                progress.accept("Compacting prepared inputs and checking all database contents...");
+                SimPathsInputCompaction.compact(candidate.resolve("input"));
+            }
             // Install only files from this attempt, with rollback on filesystem errors.
             try { install(candidate, input, attempt.resolve("backup")); }
             catch (IOException e) {
@@ -101,7 +114,9 @@ public final class SimPathsUserDataPreparation {
                 }
                 throw e;
             }
-            progress.accept("Prepared inputs validated and installed. Configure parameters and Build.");
+            progress.accept(defaults == null ? "Prepared inputs validated and installed. Configure parameters and Build."
+                    : "Verified UK defaults installed. Configure parameters and Build.");
+            return defaults;
         } catch (Exception e) {
             failure = e;
             throw e;

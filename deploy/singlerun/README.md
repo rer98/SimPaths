@@ -71,10 +71,11 @@ image="simpaths-interactive:uk-$profile-$suffix"
 docker image inspect --format '{{.Id}} {{index .Config.Labels "org.simpaths.visualiser.bundle"}}' "$image"
 ```
 
-The `user-data` image retains `SimPathsUserDataStartup`. It starts without
-a prepared database. Public population and UKMOD files remain inactive until
-the user selects them. The usual isolated preparation step still runs before
-Build. Use a clean checkout with only approved public examples and workbooks.
+The `user-data` image retains `SimPathsUserDataStartup`. The prepared public
+database remains outside the active inputs until the user confirms unchanged
+defaults. Uploads and changed selections use the usual isolated preparation
+worker. See [defaults and release checks](../web-user-data/DEFAULTS.md).
+Use a clean checkout with only approved public examples and workbooks.
 
 Match the image label to the recorded manifest digest. The Docker build
 installs the distro Python runtime, places the worker in a root-owned

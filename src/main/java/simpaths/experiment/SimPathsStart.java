@@ -274,6 +274,7 @@ public class SimPathsStart implements ExperimentBuilder, microsim.web.server.Web
             model.setRandomSeedIfFixed(webProfile.seed());
         }
         SimPathsQuickStart.attach(model);
+        if (webProfile != null && !webProfile.training()) SimPathsUserDataStartup.attach(model);
 		SimPathsCollector collector = new SimPathsCollector(model);
 		SimPathsObserver observer = new SimPathsObserver(model, collector);
 

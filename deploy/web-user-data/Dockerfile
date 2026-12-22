@@ -34,7 +34,23 @@ WORKDIR /app
 COPY singlerun.jar app.jar
 COPY webserver.properties README.md license.txt COPYRIGHT.md ./
 COPY --chown=10001:10001 input/ input/
-# Fresh context contains no input database or saved processed population.
+# Prepare only the supplied public example, outside the editable session tree.
+# A release requesting sample reuse must pass the independent simulation comparison.
+ARG USE_PREPARED_SIMULATION_POPULATION=false
+ENV USE_PREPARED_SIMULATION_POPULATION=${USE_PREPARED_SIMULATION_POPULATION}
+RUN set -eu; \
+    case "$USE_PREPARED_SIMULATION_POPULATION" in true|false) ;; *) exit 2 ;; esac; \
+    job="$(mktemp -d)"; cd "$job"; \
+    defaults() { java -Xmx3g -Djava.awt.headless=true -cp /app/app.jar simpaths.experiment.SimPathsDefaultPackage "$@"; }; \
+    defaults prepare /app/input /app/app.jar; \
+    if [ "$USE_PREPARED_SIMULATION_POPULATION" = true ]; then \
+        defaults ordinary; defaults save; defaults reload; \
+    fi; \
+    defaults publish /opt/simpaths-defaults "$USE_PREPARED_SIMULATION_POPULATION"; \
+    mv prepared-donor-lookup.bin.gz /app/; \
+    chmod 0444 /app/prepared-donor-lookup.bin.gz /opt/simpaths-defaults/*; \
+    chmod 0555 /opt/simpaths-defaults; \
+    cd /app; rm -r -- "$job"
 RUN mkdir -p output .simpaths-startup && chown 10001:10001 output .simpaths-startup \
     && chmod 0755 /app \
     && chmod 0444 app.jar webserver.properties README.md license.txt COPYRIGHT.md

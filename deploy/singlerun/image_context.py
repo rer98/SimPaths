@@ -30,6 +30,11 @@ def package(profile, repo, output, visualiser_bundle=None):
                 'microsim/web/server/BackendAuth.class',
                 'microsim/web/server/WorkbookBudget.class'}.issubset(archive.namelist()):
             raise ValueError('Build the updated SimPaths jar first')
+        if profile == 'user-data' and not {
+                'simpaths/experiment/SimPathsDefaultPackage.class',
+                'simpaths/experiment/SimPathsPreparedDefaults.class',
+                'simpaths/experiment/SimPathsSampleCheck.class'}.issubset(archive.namelist()):
+            raise ValueError('Rebuild SimPaths with verified SingleRun defaults')
         if visualiser_bundle and not {
                 'simpaths/experiment/SimPathsVisualiser.class',
                 'microsim/web/server/CompletedRun.class',
@@ -92,7 +97,7 @@ def package(profile, repo, output, visualiser_bundle=None):
     if profile == 'training':
         print('Image preparation needs additional Docker storage and at least 3 GiB Java heap.')
     else:
-        print('Startup preparation uses a separate JVM with a 4 GiB default heap. Allow memory for both JVMs.')
+        print('Image preparation uses a 3 GiB JVM and a separate worker with a 4 GiB default heap. Allow space for staging and compaction.')
 
 
 def main(profile, description):

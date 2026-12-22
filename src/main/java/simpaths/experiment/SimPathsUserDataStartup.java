@@ -16,11 +16,26 @@ import simpaths.data.Parameters;
 import simpaths.model.enums.Country;
 
 public final class SimPathsUserDataStartup implements WebStartupProvider {
+    static final List<String> PREPARATION_WORKBOOKS = List.of("system_bu_names.xlsx", "economic_time_series.xlsx");
+    private static final String WORKBOOK_NAMES = String.join(" and ", PREPARATION_WORKBOOKS);
     private static SimPathsUserDataStartup current;
     private final Path input, workspace, uploads;
     private Integer exampleYear;
     private Path suppliedWorkbooks;
     private boolean ready;
+    private SimPathsPreparedDefaults preparedDefaults;
+
+    static void attach(simpaths.model.SimPathsModel model) {
+        if (current == null) return;
+        // The server can construct the model before the user confirms startup.
+        model.setUserDataPreparation(() -> {
+            var defaults = current.preparedDefaults;
+            if (!current.ready || defaults == null) return null;
+            if (defaults.lookupAvailable()) model.enablePreparedDonorLookup();
+            return defaults.sampleFor(model, current.input, current.workspace);
+        });
+    }
+
     private int preparedYear;
     private Map<String, String> approvedFiles;
     public SimPathsUserDataStartup() { this(Path.of("input"), Path.of(".simpaths-startup")); }
@@ -89,7 +104,8 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                                 "min", Parameters.getMinStartYear(), "max", Parameters.getMaxStartYear())),
                 "uploads", List.of(Map.of("id", "population", "label", "Starting-population CSV", "prefix", "InitialPopulations/", "accept", ".csv"),
                         Map.of("id", "donors", "label", "UKMOD output files", "prefix", "EUROMODoutput/", "accept", ".txt"),
-                        Map.of("id", "workbooks", "label", "Replacement parameter workbooks", "prefix", "", "accept", ".xlsx,.xls")),
+                        Map.of("id", "workbooks", "label", "Optional preparation workbooks — " + WORKBOOK_NAMES,
+                                "prefix", "", "accept", ".xlsx")),
                 "candidateFiles", candidateNames(), "table", Map.of(
                         "id", "schedule", "title", "Policy schedule",
                         "description", "Enter the UKMOD filenames for your chosen dataset. A blank policy start year omits that policy. System year must match the year used in UKMOD. The earliest policy applies if none starts before the simulation.",
@@ -103,6 +119,8 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         } else {
             definition.put("description", "The public example defaults are unavailable. Supply your own starting population, UKMOD files and policy schedule.");
         }
+        definition.put("description", definition.get("description")
+                + " For other workbooks, use Input Files on the simulation page before Build.");
         return definition;
     }
     private List<String> candidateNames() {
@@ -128,9 +146,9 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
     @Override public void upload(String path, InputStream body) throws Exception {
         boolean allowed = path != null && (path.matches("InitialPopulations/population_initial_UK_[0-9]{4}\\.csv")
                 || path.matches("EUROMODoutput/[A-Za-z0-9_-]+\\.txt")
-                || (path.matches("[A-Za-z0-9_-]+\\.xlsx?") && Files.isRegularFile(input.resolve(path))
-                    && !Set.of("DatabaseCountryYear.xlsx", "EUROMODpolicySchedule.xlsx").contains(path)));
-        if (!allowed) throw new IllegalArgumentException("Use population_initial_UK_YEAR.csv, UKMOD .txt files, or an existing parameter workbook. Edit the policy schedule in the startup table.");
+                || (PREPARATION_WORKBOOKS.contains(path) && Files.isRegularFile(input.resolve(path), LinkOption.NOFOLLOW_LINKS)));
+        if (!allowed) throw new IllegalArgumentException("Use population_initial_UK_YEAR.csv, UKMOD .txt files or the preparation workbooks "
+                + WORKBOOK_NAMES + ". Edit the schedule here. For model parameters, use Input Files before Build.");
         StartupUploads.store(uploads, path, body, 512L<<20, 2L<<30, 1L<<30);
         ready = false;
     }
@@ -147,7 +165,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         Parameters.validateStartYear(year);
         return year;
     }
-    private List<List<String>> schedule(Map<String,Object> request) {
+    List<List<String>> schedule(Map<String,Object> request) {
         if (!(request.get("schedule") instanceof List<?> supplied) || supplied.isEmpty() || supplied.size()>100)
             throw new IllegalArgumentException("Add at least one policy (maximum 100)");
         var result = new ArrayList<List<String>>(); var years = new HashSet<Integer>();
@@ -167,7 +185,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         if (result.isEmpty()) throw new IllegalArgumentException("At least one policy needs a start year");
         return List.copyOf(result);
     }
-    private static Map<String,Path> parameterWorkbooks(Path directory) throws IOException {
+    static Map<String,Path> parameterWorkbooks(Path directory) throws IOException {
         var files = new TreeMap<String,Path>();
         try (var stream = Files.list(directory)) {
             for (Path file : stream.toList()) {
@@ -181,7 +199,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         }
         return files;
     }
-    private Map<String,Path> selectedFiles(Map<String,Object> request) throws IOException {
+    Map<String,Path> selectedFiles(Map<String,Object> request) throws IOException {
         int year = year(request); boolean examples = "examples".equals(request.get("source"));
         if (!examples && !"uploads".equals(request.get("source"))) throw new IllegalArgumentException("Choose an input dataset");
         if (examples && exampleYear == null) throw new IllegalArgumentException("Bundled population unavailable");
@@ -245,10 +263,23 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                 "If inputs are missing or invalid, preparation cannot complete and Build remains unavailable. Correct the inputs and review your selections again."),
                 "schedule", rows, "files", versions(files), "year", year(request), "source", request.get("source"));
     }
+    Map<String,Object> defaultsRequest() throws IOException {
+        if (exampleYear == null) throw new IOException("No public UK population metadata");
+        return Map.of("source", "examples", "year", exampleYear.toString(),
+                "useSuppliedWorkbooks", true, "schedule", exampleSchedule());
+    }
+    boolean defaultsRequested(Map<String,Object> request) {
+        // Compare the effective inputs after applying workbook choices and replacements.
+        // Never substitute public defaults for a user-supplied population or UKMOD files.
+        return "examples".equals(request.get("source"));
+    }
     @Override public void prepareRequest(Map<String,Object> request, Consumer<String> progress) throws Exception {
         ready = false;
         var files = selectedFiles(request); int year = year(request);
-        SimPathsUserDataPreparation.run(input, workspace, files, schedule(request), year, progress);
+        preparedDefaults = null;
+        var rows = schedule(request);
+        var candidate = defaultsRequested(request) ? SimPathsPreparedDefaults.find(year, rows) : null;
+        preparedDefaults = SimPathsUserDataPreparation.run(input, workspace, files, rows, year, progress, candidate);
         preparedYear = year;
         approvedFiles = versions(datasetFiles());
         Parameters.setTrainingFlag(false);

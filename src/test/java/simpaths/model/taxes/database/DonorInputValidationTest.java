@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import simpaths.data.Parameters;
 import simpaths.model.enums.Country;
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,7 +26,7 @@ class DonorInputValidationTest {
     final Map<java.lang.reflect.Field,Object> previous = new LinkedHashMap<>();
     @BeforeEach void isolateStaticSetupState() throws Exception {
         for (String name : List.of("WORKING_DIRECTORY", "INPUT_DIRECTORY", "INPUT_DIRECTORY_INITIAL_POPULATIONS",
-                "EUROMOD_OUTPUT_DIRECTORY", "EUROMOD_TRAINING_DIRECTORY", "trainingFlag", "taxDonorInputFileName",
+                "EUROMOD_OUTPUT_DIRECTORY", "EUROMOD_TRAINING_DIRECTORY", "trainingFlag", "startYear", "taxDonorInputFileName",
                 "benefitUnitVariableNames", "countryRegions", "EUROMODpolicyScheduleSystemYearMap")) {
             var field = Parameters.class.getDeclaredField(name); field.setAccessible(true);
             previous.put(field, field.get(null));
@@ -56,10 +58,10 @@ class DonorInputValidationTest {
                 + String.join("\t", Collections.nCopies(headers.size(), "1")) + "\n");
     }
 
-    void importTables(Connection connection) throws Exception {
+    void importTables(Connection connection, int startYear) throws Exception {
         var method = TaxDonorDataParser.class.getDeclaredMethod("createTaxDonorTables", Connection.class, Country.class, int.class);
         method.setAccessible(true);
-        try { method.invoke(null, connection, Country.UK, 2019); }
+        try { method.invoke(null, connection, Country.UK, startYear); }
         catch (InvocationTargetException e) { throw (Exception)e.getCause(); }
     }
 
@@ -73,7 +75,7 @@ class DonorInputValidationTest {
         try (var c = DriverManager.getConnection("jdbc:h2:mem:injection", "sa", "")) {
             c.createStatement().execute("CREATE TABLE TAX_DONOR_POPULATION_UK (ID INT)");
             c.createStatement().execute("INSERT INTO TAX_DONOR_POPULATION_UK VALUES (7)");
-            assertThrows(IllegalArgumentException.class, () -> importTables(c));
+            assertThrows(IllegalArgumentException.class, () -> importTables(c, 2019));
             try (var r = c.createStatement().executeQuery("SELECT ID FROM TAX_DONOR_POPULATION_UK")) { assertTrue(r.next()); assertEquals(7, r.getInt(1)); }
             try (var r = c.createStatement().executeQuery("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME='REVIEW_INJECTED'")) { r.next(); assertEquals(0, r.getInt(1)); }
         }
@@ -84,12 +86,30 @@ class DonorInputValidationTest {
         fixture("alternative_unit", "policy-2015");
         TaxDonorDataParser.constructAggregateTaxDonorPopulationCSVfile(Country.UK, false);
         try (var c = DriverManager.getConnection("jdbc:h2:mem:valid-donor", "sa", "")) {
-            importTables(c);
+            importTables(c, 2019);
             try (var r = c.createStatement().executeQuery("SELECT ID, TUID FROM DONORPERSON_UK")) {
                 assertTrue(r.next()); assertEquals(1, r.getLong(1)); assertEquals(1, r.getLong(2)); assertFalse(r.next());
             }
             try (var r = c.createStatement().executeQuery("SELECT PID, FROM_YEAR, SYSTEM_YEAR FROM DONORPERSONPOLICY_UK")) {
                 assertTrue(r.next()); assertEquals(1, r.getLong(1)); assertEquals(2019, r.getInt(2)); assertEquals(2015, r.getInt(3));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2011, 2019, 2024})
+    void donorPolicyYearsComeFromTheScheduleRegardlessOfStartYear(int startYear) throws Exception {
+        Parameters.startYear = startYear;
+        fixture("alternative_unit", "policy-2015");
+        TaxDonorDataParser.constructAggregateTaxDonorPopulationCSVfile(Country.UK, false);
+        try (var db = DriverManager.getConnection("jdbc:h2:mem:donor-year-" + startYear, "sa", "")) {
+            importTables(db, startYear);
+            try (var sql = db.createStatement();
+                 var rows = sql.executeQuery("SELECT FROM_YEAR, SYSTEM_YEAR FROM DONORPERSONPOLICY_UK")) {
+                assertTrue(rows.next());
+                assertEquals(2019, rows.getInt("FROM_YEAR"));
+                assertEquals(2015, rows.getInt("SYSTEM_YEAR"));
+                assertFalse(rows.next());
             }
         }
     }
@@ -140,7 +160,7 @@ class DonorInputValidationTest {
             if (originalCsv == null) originalCsv = csv; else assertArrayEquals(originalCsv, csv);
             List<List<String>> records = new ArrayList<>();
             try (var connection = DriverManager.getConnection("jdbc:h2:mem:sample-" + training, "sa", "")) {
-                importTables(connection);
+                importTables(connection, 2019);
                 for (String table : List.of("DONORPERSON_UK", "DONORPERSONPOLICY_UK", "DONORTAXUNIT_UK", "DONORTAXUNITPOLICY_UK")) {
                     try (var rows = connection.createStatement().executeQuery("SELECT * FROM " + table + " ORDER BY 1")) {
                         while (rows.next()) {

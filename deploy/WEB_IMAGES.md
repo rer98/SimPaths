@@ -77,9 +77,11 @@ build cache shared by local projects; it does not prune images, volumes or outpu
 
 Both packagers select the supplied parameter workbooks and public training
 examples, never an existing input database or other population/donor files.
-Training image creation prepares a fresh base database inside Docker; user-data
-image creation leaves the examples inactive and performs no database preparation.
-Neither process prepares data in the source checkout.
+Both images prepare public data inside Docker. The user-data image keeps the
+verified example database separate from the active session until the user
+confirms the defaults. Neither process prepares data in the source checkout.
+See [UK SingleRun defaults and release checks](web-user-data/DEFAULTS.md)
+before building or enabling reuse of a sampled population.
 
 ## Runtime and validation notes
 

@@ -64,6 +64,14 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         quickStartBuildValidation = validation;
     }
 
+    // SingleRun selects a private, already verified sample only after effective
+    // parameters are known. Never enable global population persistence for this.
+    @Transient private transient java.util.function.Supplier<String> userDataPreparation;
+    @Transient private transient String preparedSamplePath;
+    public void setUserDataPreparation(java.util.function.Supplier<String> preparation) {
+        userDataPreparation = preparation;
+    }
+
     public void enablePreparedDonorLookup() {
         preparedDonorLookup = true;
     }
@@ -455,6 +463,10 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
      */
     @Override
     public void buildObjects() {
+        if (userDataPreparation != null) {
+            preparedDonorLookup = false;
+            preparedSamplePath = userDataPreparation.get();
+        }
         if (quickStartBuildValidation != null) {
             if (!PersistPopulation) throw new IllegalArgumentException("Quick Start requires processed-population reuse");
             quickStartBuildValidation.run();
@@ -2659,7 +2671,8 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         double aggregateHouseholdsWeight = 0.;        //Aggregate Weight of simulated benefitUnits (a weighted sum of the simulated households)
 
         //TODO: Slight differences between otherwise identical simulations arise when loading "processed" vs "unprocessed" data (distinguished by the if statement below)
-        Processed processed = PersistPopulation ? getProcessed() : null;
+        Processed processed = (userDataPreparation == null ? PersistPopulation : preparedSamplePath != null)
+                ? getProcessed() : null;
         LifetimeIncomeImputation lifetimeIncomes = lifetimeIncomeImpute ? getLifetimeIncomes(startYear) : null;
         if (processed!=null) {
 
@@ -2818,7 +2831,7 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 
             // save to processed repository
 
-            if (PersistPopulation) {
+            if (PersistPopulation && userDataPreparation == null) {
                 System.out.println("Saving compiled input data for future reference");
                 persistProcessed();
             }
@@ -3557,7 +3570,8 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         try {
 
             // query database
-            em = getProcessedPopulationFactory(getPersistDatabasePath()).createEntityManager();
+            em = getProcessedPopulationFactory(preparedSamplePath == null
+                    ? getPersistDatabasePath() : preparedSamplePath).createEntityManager();
             txn = em.getTransaction();
             txn.begin();
 //            String query = "SELECT DISTINCT processed FROM Processed processed LEFT JOIN FETCH processed.households households LEFT JOIN FETCH households.benefitUnits benefitUnits LEFT JOIN FETCH benefitUnits.members members WHERE processed.startYear = " + startYear + " AND processed.popSize = " + popSize + " AND processed.country = " + country + " AND processed.noTargets = " + ignoreTargetsAtPopulationLoad + " ORDER BY households.key.id";

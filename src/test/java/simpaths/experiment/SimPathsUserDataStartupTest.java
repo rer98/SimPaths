@@ -62,6 +62,34 @@ class SimPathsUserDataStartupTest {
                 .resolve("population_initial_UK_"+year+".csv"), String.join(",",headers)+"\n");
         return input;
     }
+    @Test void startupOnlyOffersPreparationWorkbooksAndModelWorkbooksRemainEditable() throws Exception {
+        Path input = examples(2019);
+        var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
+        var books = List.of("system_bu_names.xlsx", "economic_time_series.xlsx");
+        for (String name : books) Files.writeString(input.resolve(name),"original");
+        startup.initialiseExamples();
+        var uploads = (List<?>) startup.describe().get("uploads");
+        var spec = (Map<?,?>) uploads.stream().filter(o -> "workbooks".equals(((Map<?,?>) o).get("id")))
+                .findFirst().orElseThrow();
+        assertEquals(".xlsx", spec.get("accept"));
+        var example = input.resolve("EUROMODoutput/training/DatabaseCountryYear.xlsx");
+        for (String name : books) {
+            assertTrue(spec.get("label").toString().contains(name));
+            try (var stream = Files.newInputStream(example)) { startup.upload(name,stream); }
+            assertEquals(-1L, Files.mismatch(example,startup.selectedFiles(startup.defaultsRequest()).get(name)));
+        }
+        for (String name : List.of("reg_wages.xlsx","alignment_targets_employment.xlsx")) {
+            Files.copy(example,input.resolve(name));
+            assertFalse(spec.get("label").toString().contains(name));
+            try (var stream = Files.newInputStream(example)) {
+                var error = assertThrows(IllegalArgumentException.class, () -> startup.upload(name,stream));
+                assertTrue(error.getMessage().contains("Input Files"));
+            }
+            assertNull(SimPathsUserDataStartup.readOnlyReason(name,new InputEditingPolicy.State(false,false)));
+        }
+        assertEquals(books.stream().sorted().toList(),startup.describe().get("candidateFiles"));
+    }
+
     @Test void missingPopulationDoesNotOfferDefaultsOrSilentlyChooseAnotherYear() throws Exception {
         Path input = examples(2021);
         Path population = input.resolve("InitialPopulations/training/population_initial_UK_2021.csv");

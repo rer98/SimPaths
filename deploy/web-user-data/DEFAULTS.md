@@ -26,15 +26,36 @@ are retained under `/opt/simpaths-defaults`. The lookup is a read-only file in
 `/app`. The database contains no processed sample. A normal image omits the
 separate sample file altogether.
 
-On **Continue**, reuse is limited to the public examples. The year, normalised
-schedule, model JAR and selected file inventory must match the receipt. The
+On **Continue**, both **Starting population** and **UKMOD output files**
+must use the supplied training files for complete database reuse. The year,
+normalised schedule, model JAR and selected file inventory must match the receipt. The
 service compares SHA-256 digests of the selected population, UKMOD files,
 `system_bu_names.xlsx` and `economic_time_series.xlsx` after applying the
 workbook choices. Selecting active workbooks is compatible with reuse.
-Unselected uploads do not influence this check. User-supplied population and
-UKMOD datasets always go through ordinary preparation.
+Unselected uploads do not influence this check.
 
-Ordinary preparation and the offline image build both use the
+## Reusing just the starting population
+
+When the complete database is ineligible, the service checks the last
+successful preparation in this session, then the image for the same model
+JAR and year. The selected population CSV must match the recorded SHA-256
+digest byte for byte. This applies to uploaded CSVs too. Reuse requires space
+for a private database copy within the disk and session budgets, keeping the
+2 GiB working reserve. The service checks the copied database digest, opens
+it read-only, checks the required tables and requires an empty `PROCESSED`
+table. An invalid or missing copy, a different year or a different population
+leads to ordinary import if no other source qualifies.
+
+The worker skips only the population importer. It validates the inputs,
+loads the selected workbooks and generates a new donor CSV. It recreates
+the donor tables and matching keys for the confirmed schedule, including
+when only inflation changes. Build constructs a new donor lookup and samples
+the population normally. The worker never substitutes a previous donor result
+when preparation fails. Installation still requires successful validation,
+query grants and compaction. Only the current session and the read-only image
+can supply a database. A user cannot upload one.
+
+Both worker paths and the offline image build use the
 [verified input compactor](../multirun/INPUT_COMPACTION.md). For an
 uncompacted database of size D it checks for D + 512 MiB of additional free
 space. During interactive preparation this comes from the same 10 GiB
@@ -47,8 +68,7 @@ workbooks must still pass the workbook limits. Their full digests remain in
 the receipt for the separate saved sample check. Review the two workbook
 dependencies against the model when upgrading SimPaths. The service checks
 the copied outputs and database tables before the usual reversible installation.
-The image files are never edited. Missing or incompatible defaults take the
-ordinary preparation path. Storage errors still stop preparation. At Build,
+The image files are never edited. Storage errors still stop preparation. At Build,
 the lookup must also match the donor tables, base price year and schedule.
 A missing or incompatible lookup is rebuilt in memory from the selected database.
 
@@ -100,7 +120,14 @@ Setting the runtime variable to `false` in the candidate disables reuse.
    startup and retain active workbooks with the same public inputs. Confirm
    the verified database is installed and Build uses the edits. In separate
    sessions test a changed preparation workbook, changed schedule and uploaded
-   dataset. Confirm the isolated worker runs for each of those cases.
+   dataset. Check both combinations of one upload and one supplied source,
+   including matching filenames in both locations. Confirm the isolated
+   worker runs for each of those cases.
+   For the same population file and year, look for **Reusing verified starting
+   population tables** and fresh donor preparation. Compare all logical tables,
+   matching keys, schema and donor CSV with an independent full preparation.
+   For a changed CSV, check for **Importing the starting population**. Test
+   a failed replacement and verify that the active database is unchanged.
 4. In an optional sample candidate, check the processed-dataset message, then
    change the seed, population target and an editable workbook on separate
    Builds. Each change must trigger ordinary sampling. Repeat the comparison

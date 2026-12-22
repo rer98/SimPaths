@@ -35,6 +35,7 @@ class SimPathsPreparedDefaultsTest {
         }
         try (var connection = DriverManager.getConnection("jdbc:h2:file:"+home.resolve("input"),"sa","");
              var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE PROCESSED (ID INT)");
             for (String table : List.of("HOUSEHOLD_UK_2019","BENEFITUNIT_UK_2019","PERSON_UK_2019",
                     "DONORPERSON","DONORTAXUNIT","DONORPERSONPOLICY","DONORTAXUNITPOLICY"))
                 statement.execute("CREATE TABLE "+table+" AS SELECT 1 AS ID");
@@ -51,15 +52,56 @@ class SimPathsPreparedDefaultsTest {
         new ObjectMapper().writeValue(home.resolve("receipt.json").toFile(),data);
     }
 
+    @Test void separateSurveyReuseChecksInputsAndNeverInstallsOldArtifacts() throws Exception {
+        var image = forYear(home,jar,2019,false);
+        assertNotNull(image);
+        assertFalse(image.matchesSchedule(List.of(List.of("policy.txt","2020","2019","Changed"))));
+        for (String name : List.of("system_bu_names.xlsx","economic_time_series.xlsx","EUROMODoutput/policy.txt"))
+            Files.writeString(input.resolve(name),"modified");
+        assertFalse(image.stage(input,sources));
+        var population = image.population();
+        assertFalse(population.stage(input,2020,Long.MAX_VALUE));
+        assertFalse(population.stage(input,2019,0));
+        assertTrue(population.stage(input,2019,Long.MAX_VALUE));
+        assertFalse(Files.isSameFile(home.resolve("input.mv.db"),input.resolve("input.mv.db")));
+        assertFalse(Files.exists(input.resolve("tax_donor_population_UK.csv")));
+        assertFalse(Files.exists(input.resolve("DatabaseCountryYear.xlsx")));
+        var previous = SimPathsPreparedPopulation.installed(input,2019);
+        var next = Files.createDirectory(root.resolve("next"));
+        String survey = SimPathsPreparedPopulation.survey(2019);
+        Files.createDirectories(next.resolve(survey).getParent());
+        Files.writeString(next.resolve(survey),"modified");
+        assertFalse(previous.stage(next,2019,Long.MAX_VALUE));
+        assertFalse(population.stage(next,2019,Long.MAX_VALUE));
+        Files.copy(input.resolve(survey),next.resolve(survey),StandardCopyOption.REPLACE_EXISTING);
+        assertTrue(previous.stage(next,2019,Long.MAX_VALUE));
+        Files.delete(next.resolve("input.mv.db"));
+        Files.writeString(input.resolve("input.mv.db"),"corrupt");
+        assertFalse(previous.stage(next,2019,Long.MAX_VALUE));
+        assertFalse(Files.exists(next.resolve("input.mv.db")));
+        Files.writeString(jar,"different model");
+        assertNull(forYear(home,jar,2019,false));
+    }
+
+    @Test void nonemptyProcessedTableDisqualifiesPopulationEvenWithMatchingHashes() throws Exception {
+        try (var connection = DriverManager.getConnection("jdbc:h2:file:"+home.resolve("input"),"sa","");
+             var statement = connection.createStatement()) {
+            statement.execute("INSERT INTO PROCESSED VALUES(1)");
+        }
+        receipt(null);
+        assertFalse(forYear(home,jar,2019,false).population().stage(input,2019,Long.MAX_VALUE));
+        assertFalse(Files.exists(input.resolve("input.mv.db")));
+    }
+
     @Test void onlyPublicExamplesAreCandidatesRegardlessOfWorkbookSelection() throws Exception {
         var provider = new SimPathsUserDataStartup(input, root.resolve("work"));
         for (boolean restore : List.of(true, false)) {
-            assertTrue(provider.defaultsRequested(Map.of("source","examples","useSuppliedWorkbooks",restore)));
-            assertFalse(provider.defaultsRequested(Map.of("source","uploads","useSuppliedWorkbooks",restore)));
+            assertTrue(provider.defaultsRequested(Map.of("populationSource","examples","ukmodSource","examples","useSuppliedWorkbooks",restore)));
+            assertFalse(provider.defaultsRequested(Map.of("populationSource","uploads","ukmodSource","uploads","useSuppliedWorkbooks",restore)));
         }
         provider.upload("EUROMODoutput/policy.txt",new ByteArrayInputStream("unused".getBytes()));
-        assertTrue(provider.defaultsRequested(Map.of("source","examples")));
-        assertFalse(provider.defaultsRequested(Map.of("source","uploads")));
+        assertTrue(provider.defaultsRequested(Map.of("populationSource","examples","ukmodSource","examples")));
+        assertFalse(provider.defaultsRequested(Map.of("populationSource","uploads","ukmodSource","uploads")));
     }
 
     @Test void modelEditsReuseDatabaseAndPreserveTheEditedFilesButInvalidateSavedSample() throws Exception {

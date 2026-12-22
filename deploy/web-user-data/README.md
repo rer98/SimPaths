@@ -55,15 +55,22 @@ To practise with the public data, click **Use defaults** and follow
 [Try the bundled examples](#try-the-bundled-examples). To use your own data,
 follow these steps.
 
-1. Set **Input dataset** to **My uploaded files** and choose the **Start year**.
-    Supported start years are **2011–2024**; your population file must match.
+1. Under **Starting population**, choose **Supplied training population
+    (2019)** or **Upload my own population**. The supplied population sets
+    its own start year. For your own population, enter the year matching your
+    CSV (2011–2024) and choose the file under **Starting-population CSV**.
 
-2. Beside **Starting-population CSV**, click **Choose files…** and select your
-    population file. Check that its name appears underneath, in **Uploaded files
-    awaiting preparation**.
+2. Under **UKMOD output files**, choose **Supplied training files** or
+    **Upload my own UKMOD files**. Either choice works with either starting
+    population. For uploads, supply every file referenced by an active row
+    of the schedule. For supplied files, the form fills in the example
+    schedule if the table is blank. Check existing rows when changing sources.
 
-3. Beside **UKMOD output files**, choose the donor files needed by your schedule.
-    Their names appear in that section's own uploaded-files list.
+3. Check the filenames under each visible upload control. Switching to a
+    supplied source hides that upload control and keeps its pending files
+    available if you switch back. Review shows which source you chose for
+    each input. A missing file from the selected source stops preparation,
+    even if a file with the same name exists in the other source.
 
 4. Under **Optional preparation workbooks**, replace either or both files if
     needed. For changes to regression coefficients or alignment targets, use
@@ -73,16 +80,17 @@ follow these steps.
 
     | Column | What to enter |
     | --- | --- |
-    | **Filename** | The exact uploaded UKMOD filename, including `.txt`. |
+    | **Filename** | The exact UKMOD filename from the selected source, including `.txt`. |
     | **Policy start year** | The simulation year from which this policy applies. Each active row needs a distinct start year. A blank start year excludes that row. |
-    | **Policy system year** | The policy year used to produce that file in UKMOD. It can differ from the year when you want SimPaths to begin applying it. |
+    | **UKMOD system year** | The year used in UKMOD to generate the file. SimPaths uses this year when adjusting monetary amounts for inflation. |
     | **Description** | A label to help you recognise the policy. |
 
-    At least one policy must be active. The earliest policy is used for simulation
-    years before the first policy start year; later policies take over at their
-    specified start years. For example, a row starting in 2019 applies until a
-    later row starting in 2021 takes over. The system years must describe the
-    actual UKMOD outputs you supplied.
+    Include a policy for the model’s base price year (currently **2015**) even
+    if the simulation starts later. SimPaths applies the earliest policy in
+    years before the first start year and continues the last policy until the
+    simulation ends. To switch from an earlier policy to the 2026 UKMOD system
+    in 2028, set **Policy start year** to **2028** and **UKMOD system year** to
+    **2026**. Keep the system year consistent with the file you supplied.
 
 6. Click **Review selected actions**. Read the summary and check the policy
     schedule. Scroll within the window if necessary. Review does not yet replace
@@ -113,10 +121,14 @@ selected actions**. The session applies your choices only after you click
 If you keep the defaults, the service checks the supplied files and installs
 a private copy of the prepared database. Build can also load the prepared
 UKMOD donor lookup. The model still samples the population at Build using
-your chosen settings. Changes to the policy schedule or either preparation
-workbook require fresh preparation, which can take several minutes. If the
-prepared defaults cannot be verified, the service prepares your selection
-normally.
+your chosen settings.
+
+If you change the schedule, supply other UKMOD files or replace a preparation
+workbook, the service can reuse the survey tables when the population file
+and year still match. It prepares the donor data again and Build creates a
+new lookup. This can still take several minutes. If you change the population
+or its year, or the service cannot verify the tables, it imports the population
+and prepares the donor data together.
 
 After successful preparation, the simulation page uses the model defaults
 for the selected start year, replacing any earlier sidebar edits.
@@ -132,10 +144,9 @@ Replacement workbooks you upload after choosing defaults take precedence in
 either case. To fill in only the policy table, click **Use bundled example
 schedule** instead. This keeps your dataset selection and pending files.
 
-The public data are for practice. This configuration keeps training mode
-off so subsequent Builds preserve your chosen schedule. If you select **My
-uploaded files**, the model reports missing population and donor files
-without substituting examples.
+The public data are for practice. This applies even when only one of the
+two inputs uses training data. This configuration keeps training mode off
+so subsequent Builds preserve your chosen schedule.
 
 ## Parameter workbooks and later input changes
 

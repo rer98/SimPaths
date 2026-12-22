@@ -462,7 +462,9 @@ def trial_preparation(page, dialog, base, sid, report, container, sampler, heap_
             if current.get('state') != 'ready' or current.get('locked') is not False:
                 raise AssertionError('Repeat preparation requires ready, unbuilt startup state')
             selection = current.get('selection')
-            if not isinstance(selection, dict) or selection.get('source') != 'uploads':
+            if not isinstance(selection, dict) or not (
+                    selection.get('populationSource') == selection.get('ukmodSource') == 'uploads'
+                    or ('populationSource' not in selection and 'ukmodSource' not in selection and selection.get('source') == 'uploads')):
                 raise AssertionError('Repeat preparation did not retain the uploaded dataset selection')
             review = checked_json(page.request.post(endpoint+'/review', data={'choices': selection}, timeout=60000),
                                   'Repeat preparation review')
@@ -572,11 +574,11 @@ def main():
             original=page.request.get(endpoint); assert original.ok,original.text()
             original_schedule=original.body()
             dialog.get_by_role('button',name='Use bundled example schedule',exact=True).click()
-            # Keep source=uploads: these public fixtures must exercise the non-training upload route.
+            # Exercise both upload choices with the public fixtures.
             dialog.get_by_label('Starting-population CSV',exact=True).set_input_files(source/'InitialPopulations/training/population_initial_UK_2019.csv')
             expect(dialog.get_by_role('button',name='Review selected actions')).to_be_enabled(timeout=180000)
             donors=sorted((source/'EUROMODoutput/training').glob('*.txt'))
-            dialog.get_by_label('UKMOD output files',exact=True).set_input_files(donors)
+            dialog.locator('input[type="file"][accept*=".txt"]').set_input_files(donors)
             expect(dialog.get_by_role('button',name='Review selected actions')).to_be_enabled(timeout=600000)
             dialog.get_by_role('button',name='Review selected actions').click()
             expect(dialog.get_by_role('button',name='Continue',exact=True)).to_be_visible(timeout=180000)

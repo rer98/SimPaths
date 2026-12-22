@@ -33,6 +33,7 @@ def package(profile, repo, output, visualiser_bundle=None):
         if profile == 'user-data' and not {
                 'simpaths/experiment/SimPathsDefaultPackage.class',
                 'simpaths/experiment/SimPathsPreparedDefaults.class',
+                'simpaths/experiment/SimPathsPreparedPopulation.class',
                 'simpaths/experiment/SimPathsSampleCheck.class'}.issubset(archive.namelist()):
             raise ValueError('Rebuild SimPaths with verified SingleRun defaults')
         if visualiser_bundle and not {

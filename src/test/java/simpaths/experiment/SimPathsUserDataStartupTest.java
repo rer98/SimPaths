@@ -12,7 +12,7 @@ import microsim.input.InputEditingPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 class SimPathsUserDataStartupTest {
     @TempDir Path root;
-    Map<String,Object> request() { return Map.of("source","uploads","year","2019","schedule",List.of(List.of("policy_2019.txt","2019","2019","Uploaded scenario"))); }
+    Map<String,Object> request() { return Map.of("populationSource","uploads","ukmodSource","uploads","year","2019","schedule",List.of(List.of("policy_2019.txt","2019","2019","Uploaded scenario"))); }
     @Test void uploadedDataReviewNeverCopiesTrainingOrMutatesActiveFiles() throws Exception {
         Path input = root.resolve("input"); Files.createDirectories(input.resolve("EUROMODoutput/training"));
         Files.writeString(input.resolve("EUROMODpolicySchedule.xlsx"),"original user schedule");
@@ -33,6 +33,7 @@ class SimPathsUserDataStartupTest {
         startup.upload("EUROMODoutput/policy_2019.txt",new ByteArrayInputStream((String.join("\t", donorColumns)+"\n").getBytes()));
         var review = startup.reviewRequest(request());
         assertEquals(2019,review.get("year"));
+        assertEquals(review,startup.reviewRequest(Map.of("source","uploads","year","2019","schedule",request().get("schedule"))));
         assertEquals("original user schedule",Files.readString(input.resolve("EUROMODpolicySchedule.xlsx")));
         assertFalse(Files.exists(input.resolve("input.mv.db")));
         assertThrows(IllegalArgumentException.class,startup::validateBuild);
@@ -62,6 +63,84 @@ class SimPathsUserDataStartupTest {
                 .resolve("population_initial_UK_"+year+".csv"), String.join(",",headers)+"\n");
         return input;
     }
+    @Test void bundledSurveyWithUploadedPoliciesRequiresTheSelectedFilesAndMatchingYear() throws Exception {
+        Path input = examples(2019);
+        var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
+        startup.initialiseExamples();
+        var selection = new HashMap<>(startup.defaultsRequest());
+        selection.put("ukmodSource","uploads");
+        assertFalse(startup.defaultsRequested(selection));
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+        String donor = "EUROMODoutput/policy.txt";
+        startup.upload(donor,new ByteArrayInputStream((String.join("\t",simpaths.data.Parameters.DONOR_POLICY_VARIABLES)+"\n").getBytes()));
+        var files = startup.selectedFiles(selection);
+        assertEquals(root.resolve("stage/uploads").resolve(donor), files.get(donor));
+        assertEquals(input.resolve("InitialPopulations/training/population_initial_UK_2019.csv"),
+                files.get(SimPathsPreparedPopulation.survey(2019)));
+        selection.put("year","2020");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+    }
+
+    @Test void everySourcePairUsesOnlyItsSelectedFilesEvenWhenNamesCoincide() throws Exception {
+        Path input = examples(2019), work = root.resolve("stage");
+        var startup = new SimPathsUserDataStartup(input,work);
+        startup.initialiseExamples();
+        String donor = "EUROMODoutput/policy.txt";
+        String csv = SimPathsPreparedPopulation.survey(2019);
+        var survey = input.resolve("InitialPopulations/training/population_initial_UK_2019.csv");
+        var policy = input.resolve("EUROMODoutput/training/policy.txt");
+        startup.upload(csv,new ByteArrayInputStream(Files.readAllBytes(survey)));
+        startup.upload(donor,new ByteArrayInputStream(Files.readAllBytes(policy)));
+        var selection = new HashMap<>(startup.defaultsRequest());
+        for (String population : List.of("uploads","examples")) {
+            for (String ukmod : List.of("uploads","examples")) {
+                selection.put("populationSource",population);
+                selection.put("ukmodSource",ukmod);
+                var files = startup.selectedFiles(selection);
+                assertEquals(population.equals("examples") ? survey : work.resolve("uploads").resolve(csv), files.get(csv));
+                assertEquals(ukmod.equals("examples") ? policy : work.resolve("uploads").resolve(donor), files.get(donor));
+                var review = startup.reviewRequest(selection);
+                assertEquals(population,review.get("populationSource"));
+                assertEquals(ukmod,review.get("ukmodSource"));
+                assertEquals(population.equals("examples") && ukmod.equals("examples"),startup.defaultsRequested(selection));
+            }
+        }
+        selection.put("source","uploads");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+        selection.remove("source");
+        selection.put("populationSource","unknown");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+        selection.remove("populationSource");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+    }
+
+    @Test void uploadedSurveyCanHaveItsOwnYearWithSuppliedPolicies() throws Exception {
+        Path input = examples(2021);
+        var startup = new SimPathsUserDataStartup(input,root.resolve("stage"));
+        startup.initialiseExamples();
+        var selection = new HashMap<>(startup.defaultsRequest());
+        selection.put("populationSource","uploads");
+        selection.put("year","2019");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+        startup.upload(SimPathsPreparedPopulation.survey(2019),new ByteArrayInputStream(Files.readAllBytes(
+                input.resolve("InitialPopulations/training/population_initial_UK_2021.csv"))));
+        assertEquals(2019,startup.reviewRequest(selection).get("year"));
+        assertEquals(input.resolve("EUROMODoutput/training/policy.txt"),startup.selectedFiles(selection).get("EUROMODoutput/policy.txt"));
+        Files.delete(input.resolve("EUROMODoutput/training/policy.txt"));
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+    }
+
+    @Test void scheduleExplainsDifferentYearsAndOnlyOmitsBlankStartYears() throws Exception {
+        var startup = new SimPathsUserDataStartup(examples(2019),root.resolve("stage"));
+        var table = (Map<?,?>)startup.describe().get("table");
+        var columns = (List<?>)table.get("columns");
+        assertTrue(((Map<?,?>)columns.get(1)).get("help").toString().contains("Leave blank"));
+        assertTrue(((Map<?,?>)columns.get(2)).get("help").toString().contains("inflation"));
+        var delayed = List.of("uk_2026_std.txt","2028","2026","Delayed introduction");
+        assertEquals(List.of(delayed),startup.schedule(Map.of("schedule",List.of(
+                List.of("uk_2025_std.txt","","2025","Omitted"),delayed))));
+    }
+
     @Test void restoresOnlySuppliedModelWorkbooksAndKeepsGuideSeparate() throws Exception {
         Path input = examples(2019);
         var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
@@ -124,7 +203,7 @@ class SimPathsUserDataStartupTest {
         startup.initialiseExamples();
         assertFalse(startup.describe().containsKey("defaults"));
         var request = new HashMap<>(request());
-        request.put("source","examples");
+        request.put("populationSource","examples");
         assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
     }
     @Test void defaultsUseMetadataAndOriginalWorkbooksWithoutChangingActiveInputsOnReview() throws Exception {
@@ -134,7 +213,7 @@ class SimPathsUserDataStartupTest {
         var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
         startup.initialiseExamples();
         var definition = startup.describe();
-        assertEquals(Map.of("source","examples","year","2021","useSuppliedWorkbooks",true), definition.get("defaults"));
+        assertEquals(Map.of("populationSource","examples","ukmodSource","examples","year","2021","useSuppliedWorkbooks",true), definition.get("defaults"));
         var selection = new HashMap<String,Object>();
         ((Map<?,?>)definition.get("defaults")).forEach((k,v)->selection.put((String)k,v));
         selection.put("schedule", ((Map<?,?>)definition.get("table")).get("exampleRows"));

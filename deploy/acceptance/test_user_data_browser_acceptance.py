@@ -317,7 +317,7 @@ class MemoryTrialTests(unittest.TestCase):
         app = dict(pid=1, role='application', heap_mib=4096)
         worker = dict(pid=20, role='preparation', heap_mib=3072)
         process_list.side_effect = [[app, worker], [app], [app]]
-        selection = dict(source='uploads', year=2019, schedule=[['policy.txt', '2019', '2019', 'fixture']])
+        selection = dict(populationSource='uploads', ukmodSource='uploads', year=2019, schedule=[['policy.txt', '2019', '2019', 'fixture']])
         page = Mock()
         page.request.get.side_effect = [Mock(ok=True, json=Mock(return_value=status)) for status in (
             dict(state='ready', locked=False, selection=selection), dict(state='preparing'), dict(state='ready'))]

@@ -26,6 +26,7 @@ class PackagingTests(unittest.TestCase):
                         'input/EUROMODoutput/training/DatabaseCountryYear.xlsx',
                         'input/EUROMODoutput/training/EUROMODpolicySchedule.xlsx',
                         'input/EUROMODoutput/training/UK_2019.txt',
+                        'input/FILE_DESCRIPTIONS.md', 'input/private.md',
                         'input/input.mv.db', 'input/private.csv', 'input/EUROMODoutput/private.txt',
                         'input/InitialPopulations/private.csv', 'input/parameters.xlsx',
                         'webserver.properties', 'license.txt', 'COPYRIGHT.md',
@@ -67,6 +68,8 @@ class PackagingTests(unittest.TestCase):
                              'input/InitialPopulations/private.csv']:
                 self.assertFalse((output / relative).exists())
             self.assertTrue((output / 'input/parameters.xlsx').exists())
+            self.assertEqual('fixture', (output/'input/FILE_DESCRIPTIONS.md').read_text())
+            self.assertFalse((output/'input/private.md').exists())
             self.assertTrue((output / 'input/EUROMODoutput/training/UK_2019.txt').exists())
             with self.assertRaises(ValueError):
                 module.package(repo, output)

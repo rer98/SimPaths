@@ -154,8 +154,22 @@ those workbooks while reusing the prepared population and donor tables.
 If you return to startup before Build, clear **Start from the original
 parameter workbooks** to keep those edits.
 
-**Input Files** remains available after Reset. Edits there do not rerun
-startup imports. Read-only files have an explanation beside them.
+**Input Files** follows the same folders as the desktop model. Open **About
+these input files** for guidance. Search checks file names and descriptions in
+the current folder and its subfolders as you type. The folder shown under
+each matching filename distinguishes the active inputs from training
+examples. Clear the search to return to the current folder. **Editable files only** limits the list to files you
+can change now. Use **View** to inspect read-only workbooks, including the
+active schedule in the main input folder. The schedule in the training
+folder is the original example.
+
+Before Build or after Reset, **Edit** opens a workbook and **Replace** accepts
+a file from your computer. For model workbooks with a supplied original,
+**Modified** indicates a byte difference from that copy. Even resaving a
+workbook can change its bytes. **Restore original** asks for confirmation
+and replaces only that workbook. This option excludes preparation inputs,
+generated files and the policy schedule. Changes take effect at Build and
+do not repeat startup imports.
 
 Before the first Build, **Input Files → Configure startup inputs** lets you
 revisit your dataset choices. Changes require another review and preparation.
@@ -254,3 +268,18 @@ versions, policy scenario and run settings used.
 
 The linked documentation also covers desktop use. The browser steps and limits
 above describe this user-supplied data configuration.
+
+
+## Maintaining the Input Files guide
+
+The user-data image can include the optional UTF-8 file
+`input/FILE_DESCRIPTIONS.md` (up to 64 KiB). Write one bullet per line.
+Plain bullets appear in **About these input files**. For a row description,
+put the exact path relative to `input/` in backticks before the description.
+
+- `reg_wages.xlsx` Coefficients for wage equations.
+- `EUROMODoutput/training` Public example UKMOD files and schedule.
+
+Use forward slashes for folders. Descriptions appear as plain text. Missing
+entries leave the description blank. This public guide has no effect on
+file permissions, model parameters or dataset preparation.

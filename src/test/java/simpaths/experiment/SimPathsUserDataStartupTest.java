@@ -62,6 +62,32 @@ class SimPathsUserDataStartupTest {
                 .resolve("population_initial_UK_"+year+".csv"), String.join(",",headers)+"\n");
         return input;
     }
+    @Test void restoresOnlySuppliedModelWorkbooksAndKeepsGuideSeparate() throws Exception {
+        Path input = examples(2019);
+        var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
+        Path guide = Files.writeString(input.resolve("FILE_DESCRIPTIONS.md"), "- Model assumptions");
+        var book = input.resolve("reg_wages.xlsx");
+        Files.copy(input.resolve("EUROMODoutput/training/DatabaseCountryYear.xlsx"), book);
+        for (var name : SimPathsUserDataStartup.PREPARATION_WORKBOOKS) Files.copy(book, input.resolve(name));
+        startup.initialiseExamples();
+        assertEquals("- Model assumptions", startup.describe().get("inputGuide"));
+        assertNotNull(SimPathsUserDataStartup.readOnlyReason(guide.getFileName().toString(),new InputEditingPolicy.State(false,false)));
+        var session = new microsim.web.server.WebStartupSession(startup);
+        for (var name : List.of("../reg_wages.xlsx", "sub/reg_wages.xlsx", "system_bu_names.xlsx",
+                "economic_time_series.xlsx", "EUROMODpolicySchedule.xlsx", "unknown.xlsx", "FILE_DESCRIPTIONS.md"))
+            assertNull(session.originalWorkbook(name));
+        var original = session.originalWorkbook("reg_wages.xlsx");
+        byte[] expected = Files.readAllBytes(book);
+        Files.writeString(book,"replaced");
+        assertNotEquals(-1L, Files.mismatch(original,book));
+        session.buildStarting();
+        try (var stream = Files.newInputStream(session.originalWorkbook("reg_wages.xlsx"))) {
+            microsim.web.server.InputFileUtils.replaceInputFile(book.toFile(),stream);
+        }
+        assertArrayEquals(expected,Files.readAllBytes(book));
+        assertEquals(-1L, Files.mismatch(original,book));
+    }
+
     @Test void startupOnlyOffersPreparationWorkbooksAndModelWorkbooksRemainEditable() throws Exception {
         Path input = examples(2019);
         var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));

@@ -22,6 +22,8 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
     private final Path input, workspace, uploads;
     private Integer exampleYear;
     private Path suppliedWorkbooks;
+    private static final String GUIDE = "FILE_DESCRIPTIONS.md";
+    private String inputGuide;
     private boolean ready;
     private SimPathsPreparedDefaults preparedDefaults;
 
@@ -45,6 +47,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         uploads = this.workspace.resolve("uploads");
     }
     static String readOnlyReason(String path, microsim.input.InputEditingPolicy.State state) {
+        if (GUIDE.equals(path)) return "Documentation supplied with the model.";
         if (path.startsWith("InitialPopulations/") || path.startsWith("EUROMODoutput/")
                 || Set.of("input.mv.db", "tax_donor_population_UK.csv", "EUROMODpolicySchedule.xlsx",
                         "DatabaseCountryYear.xlsx", "system_bu_names.xlsx").contains(path))
@@ -60,6 +63,15 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
     // Only the interactive launcher takes a copy, before Input Files or preparation can
     // change any active workbook. MultiRun supplies its own inputs for each preparation.
     void initialiseExamples() throws IOException {
+        Path guide = input.resolve(GUIDE);
+        if (Files.isRegularFile(guide, LinkOption.NOFOLLOW_LINKS)) {
+            try (var stream = Files.newInputStream(guide, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] text = stream.readNBytes(65537);
+                if (text.length <= 65536) inputGuide = new String(text, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+                // Optional guidance must never block model startup.
+            }
+        }
         Path metadata = input.resolve("EUROMODoutput/training/DatabaseCountryYear.xlsx");
         if (!Files.isRegularFile(metadata, LinkOption.NOFOLLOW_LINKS)) return;
         try (var stream = Files.newInputStream(metadata); var book = WorkbookFactory.create(stream)) {
@@ -88,6 +100,13 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
             Files.copy(entry.getValue(), suppliedWorkbooks.resolve(entry.getKey()));
     }
 
+    @Override public Path originalWorkbook(String path) {
+        if (suppliedWorkbooks == null || !path.matches("[A-Za-z0-9_-]+\\.xlsx?")
+                || PREPARATION_WORKBOOKS.contains(path)) return null;
+        Path original = suppliedWorkbooks.resolve(path);
+        return Files.isRegularFile(original, LinkOption.NOFOLLOW_LINKS) ? original : null;
+    }
+
     @Override public Map<String, Object> describe() {
         var rows = exampleSchedule();
         var sources = new ArrayList<Map<String,String>>();
@@ -112,6 +131,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                         "columns", List.of(Map.of("label","Filename","type","text"),Map.of("label","Policy start year","type","number"),
                                 Map.of("label","Policy system year","type","number"),Map.of("label","Description","type","text")),
                         "addLabel", "Add policy", "exampleLabel", "Use bundled example schedule", "exampleRows", rows)));
+        if (inputGuide != null) definition.put("inputGuide", inputGuide);
         if (exampleYear != null && !rows.isEmpty()) {
             definition.put("choices", List.of(Map.of("id", "useSuppliedWorkbooks",
                     "label", "Start from the original parameter workbooks. Uploaded replacements take precedence.")));

@@ -62,6 +62,9 @@ def package(profile, repo, output, visualiser_bundle=None):
         required_files.append('InitialPopulations/training/population_initial_UK_2019.csv')
     else:
         required_files.append('EUROMODoutput/training/DatabaseCountryYear.xlsx')
+        guide = repo / 'input' / 'FILE_DESCRIPTIONS.md'
+        if guide.exists():
+            selected.append(guide)
         if not any(p.match('population_initial_UK_[0-9][0-9][0-9][0-9].csv') for p in selected):
             raise ValueError('Missing supplied training population')
     for required in required_files:

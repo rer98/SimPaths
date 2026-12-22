@@ -10,7 +10,11 @@ MultiRun filesystem limits, privileged quota service and native local acceptance
 The native VM route with `service.dedicated_storage=true` requires an XFS private
 volume with enforced project quotas. Every new attempt receives the working-storage
 allowance frozen in its job, before inputs are staged or its container is created.
-The current default for new releases is **4 GiB fixed + 256 MiB per repetition**.
+The default [release policy](resource_policy.py) allocates **12 GiB per input
+preparation attempt**. A simulation attempt has a separate default allowance
+of **4 GiB fixed + 256 MiB per repetition**. Workload profiles, minimum input
+sizes and release settings can change these figures. The separate SingleRun
+holdback in the shared resource pool is outside both allowances.
 Existing release/dataset/job policies retain their recorded allowances. Normally
 a retry gets a new project with the original allowance. With operator-enabled
 [resource recovery](VM.md#automatic-resource-recovery), newly reviewed simulations

@@ -28,7 +28,8 @@ def run_compactor(candidate):
         classes = Path(temporary)
         env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'LANG': 'C.UTF-8'}
         with (classes/'compile.log').open('wb') as log:
-            subprocess.run(['javac', '-proc:none', '-cp', str(candidate/'model.jar'), '-d', str(classes), str(SOURCE)],
+            subprocess.run(['javac', '-proc:none', '-cp', str(candidate/'model.jar'), '-d', str(classes), str(SOURCE),
+                            str(SOURCE.with_name('SimPathsPreparationStorage.java'))],
                            env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=60)
         with (classes/'compact.log').open('wb') as log:
             subprocess.run(['java', '-Xmx512m', '-XX:ActiveProcessorCount=2', '-cp',
@@ -51,7 +52,7 @@ def compact_revision(source, output):
     original_receipt = fingerprint(source/'receipt.json')
     identity = original['identity']
     needed = (sum(v['bytes'] for v in identity['prepared'].values()) + identity['model']['bytes']
-              + 2*identity['prepared']['input.mv.db']['bytes'] + (512 << 20))
+              + identity['prepared']['input.mv.db']['bytes'] + (512 << 20))
     if shutil.disk_usage(output.parent).free < needed:
         raise ArtifactError('Insufficient space for a separate compacted revision; original retained')
     staging = Path(tempfile.mkdtemp(prefix='.compact-revision-', dir=output.parent))

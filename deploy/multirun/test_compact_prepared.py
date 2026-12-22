@@ -62,6 +62,21 @@ class CompactionRevisionTests(unittest.TestCase):
                 with self.assertRaises(ArtifactError): compaction.compact_revision(source,self.root/'bad')
             self.assertEqual(before,inventory(source)); self.assertFalse((self.root/'bad').exists())
 
+    def test_revision_reserves_staging_one_new_database_and_verification_space(self):
+        source, receipt = self.dataset()
+        identity = receipt['identity']
+        files = identity['prepared']
+        needed = (sum(v['bytes'] for v in files.values()) + identity['model']['bytes']
+                  + files['input.mv.db']['bytes'] + (512 << 20))
+        with patch.object(compaction.shutil, 'disk_usage', return_value=SimpleNamespace(free=needed-1)), \
+             patch.object(compaction, 'run_compactor') as run:
+            with self.assertRaises(ArtifactError):
+                compaction.compact_revision(source, self.root/'too-small')
+            run.assert_not_called()
+        with patch.object(compaction.shutil, 'disk_usage', return_value=SimpleNamespace(free=needed)), \
+             patch.object(compaction, 'run_compactor', side_effect=self.compact):
+            compaction.compact_revision(source, self.root/'compact')
+
     def test_space_failure_does_not_copy_or_modify_any_file(self):
         source, _ = self.dataset(); before = inventory(source)
         with patch.object(compaction.shutil,'disk_usage',return_value=SimpleNamespace(free=1)), \

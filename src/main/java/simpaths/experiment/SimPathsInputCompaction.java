@@ -12,6 +12,7 @@ import java.nio.file.*;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 
 public final class SimPathsInputCompaction {
@@ -56,6 +57,52 @@ public final class SimPathsInputCompaction {
         finally { Files.deleteIfExists(script); }
     }
 
+    // H2 2.4.240 shuts down its compaction executor only after a successful join.
+    // Keep that executor out of the server JVM, including on a failed disk write.
+    static final class Worker {
+        public static void main(String[] args) {
+            try {
+                Path source = ordinary(Path.of(args[0]));
+                Path directory = Path.of(args[1]).toAbsolutePath().normalize();
+                Path output = directory.resolve("input.mv.db");
+                if (!directory.getParent().equals(source.getParent())
+                        || !directory.getFileName().toString().startsWith(".input-compaction-")
+                        || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+                        || Files.exists(output, LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("Expected a fresh compaction directory");
+                // This overload opens the source read-only and writes directly to output.
+                org.h2.mvstore.MVStore.compact(source.toString(), output.toString(), false, null);
+            } catch (Throwable failure) {
+                // No paths, SQL, or raw exception text should leave the worker.
+                System.exit(SimPathsPreparationStorage.workerExitCode(failure));
+            }
+        }
+    }
+
+    private static void writeCompacted(Path source, Path directory) throws Exception {
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx512m", "-XX:ActiveProcessorCount=2", "-XX:+ExitOnOutOfMemoryError",
+                "-Djava.io.tmpdir=" + directory, "-cp", System.getProperty("java.class.path"),
+                Worker.class.getName(), source.toString(), directory.toString())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().clear();
+        builder.environment().put("LANG", "C.UTF-8");
+        Process child = builder.start();
+        Thread shutdown = new Thread(child::destroyForcibly, "stop-input-compaction");
+        try {
+            Runtime.getRuntime().addShutdownHook(shutdown);
+            if (!child.waitFor(10, TimeUnit.MINUTES))
+                throw new IOException("Input compaction timed out");
+            if (child.exitValue() == SimPathsPreparationStorage.EXHAUSTED_EXIT)
+                throw new SimPathsPreparationStorage.Exhausted(null);
+            if (child.exitValue() != 0)
+                throw new IOException("Input compaction failed before verification");
+        } finally {
+            if (child.isAlive()) child.destroyForcibly().waitFor();
+            Runtime.getRuntime().removeShutdownHook(shutdown);
+        }
+    }
+
     /** Only closed trusted candidates: callers exclude writers and publish afterwards. */
     public static Map<String, Object> compact(Path base) throws Exception {
         Path database = ordinary(Path.of(base + ".mv.db"));
@@ -77,9 +124,9 @@ public final class SimPathsInputCompaction {
             if (lock == null) throw new IOException("Input database is still open");
         }
         long originalBytes = Files.size(database);
-        // The offline compactor can hold both its input copy and replacement;
-        // retain space for the compressed logical verification export as well.
-        long required = Math.addExact(Math.multiplyExact(originalBytes, 2), 512L << 20);
+        // One new database plus room for the compressed verification script.
+        // The before and after scripts are written and removed sequentially.
+        long required = Math.addExact(originalBytes, 512L << 20);
         if (available < required)
             throw new IOException("Insufficient storage for input compaction; free space before preparing inputs again");
         String before = digest(database);
@@ -88,10 +135,8 @@ public final class SimPathsInputCompaction {
         try {
             String logical = logicalDigest(database, temporary.resolve("before.sql.gz"));
             Path copy = temporary.resolve("input.mv.db");
-            Files.copy(database, copy);
-            // Resolve H2 from this model's classpath, never a separately chosen version.
-            Class.forName("org.h2.mvstore.MVStoreTool").getMethod("compact", String.class, boolean.class)
-                    .invoke(null, copy.toString(), false);
+            writeCompacted(database, temporary);
+            ordinary(copy);
             if (!logical.equals(logicalDigest(copy, temporary.resolve("after.sql.gz"))))
                 throw new IOException("Compaction changed logical database contents");
             if (!before.equals(digest(database))) throw new IOException("Input database changed during compaction");

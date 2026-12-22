@@ -54,6 +54,17 @@ class SimPathsInputCompactionTest {
         }
         try (var paths = Files.list(root)) { assertFalse(paths.anyMatch(p -> p.getFileName().toString().startsWith(".input-compaction-"))); }
     }
+    @Test void directCompactionNeedsOneOutputAndVerificationReserve() throws Exception {
+        fixture();
+        long required = Files.size(file()) + (512L << 20);
+        String original = SimPathsInputCompaction.digest(file());
+        assertThrows(java.io.IOException.class, () -> SimPathsInputCompaction.compact(base(), required - 1));
+        assertEquals(original, SimPathsInputCompaction.digest(file()));
+        try (var paths = Files.list(root)) { assertEquals(1, paths.count()); }
+        var proof = SimPathsInputCompaction.compact(base(), required);
+        assertEquals(original, proof.get("source_database_sha256"));
+        assertEquals(true, proof.get("logical_contents_preserved"));
+    }
     @Test void insufficientSpacePreservesOriginalAndLeavesNoTemporaryFiles() throws Exception {
         fixture(); String hash = SimPathsInputCompaction.digest(file());
         assertThrows(java.io.IOException.class, () -> SimPathsInputCompaction.compact(base(), 1));

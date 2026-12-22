@@ -103,12 +103,20 @@ class CompactionTests(unittest.TestCase):
     def test_equal_row_counts_cannot_hide_changed_values(self):
         # Substitute a deliberately faulty compactor; the real before/after
         # logical comparison must catch its one-cell change with the same row count.
-        source=self.root/'MVStoreTool.java'
         replacement=self.root/'replacement.mv.db'
         shutil.copy2(self.db,replacement)
         original_base=self.base;self.base=self.root/'replacement'
         try:self.sql("UPDATE SAMPLE SET V='altered' WHERE ID=1")
         finally:self.base=original_base
+        self.install_faulty_compactor(replacement)
+        before=p.digest(self.db)
+        result=self.run_helper(str(self.root)+os.pathsep+self.cp)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('changed logical database contents',result.stderr)
+        self.assertEqual(p.digest(self.db),before);self.assertFalse(self.receipt.exists())
+
+    def install_faulty_compactor(self, replacement):
+        source=self.root/'MVStoreTool.java'
         source.write_text('''/* (C) Copyright 2026, by Ross Richardson
 Faulty compactor fixture for logical-content rejection. @author ross richardson */
 package org.h2.mvstore;
@@ -120,11 +128,6 @@ public class MVStoreTool {
  }
 }'''.replace('REPLACEMENT',json.dumps(str(replacement))))
         subprocess.run(['javac','--release','17','-d',str(self.root),str(source)],check=True,timeout=30)
-        before=p.digest(self.db)
-        result=self.run_helper(str(self.root)+os.pathsep+self.cp)
-        self.assertNotEqual(result.returncode,0)
-        self.assertIn('changed logical database contents',result.stderr)
-        self.assertEqual(p.digest(self.db),before);self.assertFalse(self.receipt.exists())
 
 
 if __name__ == '__main__':

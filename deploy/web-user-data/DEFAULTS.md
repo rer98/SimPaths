@@ -34,6 +34,14 @@ workbook choices. Selecting active workbooks is compatible with reuse.
 Unselected uploads do not influence this check. User-supplied population and
 UKMOD datasets always go through ordinary preparation.
 
+Ordinary preparation and the offline image build both use the
+[verified input compactor](../multirun/INPUT_COMPACTION.md). For an
+uncompacted database of size D it checks for D + 512 MiB of additional free
+space. During interactive preparation this comes from the same 10 GiB
+SingleRun session allowance as uploads, staging and outputs. A Docker build
+uses the builder's filesystem, which can also hold the build context and
+image layers. Reusing verified defaults skips compaction.
+
 Changes to other parameter workbooks retain the prepared tables. Changed
 workbooks must still pass the workbook limits. Their full digests remain in
 the receipt for the separate saved sample check. Review the two workbook

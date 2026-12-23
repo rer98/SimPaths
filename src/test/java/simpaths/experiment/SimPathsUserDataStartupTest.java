@@ -213,11 +213,14 @@ class SimPathsUserDataStartupTest {
         var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
         startup.initialiseExamples();
         var definition = startup.describe();
+        assertEquals(List.of(), definition.get("choices"));
+        assertFalse(startup.workbooksModified());
         assertEquals(Map.of("populationSource","examples","ukmodSource","examples","year","2021","useSuppliedWorkbooks",true), definition.get("defaults"));
         var selection = new HashMap<String,Object>();
         ((Map<?,?>)definition.get("defaults")).forEach((k,v)->selection.put((String)k,v));
         selection.put("schedule", ((Map<?,?>)definition.get("table")).get("exampleRows"));
         Files.writeString(workbook,"modified after startup");
+        assertTrue(startup.workbooksModified());
         var review = startup.reviewRequest(selection);
         assertEquals(2021,review.get("year"));
         assertTrue(((Map<?,?>)review.get("files")).get("reg_wages.xlsx").toString().startsWith("8:"));
@@ -227,6 +230,12 @@ class SimPathsUserDataStartupTest {
         selection.put("useSuppliedWorkbooks",false);
         var active = startup.reviewRequest(selection);
         assertNotEquals(active.get("files"), review.get("files"));
+        selection.remove("useSuppliedWorkbooks");
+        assertEquals(active, startup.reviewRequest(selection));
+        Files.writeString(workbook,"original");
+        assertFalse(startup.workbooksModified());
+        Files.writeString(input.resolve("economic_time_series.xlsx"),"changed");
+        assertTrue(startup.workbooksModified());
         selection.put("useSuppliedWorkbooks","true");
         assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
         selection.put("year","2019");selection.remove("useSuppliedWorkbooks");

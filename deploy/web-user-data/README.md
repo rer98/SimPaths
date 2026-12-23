@@ -17,8 +17,8 @@ assumptions.
 ## First run with the public examples
 
 1. Choose **Use defaults**. This fills in the public 2019 population and UKMOD
-    schedule. You can still change them. If asked, confirm only if you want
-    to discard pending uploads.
+    schedule. You can still change them. Check any confirmation before discarding
+    pending uploads or replacing edited workbooks.
 2. Click **Review selected actions**, check the inputs, then click **Continue**.
     When the simulation page is ready, set the run parameters. For a short
     example, set `popSize` to **5000** and `endYear` to **2020**.
@@ -128,11 +128,12 @@ that pending uploads can be discarded, they are removed immediately, even
 if you later cancel startup. To replace only the schedule, choose **Use
 bundled example schedule**. This keeps your other selections and uploads.
 
-**Use defaults** also selects **Start from the original parameter workbooks**.
-Clear that checkbox to keep your current workbook edits. After successful
-preparation the selected originals are restored, with any new uploads taking
-precedence. **Use defaults** also resets the sidebar to the model defaults
-for the selected start year. Set your run parameters after preparation.
+**Use defaults** selects the original parameter workbooks for this preparation.
+If you have edited a workbook, confirm only if you want to lose those edits.
+Active workbooks change only after successful preparation. Any replacements
+you upload after choosing defaults take precedence. Successful preparation
+with defaults also resets the sidebar to the model defaults for the selected
+start year. Set your run parameters after preparation.
 
 ## What the service can reuse
 
@@ -166,8 +167,9 @@ review the settings and click **Continue**. On the simulation page, use
 **Input Files** to edit or replace a workbook such as `reg_wages.xlsx` or
 `alignment_targets_employment.xlsx` before clicking **Build**. Build reads
 those workbooks while reusing the prepared population and donor tables.
-If you return to startup before Build, clear **Start from the original
-parameter workbooks** to keep those edits.
+If you return to **Configure startup inputs** before Build, preparation
+keeps your edits unless you choose **Use defaults** or upload replacements.
+An earlier use of **Use defaults** does not affect later preparations.
 
 **Input Files** follows the same folders as the desktop model. Open **About
 these input files** for guidance. Search checks file names and descriptions in

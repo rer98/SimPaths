@@ -6,7 +6,7 @@ UK SingleRun guidance and descriptions for the Input Files browser.
 # About these input files
 
 - The main input folder contains your active UKMOD schedule. The training folder keeps the original example, even when you choose different policies at startup.
-- Before the first Build, use Configure startup inputs to change the population, UKMOD files or schedule. Clear “Start from the original parameter workbooks” to keep your edits when returning to startup.
+- Before the first Build, use Configure startup inputs to change the population, UKMOD files or schedule. Your workbook edits are kept unless you choose Use defaults or upload replacements.
 - Regression workbooks contain coefficients for model equations. Alignment workbooks contain targets or adjustments. Scenario workbooks describe particular assumptions. The model settings determine which inputs apply.
 - Modified means the workbook differs from the copy supplied at session startup. Restore original discards changes to that workbook alone. Neither editing nor restoring a model workbook reruns dataset preparation.
 

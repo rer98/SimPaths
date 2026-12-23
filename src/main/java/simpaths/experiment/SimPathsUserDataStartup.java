@@ -119,6 +119,20 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         return Files.isRegularFile(original, LinkOption.NOFOLLOW_LINKS) ? original : null;
     }
 
+    // Include preparation workbooks as well as those editable through Input Files.
+    boolean workbooksModified() {
+        try {
+            var active = parameterWorkbooks(input);
+            var originals = parameterWorkbooks(suppliedWorkbooks);
+            if (!active.keySet().equals(originals.keySet())) return true;
+            for (var entry : originals.entrySet())
+                if (Files.mismatch(entry.getValue(), active.get(entry.getKey())) != -1) return true;
+            return false;
+        } catch (IOException | UncheckedIOException unavailable) {
+            return true; // Ask before restoring if the current files cannot be compared.
+        }
+    }
+
     private static Map<String,Object> sourceField(String id, String label, String upload, String supplied) {
         var options = new ArrayList<Map<String,String>>();
         options.add(Map.of("value","uploads", "label",upload));
@@ -164,11 +178,11 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                         "addLabel", "Add policy", "exampleLabel", "Use bundled example schedule", "exampleRows", rows)));
         if (inputGuide != null) definition.put("inputGuide", inputGuide);
         if (exampleYear != null && suppliedPolicies && !rows.isEmpty()) {
-            definition.put("choices", List.of(Map.of("id", "useSuppliedWorkbooks",
-                    "label", "Start from the original parameter workbooks. Uploaded replacements take precedence.")));
+            // Avoid reading workbooks on every poll during preparation.
+            if (ready) definition.put("workbooksModified", workbooksModified());
             definition.put("defaults", Map.of("populationSource", "examples", "ukmodSource", "examples", "year", exampleYear.toString(), "useSuppliedWorkbooks", true));
             definition.put("description", definition.get("description")
-                    + " Click “Use defaults” to select both training inputs, the supplied schedule and the original workbooks.");
+                    + " Preparation keeps your current workbooks unless you upload replacements. “Use defaults” selects both training inputs, the supplied schedule and the original workbooks.");
         }
         definition.put("description", definition.get("description")
                 + " For other workbooks, use Input Files on the simulation page before Build.");

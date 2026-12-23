@@ -9,34 +9,46 @@ Browser user guide for preparing and running SimPaths UK with user-supplied data
 
 SimPaths follows individuals and households over time, modelling how education,
 employment, family life, health, care, income and wealth interact. This session
-runs the UK model as a single simulation. See the
+lets you run the UK model several times with the same prepared inputs.
+You can compare completed runs in the Visualiser when it is enabled. See the
 [SimPaths documentation](https://simpaths.org/) for the scientific methods and
 assumptions.
 
-Use this configuration to prepare a starting population and tax/benefit donor data
-from your own compatible files, select the policy schedule, and run the model.
-You can also explicitly select the bundled public training examples to learn the
-workflow. **Training-data results are not suitable for substantive research
-analysis.** See the [input-data guide](https://simpaths.org/getting-started/data/).
+## First run with the public examples
+
+1. Choose **Use defaults**. This fills in the public 2019 population and UKMOD
+    schedule. You can still change them. If asked, confirm only if you want
+    to discard pending uploads.
+2. Click **Review selected actions**, check the inputs, then click **Continue**.
+    When the simulation page is ready, set the run parameters. For a short
+    example, set `popSize` to **5000** and `endYear` to **2020**.
+3. Leave the annual CSV settings unchanged if you want to use the Visualiser.
+    Click **Build** and then **Start** when it becomes available.
+4. Let the simulation finish. When results are ready, click **Visualiser ↗**
+    to open them in a separate tab. Use **Reset** on the simulation page
+    to set up a second run.
+
+**Training data are for practice only.** This applies even if you supply
+one of the two datasets yourself. For research, use compatible inputs
+and follow the [input-data guide](https://simpaths.org/getting-started/data/).
 
 ## What you need before starting
 
 | Input | Required format and purpose |
 | --- | --- |
-| Starting population | A CSV named `population_initial_UK_YEAR.csv`, with `YEAR` matching the selected start year; for example, `population_initial_UK_2019.csv`. It must contain the person, benefit-unit and household variables expected by SimPaths. Renaming an arbitrary CSV is not enough. |
-| UKMOD output files | Compatible tab-separated `.txt` donor files containing the required tax/benefit variables. Filenames may contain letters, digits, underscores and hyphens, followed by `.txt`; use no spaces. Each active policy-schedule row must refer to a supplied file. |
+| Starting population | A CSV named `population_initial_UK_YEAR.csv`, with `YEAR` matching the selected start year. For example, `population_initial_UK_2019.csv` must contain the person, benefit-unit and household variables expected by SimPaths for 2019. |
+| UKMOD output files | Compatible tab-separated `.txt` donor files containing the required tax/benefit variables. Filenames may contain letters, digits, underscores and hyphens, followed by `.txt`. Omit spaces. Each active policy-schedule row must refer to a supplied file. |
 | Policy schedule | A table entered in the startup window specifying when each policy applies and the UKMOD system year used for its donor output. |
 | Optional preparation workbooks | Supply `system_bu_names.xlsx` or `economic_time_series.xlsx` if needed. Keep the original filenames, sheets and columns. |
 
-The starting population and tax/benefit donors are different inputs: the former
-contains the people whose lives will be simulated, while the latter provides
-precomputed outcomes for assigning taxes and benefits. A benefit unit is the
-family grouping used for tax and benefit calculations.
+The starting population contains the people whose lives will be simulated.
+The donor files provide precomputed tax and benefit outcomes for similar
+benefit units. A benefit unit is the family grouping used for these calculations.
 
 Prepare research inputs using the
 [initial-population guide](https://simpaths.org/getting-started/data/initial-population-uk/)
 and [tax-benefit donor guide](https://simpaths.org/getting-started/data/tax-benefit-donors-uk/).
-This web session reads UKMOD results; it does not run UKMOD itself. Direct upload
+Run UKMOD separately and supply its output files here. Direct upload
 of an `input.mv.db` database is not supported.
 
 Preparing new inputs includes compacting the database and checking its contents.
@@ -51,9 +63,8 @@ Choose **Cancel** to read this guide or inspect the simulation page. Click
 choose **Leave** at the top right and confirm. This deletes your uploads and
 results and ends access in any open Visualiser tabs.
 
-To practise with the public data, click **Use defaults** and follow
-[Try the bundled examples](#try-the-bundled-examples). To use your own data,
-follow these steps.
+You can choose the population and UKMOD sources independently. To use
+your own files, follow these steps.
 
 1. Under **Starting population**, choose **Supplied training population
     (2019)** or **Upload my own population**. The supplied population sets
@@ -76,7 +87,7 @@ follow these steps.
     needed. For changes to regression coefficients or alignment targets, use
     **Input Files** on the simulation page before Build.
 
-5. Complete **Policy schedule**, using **Add policy** for additional rows:
+5. Complete **Policy schedule**, using **Add policy** for additional rows.
 
     | Column | What to enter |
     | --- | --- |
@@ -99,67 +110,47 @@ follow these steps.
 7. Click **Continue** to prepare the selected population and donor data. After
     successful validation, preparation installs the selected inputs, creates the
     active input database and donor CSV, and applies your policy schedule. Wait
-    for the completion message; preparation can take several minutes.
+    for the completion message. Preparation can take several minutes.
 
 8. On the simulation page, choose your run parameters and click **Build**. If you
     entered startup by clicking Build, that request continues after successful
     preparation. Wait for **Start** to become available, then run the simulation.
 
 Uploads are staged until preparation succeeds. **Cancel** before Continue leaves
-the active inputs unchanged; it does not discard staged uploads. Use **Discard
+the active inputs unchanged and keeps staged uploads. Use **Discard
 candidate uploads** to clear those uploads and choose files again. Cancelling the
 file chooser itself leaves you in the configuration window.
 
-## Try the bundled examples
+## What Use defaults restores
 
-Click **Use defaults** to select the public UK population, fill in its start
-year and load the supplied UKMOD schedule. The current examples start in 2019.
-You can edit the schedule or change the selections before clicking **Review
-selected actions**. The session applies your choices only after you click
-**Continue**.
-
-If you keep the defaults, the service checks the supplied files and installs
-a private copy of the prepared database. Build can also load the prepared
-UKMOD donor lookup. The model still samples the population at Build using
-your chosen settings.
-
-If you change the schedule, supply other UKMOD files or replace
-`system_bu_names.xlsx`, the service can keep the survey tables when the
-population file and year still match. It prepares the donor data again
-and Build creates a new lookup. This can still take several minutes.
-
-If you change only `economic_time_series.xlsx`, the service can keep the
-survey, donor CSV and imported UKMOD records. SimPaths recalculates the
-tax-unit results and matching keys using the new workbook. Build creates
-a fresh lookup. If the service cannot verify the imported records or the
-schedule uses the same system year more than once, it prepares the donor
-data again.
-
-If you change only the population or its year, the service imports your
-selected population. It can retain the donor tables and donor CSV when
-the schedule, UKMOD files and both preparation workbooks match a verified
-source. Build can also use the supplied donor lookup if it matches those
-tables and settings. If neither part can be verified, the service prepares
-both from your selections. All these changes take place before the first
-Build. The simulation population is still sampled during Build.
-
-After successful preparation, the simulation page uses the model defaults
-for the selected start year, replacing any earlier sidebar edits.
-
-If you have pending uploads, the page asks before discarding them. Declining
-keeps your selections and files. Confirming removes the pending uploads
-immediately, even if you later cancel startup.
+**Use defaults** resets the startup selections and schedule. If you confirm
+that pending uploads can be discarded, they are removed immediately, even
+if you later cancel startup. To replace only the schedule, choose **Use
+bundled example schedule**. This keeps your other selections and uploads.
 
 **Use defaults** also selects **Start from the original parameter workbooks**.
-This restores the workbooks supplied at the start of the session when
-preparation succeeds. Clear that checkbox to keep your active workbook edits.
-Replacement workbooks you upload after choosing defaults take precedence in
-either case. To fill in only the policy table, click **Use bundled example
-schedule** instead. This keeps your dataset selection and pending files.
+Clear that checkbox to keep your current workbook edits. After successful
+preparation the selected originals are restored, with any new uploads taking
+precedence. **Use defaults** also resets the sidebar to the model defaults
+for the selected start year. Set your run parameters after preparation.
 
-The public data are for practice. This applies even when only one of the
-two inputs uses training data. This configuration keeps training mode off
-so subsequent Builds preserve your chosen schedule.
+## What the service can reuse
+
+Before the first Build, the service checks your selections against the supplied
+data or a previous successful preparation in this session. It prepares any
+parts it cannot verify. You do not need to choose a preparation method.
+
+| What you change | What happens when reuse is possible |
+| --- | --- |
+| Keep the supplied defaults | The service installs a private copy of the prepared database. Build can use the prepared UKMOD donor lookup. |
+| Starting population or its year only | The service imports the survey and keeps the verified donor tables and donor CSV. |
+| Policy schedule, UKMOD files or `system_bu_names.xlsx` | The service keeps the verified survey tables and prepares the donor data again. This can still take several minutes. |
+| Only `economic_time_series.xlsx` | The service can keep the survey, donor CSV and imported records. It recalculates tax units and matching keys. Repeated UKMOD system years require fresh donor preparation. |
+| Model parameters such as wage coefficients | Edit them in **Input Files** before Build. These edits leave the prepared inputs in place. |
+
+**Build still samples the simulation population.** Reusing the survey
+tables saves import time. The sample used by a run depends on the model
+and your settings.
 
 ## Parameter workbooks and later input changes
 
@@ -182,9 +173,9 @@ parameter workbooks** to keep those edits.
 these input files** for guidance. Search checks file names and descriptions in
 the current folder and its subfolders as you type. The folder shown under
 each matching filename distinguishes the active inputs from training
-examples. Clear the search to return to the current folder. **Editable files only** limits the list to files you
-can change now. Use **View** to inspect read-only workbooks, including the
-active schedule in the main input folder. The schedule in the training
+examples. Clear the search to return to the current folder. **Editable files
+only** limits the list to files you can change now. Use **View** to inspect read-only
+workbooks, including the active schedule in the main input folder. The schedule in the training
 folder is the original example.
 
 Before Build or after Reset, **Edit** opens a workbook and **Replace** accepts
@@ -205,73 +196,113 @@ and launch a new session to change those inputs.
 
 | Control | Meaning in this configuration |
 | --- | --- |
-| `popSize` | Requested starting population; default 50,000, allowed range 1–50,000. The actual population selected can differ from the requested number. |
-| `startYear` | The year chosen during startup; it must match the prepared population. |
-| `endYear` | Last simulation year; default 2026. It must be at least the start year. There is no fixed 2026 ceiling for this configuration. |
+| `popSize` | Requested starting population. The default is 50,000 and the allowed range is 1–50,000. The actual population selected can differ from the requested number. |
+| `startYear` | The year chosen during startup. It must match the prepared population. |
+| `endYear` | Last simulation year. It defaults to 2026 and must be at least the start year. |
 | `fixRandomSeed`, `randomSeedIfFixed` | Control random variation. Fixed seeding is on and the seed is 606 by default. |
 | `exportToCSV`, `exportToDatabase` | Choose output formats before Build. CSV export is on and database export is off by default. |
 | `persistPersons`, `persistBenefitUnits`, `persistHouseholds` | Select detailed individual, benefit-unit and household outputs. |
 | Other `persist…` settings | Select the statistical summaries to save. |
-| `dataDumpStartTime`, `dataDumpTimePeriod` | Output start offset from the start year, and the interval between recordings. Defaults: 0 and 1. |
+| `dataDumpStartTime`, `dataDumpTimePeriod` | Output start offset from the start year, and the interval between recordings. The defaults are 0 and 1. |
 
-The requested starting-population cap is intended to keep simulation steps and
-chart updates reasonably responsive. The finishing year has no fixed upper
-limit: longer projections may take longer overall. Responsiveness also depends
-on population growth, enabled calculations and the available server resources.
-
-For a longer horizon, supply suitable projections, targets and other parameter
-inputs as well as a policy schedule. Allowing an end year does not establish that
-every input supports that year: some model processes use fixed cutoffs or reuse
-values outside their data range. Check the
+There is no fixed upper limit on the end year. Longer projections and
+larger populations can take more time and storage. Check that projections,
+targets and other model inputs support the years you choose. Some model
+processes use fixed cutoffs or reuse values outside their data range.
+See the
 [parameterisation documentation](https://simpaths.org/overview/parameterisation/)
 and the relevant inputs before interpreting a longer projection.
 
-Use **Start**, **Pause** and **Step** to run and inspect the simulation. **Grid**
-and **Stack** change the chart arrangement. **Output** provides generated-file
-downloads, and **DB** provides access to available input and output tables. Files
-and tables may remain empty until the first recording point. Use **Reset** and
-Build for another run with the same prepared dataset and revised available
-parameters. Keep a record of your inputs, policy schedule and run settings.
+Use **Start**, **Pause** and **Step** to run and inspect the simulation.
+**Grid** and **Stack** change the live chart arrangement. **Output** lists
+generated files and **DB** opens available tables. Files and tables may
+remain empty until the first recording point.
+
+## Compare completed runs in the Visualiser
+
+When enabled, the Visualiser prepares charts from the simulation output
+after a run finishes. Pausing a run does not start preparation. Live charts
+remain available on the simulation page.
+
+Before Build, enable `exportToCSV`, `persistPersons` and `persistBenefitUnits`.
+Keep `dataDumpStartTime` at **0** and `dataDumpTimePeriod` at **1**. Choose
+an end year later than the start year. The Visualiser needs annual records
+from the starting year onwards. It treats the first year as the starting
+population and displays results from the following year.
+
+**Visualiser ↗** appears beside **Output** once the first set of results
+is ready. If a later run is still running or its results are unavailable,
+you can continue viewing earlier results. Check the status message on
+the simulation page if a completed run is missing.
+
+Each ready run appears as a separate configuration. The first ready run
+is the initial **Baseline**. Select another run in **Baseline** to change
+the comparison. For example, compare the same measure in Run 2 with Run 1
+after changing a wage coefficient. **↓ XLSX** downloads the chart data
+and **↓ PNG** saves the chart image.
+
+## Run another simulation
+
+1. Record the current inputs, parameter values and seed against the run
+    number. Wait for the simulation to finish if you want to compare it.
+2. Click **Reset**. Earlier completed results remain available in the session.
+    Change the run parameters or edit a model workbook in **Input Files**.
+    The prepared population, donor inputs and policy schedule remain locked.
+3. Click **Build** and then **Start**. The new results join the comparison
+    when ready. A fixed seed alone does not guarantee identical results
+    across repeated Builds.
+
+If the Visualiser is still preparing results, Build waits automatically.
+Choose **Continue prioritising Visualiser preparation** or dismiss the
+notice to keep the request queued. The notice disappears when Build starts. If
+available, **Build now** lets both tasks run together. **Cancel Build**
+withdraws the waiting request and leaves results preparation running.
+A request still waiting after 12 minutes expires. You can request Build again.
 
 ## If preparation or Build cannot proceed
 
-- **Missing or invalid input:** read the message in the startup window and
+- **Missing or invalid input.** Read the message in the startup window and
   Console. Check the population filename and year, required columns, donor files
   and policy rows. Correct the inputs and click Review selected actions again.
-- **Upload rejected:** check the allowed filename, type and limits displayed by
+- **Upload rejected.** Check the allowed filename, type and limits displayed by
   the upload controls. Discard unneeded staged files before retrying.
-- **Preparation failed:** Build remains unavailable until preparation succeeds.
+- **Preparation failed.** Build remains unavailable until preparation succeeds.
   A normal validation or preparation failure leaves the active inputs unchanged.
   If a message specifically reports that recovery could not complete, follow
   that message and do not attempt Build.
-- **Insufficient storage:** discard unneeded candidate uploads or use
+- **Insufficient storage.** Discard unneeded candidate uploads or use
   **Output → Review storage cleanup** to review eligible generated files. Download
   anything needed before confirming deletion. If there is still insufficient
   space, download results and use a fresh session or contact the service operator.
 
-Compatibility checks catch format and preparation problems; they do not establish
-scientific suitability. This web workflow has been tested using the supplied
-training files; compatibility with a separate research dataset still needs to be
-validated for the intended application.
+The supplied training files have passed the web preparation checks.
+Validate your own research dataset and assumptions for the intended study.
 
-## Your data, the assistant and session lifetime
+## Your data and the assistant
 
-You can inspect and download your own detailed inputs and outputs. The **AI**
+Access to detailed files depends on your session permissions. The **AI**
 assistant starts with detailed-data access disabled. In that mode it can still
 use parameter workbooks, aggregate chart values and permitted status information.
 
 You can enable the assistant's detailed-data tools using its data-access button
 and acknowledging the explanation. This can send detailed records to the selected
 AI service. Turning access off restarts the assistant conversation, without
-restarting the simulation; it cannot withdraw information already sent. Files,
+restarting the simulation. It cannot withdraw information already sent. Files,
 text and screenshots you attach to a conversation are sent by your choice,
 regardless of the detailed-data tool setting.
 
-**Download everything you want to keep before clicking Leave or allowing the
-session to expire.** The session is temporary working storage. Closing the browser
-does not save files permanently. Ordinary Reset/rebuild can leave earlier runs
-available; download important results before an action that warns it will replace
-or end your session.
+## When you finish
+
+**Download everything you want to keep before ending the session.**
+
+- Keep either the simulation or Visualiser tab open. Use **Visualiser ↗**
+  or **Reopen simulation page** to return to the other page. Reopening the
+  Visualiser starts with its default view. The completed runs remain available.
+- After the last tab closes, the service normally allows **10 seconds** for
+  reopening before cleanup can begin. This interval is configurable. A session
+  can also expire, so save your results while you have access.
+- **Leave** ends access immediately in both tabs, even if one is still open.
+  It bypasses the reopening interval.
 
 ## Credits and further reading
 
@@ -292,18 +323,3 @@ versions, policy scenario and run settings used.
 
 The linked documentation also covers desktop use. The browser steps and limits
 above describe this user-supplied data configuration.
-
-
-## Maintaining the Input Files guide
-
-The user-data image can include the optional UTF-8 file
-`input/FILE_DESCRIPTIONS.md` (up to 64 KiB). Write one bullet per line.
-Plain bullets appear in **About these input files**. For a row description,
-put the exact path relative to `input/` in backticks before the description.
-
-- `reg_wages.xlsx` Coefficients for wage equations.
-- `EUROMODoutput/training` Public example UKMOD files and schedule.
-
-Use forward slashes for folders. Descriptions appear as plain text. Missing
-entries leave the description blank. This public guide has no effect on
-file permissions, model parameters or dataset preparation.

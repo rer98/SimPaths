@@ -362,49 +362,143 @@ to load it and launch fresh sessions to check the expected configuration and gui
 
 ## 5. Configurable training and user-supplied data
 
-After compiling core and SimPaths, build the two images:
+### UK SingleRun with prepared defaults and the Visualiser
+
+The public UK landing page offers one launch, `simpaths-uk-user-data`.
+The configurable training and Quick Start profiles remain useful for
+separate developer checks. **The ordinary interactive image builder omits
+the Visualiser unless you supply a verified bundle.**
+
+1. Start with clean, matching SimPaths, JAS-mine-core and JAS-mine-web
+   revisions. Record the model and web revisions, JAR digest, approved
+   public input inventory, Visualiser revision and bundle manifest digest.
+   Check the year, policy files, preparation workbooks and output columns
+   against the release being packaged. Exclude local uploads, generated
+   working databases and modified session workbooks.
+2. Follow [Package the worker and dashboard](singlerun/README.md#package-the-worker-and-dashboard)
+   with `profile=user-data` and `JASMINE_WEB="$JASMINE_WEB_REPO"`.
+   Use a unique tag and record the immutable
+   image ID. Match its bundle label to the release record. Keep
+   `USE_PREPARED_SIMULATION_POPULATION=false`. Build must still sample
+   the population. Keep concurrent Build disabled unless qualified for
+   this session allocation.
+3. Select the candidate in an isolated catalogue. Install the matching
+   dashboard for the private executor using the
+   [installation and rollback instructions](singlerun/README.md#installation-and-rollback).
+   Check the model allowlist, file ownership and service preflight.
+   The worker runs inside each SingleRun container.
+4. Follow the [preparation comparisons](web-user-data/DEFAULTS.md#paired-preparation-checks)
+   and the [browser and host checks](#browser-and-host-checks). Record
+   the candidate ID, settings, observed results, remaining limitations
+   and any failed attempts with their resolution. Keep the previous
+   catalogue, image, web release, viewer and settings together for rollback.
+
+### Interactive images without the Visualiser
+
+After compiling core and SimPaths, select an affected profile and use a
+fresh tag for local acceptance. Run this example from the SimPaths checkout.
 
 ```bash
-python3 deploy/build_local_images.py --prune-build-cache
+suffix="candidate-$(date -u +%Y%m%d-%H%M%S)"
+python3 -B deploy/build_local_images.py --profile user-data --tag-suffix "$suffix"
 ```
 
-Use `--profile training` or `--profile user-data` for only one. Cache pruning is
-optional and shared across projects. See [image operator notes](WEB_IMAGES.md)
-for storage checks and explicit context packaging. These builds update the local
-`simpaths-interactive:uk-training` and `:uk-user-data` aliases; they do not transfer
-images to a server. Record immutable image IDs alongside acceptance evidence.
+Use `--profile training` for configurable training. An untagged build
+updates the local interactive aliases. Cache pruning is optional and
+shared across projects. See the [image operator notes](WEB_IMAGES.md)
+for storage checks and context packaging.
 
-Start a dedicated local frontend using JAS-mine-web's documented VM-development
-configuration and a private PostgreSQL DSN. For both interactive profiles, use
-the [developer catalogue instructions](https://github.com/rer98/JAS-mine-web/blob/main/deploy/simpaths/README.md#testing-all-four-profiles).
-The public SimPaths UK page offers the user-data workflow only. Restart the
-frontend after changing catalogue settings. These two tests use that running frontend
-(default `http://127.0.0.1:5001`, configurable with `--url`) and create/delete only
-their own sessions. Run them sequentially, leaving existing manual sessions first
-if the configured session capacity is one.
+### Interactive browser scripts
+
+Start a dedicated local frontend using JAS-mine-web's VM development
+configuration and a private PostgreSQL DSN. Check that the catalogue
+selects the candidate and restart the frontend after any catalogue changes.
+Leave any manual test session first if capacity is one. These scripts
+create and delete their own sessions. The default URL is
+`http://127.0.0.1:5001`. Use `--url` for another test frontend.
+
+For UK SingleRun, test uploads using the public population and UKMOD
+fixtures in the SimPaths checkout. Use `--repo PATH` for another fixture
+checkout. Check the report for `passed` before continuing.
 
 ```bash
 interactive_results="$HOME/simpaths-releases/interactive-$(date +%Y%m%d-%H%M%S)"
-
-for preparation in none population tax both; do
-  "$SIMPATHS_TEST_ENV/bin/python" deploy/acceptance/run_training_browser_acceptance.py \
-    --prepare "$preparation" --output "$interactive_results/training-$preparation" || break
-done
-
 "$SIMPATHS_TEST_ENV/bin/python" deploy/acceptance/run_user_data_browser_acceptance.py \
   --output "$interactive_results/user-data"
 ```
 
-Check all four training reports and the user-data report for `passed`; stop and
-investigate any failure before publishing. User-data fixtures come from this
-SimPaths checkout's public training CSV/UKMOD files, exercising the upload route.
-Use `--repo PATH` to choose another fixture checkout. Acceptance with a compatible
-non-training research dataset remains a separate required validation when one is
-available. Existing tests are not evidence of arbitrary dataset compatibility.
+If the release also affects configurable training, follow the
+[developer catalogue instructions](https://github.com/rer98/JAS-mine-web/blob/main/deploy/simpaths/README.md#testing-all-four-profiles)
+and run all four preparation modes sequentially. Check each report for
+`passed` and investigate any failure before publishing.
+
+```bash
+for preparation in none population tax both; do
+  "$SIMPATHS_TEST_ENV/bin/python" deploy/acceptance/run_training_browser_acceptance.py \
+    --prepare "$preparation" --output "$interactive_results/training-$preparation" || break
+done
+```
+
+Acceptance with a compatible research dataset remains a separate required
+validation when one is available. Public examples alone cannot establish
+compatibility with other datasets.
 
 For interactive releases, record IDs with `docker image inspect IMAGE --format
 '{{.Id}}'` and retain them with the reports. The browser scripts do not themselves
 create a full Docker-image vulnerability report.
+
+### Browser and host checks
+
+Record the ordinary upload script result separately from the following
+checks for the user-data candidate with the Visualiser. Use fresh sessions
+and public inputs. Exercise the actual browser, gateway, private executor
+and packaged Java server together.
+
+- **Start and Build.** Test the supplied defaults and uploaded inputs.
+  Check **Leave** on the startup page and confirm the old session is
+  inaccessible. In a new session, wait for the startup window to close
+  before editing the sidebar. Set a distinctive population, end year and
+  seed. Verify the submitted values at Build. When the browser sends
+  `?schedule=1`, the queue flag must stay out of the model parameters.
+- **Input Files.** Check search across folders, the active and example
+  schedules, read-only viewing and rejected writes. Edit and restore a
+  model workbook before Build. Confirm the run snapshot contains the
+  intended edit, the prepared inputs remain intact and Build locks writes.
+- **Results.** Follow the [Visualiser coverage checks](acceptance/VISUALISER_COVERAGE.md).
+  Confirm the link first appears when a publication is ready. Check a
+  run without CSV export separately. Reset and rebuild, read an earlier
+  chart during the next simulation, then compare both runs, change the
+  baseline and check the XLSX and PNG downloads. Confirm another session
+  cannot read those results.
+- **Waiting Build.** Request Build during results preparation. Check
+  automatic start and dismissal of the notice, cancellation and retry.
+  Test **Build now** only where overlap has been enabled and qualified.
+- **Tab lifetime.** Close the Visualiser, reopen it and then close the
+  simulation page. Read a different chart after the grace interval and
+  reopen the simulation without creating another session. Verify explicit
+  Leave revokes both pages immediately. In a separate trial close the last
+  tab and record delivery of both close reports and the cleanup time.
+  Check the configured `VM_SESSION_CLOSE_GRACE_SECONDS` (default 10).
+  Reopen during that interval and confirm that pending cleanup is cancelled.
+  Chromium may bypass Playwright interception for a pagehide keepalive
+  request. Use a reachable same-origin endpoint and check server receipts.
+- **Installed host.** On an isolated installation verify actual enforced
+  session storage, low-space refusal and recovery with the intended quota.
+  Record the effective CPU, memory, swap, application heap and preparation
+  worker heap limits. Check the running service against its catalogue.
+  For example, a trial with a 3 GiB application heap does not qualify a
+  4 GiB heap simply because both containers have 5 GiB. Check memory
+  pressure, working set, file cache and OOM events. Confirm
+  Leave, last-tab expiry and idle expiry each remove the test container,
+  private workspace and session reservation. Check that another user can
+  launch when the slot is released. A simulated cleanup claim alone cannot
+  establish host cleanup. Keep the current admission limits for these tests.
+
+Stop promotion on a mismatch. Review all coverage warnings and record any
+accepted limitations. Qualify mixed SingleRun and MultiRun demand separately
+before increasing shared capacity. For a guide-only change, follow the
+[README-only procedure](WEB_IMAGES.md#updating-only-the-model-user-documentation)
+and check the guide in a fresh session against the exact derived image.
 
 ## 6. Additional deployment checks and transfer
 

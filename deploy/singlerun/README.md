@@ -71,10 +71,11 @@ image="simpaths-interactive:uk-$profile-$suffix"
 docker image inspect --format '{{.Id}} {{index .Config.Labels "org.simpaths.visualiser.bundle"}}' "$image"
 ```
 
-The `user-data` image retains `SimPathsUserDataStartup`. The prepared public
-database remains outside the active inputs until the user confirms unchanged
-defaults. Uploads and changed selections use the usual isolated preparation
-worker. See [defaults and release checks](../web-user-data/DEFAULTS.md).
+The `user-data` image retains `SimPathsUserDataStartup`. On confirmation,
+unchanged public defaults can be installed directly. With changed inputs
+the isolated worker can retain verified survey tables or donor data and
+prepare the affected parts. Build still samples the simulation population
+in the standard image. See [defaults and release checks](../web-user-data/DEFAULTS.md).
 Use a clean checkout with only approved public examples and workbooks.
 
 Match the image label to the recorded manifest digest. The Docker build

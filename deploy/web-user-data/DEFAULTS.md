@@ -167,26 +167,56 @@ Setting the runtime variable to `false` in the candidate disables reuse.
    dataset. Check both combinations of one upload and one supplied source,
    including matching filenames in both locations. Confirm the isolated
    worker runs for each of those cases.
-   With a changed schedule and the same population, check for **Reusing
-   verified starting population tables** and fresh donor preparation.
-   Change a policy year's inflation value separately and check for
-   **Recalculating UKMOD tax units and matching keys from verified donor
-   records**. Confirm the edit changes matching keys against the baseline.
-   Compare the result with independent full preparation, including all
-   logical tables, keys, schema, donor CSV, donor order, values by system
-   year and ordered matching lists. Verify fresh indices at Build and
-   repeat after restoring the original workbook.
-   For a changed survey with unchanged donor inputs, check for **Importing
-   the starting population** and **Reusing verified UKMOD donor tables and
-   CSV**. Compare with independent full preparation for both the same and
-   a changed survey year. Verify the lookup at Build. Test a failed
-   replacement and verify that the active database is unchanged.
+   Run the [paired preparation checks](#paired-preparation-checks).
+   Test a failed replacement and verify that the active files are unchanged,
+   Build is blocked until a successful retry and the retry uses the intended inputs.
 4. In an optional sample candidate, check the processed-dataset message, then
    change the seed, population target and an editable workbook on separate
    Builds. Each change must trigger ordinary sampling. Repeat the comparison
    against a standard image before promotion.
 5. Run the existing upload, Visualiser and storage acceptance checks. The
    release simulation comparison runs only during an opt-in image build.
+
+## Paired preparation checks
+
+Use the same immutable candidate, session limits and approved public inputs
+for each pair. Use two fresh disposable sessions per case.
+In the first, allow normal reuse. In the control, hide the packaged defaults
+from that container only, for example by adding the following option to its
+local Docker launch.
+
+```text
+--tmpfs /opt/simpaths-defaults:ro,nosuid,nodev,noexec,size=1m,mode=0755
+```
+
+Check that the control has no receipt or previous session preparation and
+imports both the population and donors. Keep the original image intact.
+Do not assume that hiding the defaults removes the separate lookup in
+`/app`. Regenerate the comparison lookup from each prepared database
+independently, in a writable test directory. Check actual lookup selection
+at Build separately.
+
+| Case | Expected behaviour with reuse |
+| --- | --- |
+| Select both supplied sources with unchanged defaults | Install verified defaults without a preparation worker. Build loads the verified donor lookup and samples the population. |
+| Remove one complete household from a copy of the survey | Import the survey and retain donor tables and CSV. Check the household and person counts. Repeat with a compatible different survey year when available. |
+| Retain two policies including the base price year | Reuse the survey. Check that excluded policies disappear from the active schedule and donor records. |
+| Upload all UKMOD files with one changed outcome and the original schedule | Reuse the survey and rebuild donors. Verify that the donor CSV reflects the test edit. |
+| Change inflation for a UKMOD system year with known matching-key changes | Keep the donor CSV and imported records. Recalculate tax units and matching keys and verify a fresh lookup at Build. Repeat with the original workbook restored. |
+
+For the current public examples the schedule test keeps 2015 and 2019.
+The UKMOD test adds 10 to one positive `ils_dispy` in a disposable copy of
+`uk_2026_std.txt`. The inflation test raises the 2026 index by 5%. Recheck
+these examples when the model or inputs change.
+
+Compare the selected input contents, normalised schedule and country/year
+settings. Compare every logical table, including duplicate rows, matching keys,
+schema, constraints and indexes. Verify the donor CSV checksum, donor order,
+policy values by system year and each ordered matching list. Preserve the
+original databases throughout the audit. A mismatch blocks reuse for that
+case until resolved. Record confirmation-to-ready time separately from Build,
+peak disk use and memory pressure. These comparisons establish input
+equivalence for the tested cases. Test simulation reproducibility separately.
 
 ## Local workbook checks on 22 December 2026
 
@@ -209,3 +239,17 @@ the same Build values. Changing the file contents of `economic_time_series.xlsx`
 triggered the isolated preparation worker. This check used a metadata edit,
 so it also confirms the check covers the entire workbook. These local checks
 leave the packaged image and native browser acceptance checks outstanding.
+
+## Maintaining the Input Files guide
+
+The user-data image can include the optional UTF-8 file
+`input/FILE_DESCRIPTIONS.md` (up to 64 KiB). Write one bullet per line.
+Plain bullets appear in **About these input files**. For a row description,
+put the exact path relative to `input/` in backticks before the description.
+
+- `reg_wages.xlsx` Coefficients for wage equations.
+- `EUROMODoutput/training` Public example UKMOD files and schedule.
+
+Use forward slashes for folders. Descriptions appear as plain text. Missing
+entries leave the description blank. This public guide has no effect on
+file permissions, model parameters or dataset preparation.

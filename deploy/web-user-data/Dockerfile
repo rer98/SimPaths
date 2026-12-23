@@ -32,6 +32,13 @@ RUN set -eu; \
 # End audited Pebble exclusion.
 WORKDIR /app
 COPY singlerun.jar app.jar
+# Test the application JAR before preparing data. Only this RUN uses test capacities.
+RUN set -eu; \
+    set -- $(stat -f -c '%b %S' .); \
+    total=$(($1 * $2)); \
+    export JASMINE_STORAGE_ACCOUNTING=docker-quota; \
+    JASMINE_STORAGE_BYTES="$total" java -Xmx64m -cp app.jar simpaths.experiment.SimPathsQuotaCheck match; \
+    JASMINE_STORAGE_BYTES="$((total + 1))" java -Xmx64m -cp app.jar simpaths.experiment.SimPathsQuotaCheck mismatch
 COPY webserver.properties README.md license.txt COPYRIGHT.md ./
 COPY --chown=10001:10001 input/ input/
 # Prepare only the supplied public example, outside the editable session tree.
@@ -54,7 +61,7 @@ RUN set -eu; \
 RUN mkdir -p output .simpaths-startup && chown 10001:10001 output .simpaths-startup \
     && chmod 0755 /app \
     && chmod 0444 app.jar webserver.properties README.md license.txt COPYRIGHT.md
-LABEL org.jasmine.security="session-v1"
+LABEL org.jasmine.security="session-v1" org.jasmine.storage-accounting="quota-v1"
 USER 10001:10001
 EXPOSE 7070
 ENV JAVA_OPTS=""

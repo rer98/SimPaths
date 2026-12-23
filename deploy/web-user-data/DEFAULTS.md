@@ -11,6 +11,23 @@ to generate a new user-data context. The packager excludes working databases,
 uploads, saved populations and previously generated lookups. Use a unique
 candidate tag and leave published aliases unchanged during acceptance.
 
+## Storage check during image builds
+
+The UK user-data image requires a newly compiled `singlerun.jar` containing
+`SimPathsQuotaCheck` and the matching JAS-mine-core `SessionStorage`.
+Before importing any data the Dockerfile runs the packaged server's storage
+code twice in Docker quota mode. The first call must report verified capacity
+when the allowance equals the build filesystem's size. The second must
+refuse Build when the allowance differs by one byte. A missing check, file
+accounting fallback or acceptance of mismatched capacity stops the build.
+These temporary settings apply only to that build step.
+
+Successful user-data images declare `org.jasmine.storage-accounting=quota-v1`
+with or without the Visualiser. The label identifies support for Docker quota
+accounting. The deployment catalogue selects the mode. Keep the production
+host verifier and private quota reader enabled. Test enforcement and cleanup
+on the target host before release.
+
 ## Standard image
 
 The user-data Dockerfile runs `SimPathsDefaultPackage` in an empty temporary

@@ -54,12 +54,24 @@ class PackagingTests(unittest.TestCase):
                 for name in ('SimPathsDefaultPackage', 'SimPathsPreparedDefaults', 'SimPathsPreparedPopulation',
                              'SimPathsPreparedDonors', 'SimPathsPreparedDonors$Reuse', 'SimPathsSampleCheck'):
                     archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
+            for name in ('microsim/web/server/SessionStorage.class', 'simpaths/experiment/SimPathsQuotaCheck.class'):
+                with self.assertRaisesRegex(ValueError, 'Docker quota check'):
+                    module.package(repo, output)
+                self.assertFalse(output.exists())
+                with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
+                    archive.writestr(name, b'fixture')
             metadata.unlink()
             with self.assertRaisesRegex(ValueError, 'DatabaseCountryYear'):
                 module.package(repo, output)
             metadata.write_text('fixture')
             module.package(repo, output)
             self.assertIn('ARG USE_PREPARED_SIMULATION_POPULATION=false', dockerfile)
+            commands = ['COPY singlerun.jar app.jar', 'export JASMINE_STORAGE_ACCOUNTING=docker-quota',
+                        'SimPathsQuotaCheck match;', 'SimPathsQuotaCheck mismatch', 'defaults prepare',
+                        'org.jasmine.storage-accounting="quota-v1"']
+            offsets = [dockerfile.index(text) for text in commands]
+            self.assertEqual(offsets, sorted(offsets))
+            self.assertNotIn('ENV JASMINE_STORAGE_', dockerfile)
             self.assertIn('defaults prepare /app/input /app/app.jar', dockerfile)
             self.assertIn('defaults ordinary; defaults save; defaults reload;', dockerfile)
             self.assertIn('defaults publish /opt/simpaths-defaults', dockerfile)

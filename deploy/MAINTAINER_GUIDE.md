@@ -386,7 +386,11 @@ the Visualiser unless you supply a verified bundle.**
    dashboard for the private executor using the
    [installation and rollback instructions](singlerun/README.md#installation-and-rollback).
    Check the model allowlist, file ownership and service preflight.
-   The worker runs inside each SingleRun container.
+   The worker runs inside each SingleRun container. For the VPS, preserve
+   `session_storage.accounting=docker-quota` in the isolated catalogue and
+   verify the image declares `org.jasmine.storage-accounting=quota-v1`.
+   Follow the [packaged quota checks](web-user-data/DEFAULTS.md#storage-check-during-image-builds).
+   The development catalogue defaults to file accounting.
 4. Follow the [preparation comparisons](web-user-data/DEFAULTS.md#paired-preparation-checks)
    and the [browser and host checks](#browser-and-host-checks). Record
    the candidate ID, settings, observed results, remaining limitations

@@ -38,6 +38,10 @@ def package(profile, repo, output, visualiser_bundle=None):
                 'simpaths/experiment/SimPathsPreparedDonors$Reuse.class',
                 'simpaths/experiment/SimPathsSampleCheck.class'}.issubset(archive.namelist()):
             raise ValueError('Rebuild SimPaths with verified SingleRun defaults')
+        if profile == 'user-data' and not {
+                'simpaths/experiment/SimPathsQuotaCheck.class',
+                'microsim/web/server/SessionStorage.class'}.issubset(archive.namelist()):
+            raise ValueError('Rebuild the UK user-data JAR with the Docker quota check and matching JAS-mine-core')
         if visualiser_bundle and not {
                 'simpaths/experiment/SimPathsVisualiser.class',
                 'microsim/web/server/CompletedRun.class',

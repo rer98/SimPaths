@@ -179,7 +179,8 @@ class SimPathsPreparedDefaultsTest {
             assertTrue(provider.defaultsRequested(Map.of("populationSource","examples","ukmodSource","examples","useSuppliedWorkbooks",restore)));
             assertFalse(provider.defaultsRequested(Map.of("populationSource","uploads","ukmodSource","uploads","useSuppliedWorkbooks",restore)));
         }
-        provider.upload("EUROMODoutput/policy.txt",new ByteArrayInputStream("unused".getBytes()));
+        provider.upload("EUROMODoutput/policy.txt",new ByteArrayInputStream(
+                String.join("\t", simpaths.data.Parameters.DONOR_POLICY_VARIABLES).getBytes()));
         assertTrue(provider.defaultsRequested(Map.of("populationSource","examples","ukmodSource","examples")));
         assertFalse(provider.defaultsRequested(Map.of("populationSource","uploads","ukmodSource","uploads")));
     }

@@ -37,9 +37,9 @@ and follow the [input-data guide](https://simpaths.org/getting-started/data/).
 | Input | Required format and purpose |
 | --- | --- |
 | Starting population | A CSV named `population_initial_UK_YEAR.csv`, with `YEAR` matching the selected start year. For example, `population_initial_UK_2019.csv` must contain the person, benefit-unit and household variables expected by SimPaths for 2019. |
-| UKMOD output files | Compatible tab-separated `.txt` donor files containing the required tax/benefit variables. Filenames may contain letters, digits, underscores and hyphens, followed by `.txt`. Omit spaces. Each active policy-schedule row must refer to a supplied file. |
+| UKMOD output files | Compatible tab-separated `.txt` donor files containing the required tax/benefit variables. Filenames may contain letters, digits, underscores and hyphens, followed by `.txt`. Omit spaces. Each active policy-schedule row must refer to an available file. |
 | Policy schedule | A table entered in the startup window specifying when each policy applies and the UKMOD system year used for its donor output. |
-| Optional preparation workbooks | Supply `system_bu_names.xlsx` or `economic_time_series.xlsx` if needed. Keep the original filenames, sheets and columns. |
+| Startup workbooks (optional) | Supply `system_bu_names.xlsx` or `economic_time_series.xlsx` if needed. Keep the original filenames, sheets and columns. |
 
 The starting population contains the people whose lives will be simulated.
 The donor files provide precomputed tax and benefit outcomes for similar
@@ -71,27 +71,30 @@ your own files, follow these steps.
     its own start year. For your own population, enter the year matching your
     CSV (2011–2024) and choose the file under **Starting-population CSV**.
 
-2. Under **UKMOD output files**, choose **Supplied training files** or
-    **Upload my own UKMOD files**. Either choice works with either starting
-    population. For uploads, supply every file referenced by an active row
-    of the schedule. For supplied files, the form fills in the example
-    schedule if the table is blank. Check existing rows when changing sources.
+2. Under **UKMOD output files**, choose **Supplied training files**,
+    **Upload my own UKMOD files** or **Supplied training files and my uploads**.
+    All three work with either starting population. To add a reform to the
+    example schedule, select the combined option, upload your UKMOD output,
+    then choose it on an existing row or use **Add policy**. Use compatible
+    UKMOD outputs for the same donor population across policies.
 
-3. Check the filenames under each visible upload control. Switching to a
-    supplied source hides that upload control and keeps its pending files
-    available if you switch back. Review shows which source you chose for
-    each input. A missing file from the selected source stops preparation,
-    even if a file with the same name exists in the other source.
+3. Check the filenames under each upload control. Switching sources hides
+    unused controls and keeps pending files available if you switch back.
+    The combined menu and review label each file **Bundled** or **Uploaded**.
+    If two files share a name, choose which one to use. To use both in the
+    same schedule, rename the uploaded copy before uploading it. If a file
+    becomes unavailable, choose a replacement or upload it again. The years
+    and descriptions stay as entered.
 
-4. Under **Optional preparation workbooks**, replace either or both files if
-    needed. For changes to regression coefficients or alignment targets, use
-    **Input Files** on the simulation page before Build.
-
-5. Complete **Policy schedule**, using **Add policy** for additional rows.
+4. Under **UKMOD files and policy schedule**, check the **Policy schedule**.
+    Choose **Clear policy schedule** to start with one empty row and enter
+    your first policy. Use **Add policy** for each additional row. Clearing the
+    schedule leaves the uploads and population settings unchanged. To restore
+    the example rows, choose **Use bundled example schedule**.
 
     | Column | What to enter |
     | --- | --- |
-    | **Filename** | The exact UKMOD filename from the selected source, including `.txt`. |
+    | **Filename** | Choose a file from the dropdown. It lists files from the selected sources, including UKMOD files extracted from an uploaded ZIP. |
     | **Policy start year** | The simulation year from which this policy applies. Each active row needs a distinct start year. A blank start year excludes that row. |
     | **UKMOD system year** | The year used in UKMOD to generate the file. SimPaths uses this year when adjusting monetary amounts for inflation. |
     | **Description** | A label to help you recognise the policy. |
@@ -102,6 +105,12 @@ your own files, follow these steps.
     simulation ends. To switch from an earlier policy to the 2026 UKMOD system
     in 2028, set **Policy start year** to **2028** and **UKMOD system year** to
     **2026**. Keep the system year consistent with the file you supplied.
+
+5. Under **Startup workbooks**, optionally replace one or both of
+    `system_bu_names.xlsx` and `economic_time_series.xlsx`. For changes to
+    regression coefficients or alignment targets, use **Input Files** on the
+    simulation page before Build. If an upload fails, check the message beside
+    that file chooser. A rejected replacement leaves the previous file intact.
 
 6. Click **Review selected actions**. Read the summary and check the policy
     schedule. Scroll within the window if necessary. Review does not yet replace
@@ -117,8 +126,9 @@ your own files, follow these steps.
     preparation. Wait for **Start** to become available, then run the simulation.
 
 Uploads are staged until preparation succeeds. **Cancel** before Continue leaves
-the active inputs unchanged and keeps staged uploads. Use **Discard
-candidate uploads** to clear those uploads and choose files again. Cancelling the
+the active inputs unchanged and keeps staged uploads. **Discard all
+pending uploads** clears pending files from every section, including hidden
+ones. It keeps the schedule rows, active inputs and completed results. Cancelling the
 file chooser itself leaves you in the configuration window.
 
 ## What Use defaults restores

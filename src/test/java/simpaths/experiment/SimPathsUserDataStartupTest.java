@@ -63,6 +63,71 @@ class SimPathsUserDataStartupTest {
                 .resolve("population_initial_UK_"+year+".csv"), String.join(",",headers)+"\n");
         return input;
     }
+    @Test void filenameChoicesIncludeUnscheduledTrainingFilesAndKeepUploadsSeparate() throws Exception {
+        Path input = examples(2019);
+        Path training = input.resolve("EUROMODoutput/training");
+        Path original = training.resolve("policy.txt");
+        Files.copy(original, training.resolve("extra_2015.txt"));
+        Files.copy(original, training.resolve("bad name.txt"));
+        Files.copy(original, training.resolve("notes.csv"));
+        Files.createDirectory(training.resolve("folder.txt"));
+        Files.createSymbolicLink(training.resolve("linked.txt"), original);
+        var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
+        startup.initialiseExamples();
+        try (var body = Files.newInputStream(original)) {
+            startup.upload("EUROMODoutput/uploaded.txt", body);
+        }
+        var definition = startup.describe();
+        var table = (Map<?,?>) definition.get("table");
+        var filename = (Map<?,?>) ((List<?>) table.get("columns")).getFirst();
+        assertEquals(List.of("extra_2015.txt", "policy.txt"), filename.get("bundledFiles"));
+        assertEquals(List.of("EUROMODoutput/uploaded.txt"), definition.get("candidateFiles"));
+        var selection = new HashMap<>(startup.defaultsRequest());
+        selection.put("schedule",List.of(List.of("extra_2015.txt", "2015", "2015", "")));
+        assertDoesNotThrow(() -> startup.reviewRequest(selection));
+        selection.put("ukmodSource","uploads");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
+    }
+
+    @Test void mixedPoliciesRequireAnExplicitSourceForEachActiveFilenameAndNeverFallBack() throws Exception {
+        Path input = examples(2019), stage = root.resolve("stage");
+        var startup = new SimPathsUserDataStartup(input, stage);
+        startup.initialiseExamples();
+        var training = input.resolve("EUROMODoutput/training/policy.txt");
+        for (var name : List.of("policy.txt", "reform.txt")) {
+            startup.upload("EUROMODoutput/"+name, new ByteArrayInputStream((Files.readString(training)+"sample").getBytes()));
+        }
+        var request = new HashMap<>(startup.defaultsRequest());
+        request.put("ukmodSource", "mixed");
+        var first = List.of("policy.txt","2015","2015","Original");
+        var reform = List.of("reform.txt","2028","2026","Reform");
+        request.put("schedule", List.of(first, reform, List.of("ignored.txt","","","")));
+        assertFalse(startup.defaultsRequested(request));
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+        for (var bad : List.of(Map.of("policy.txt","examples"),
+                Map.of("policy.txt","unknown","reform.txt","uploads"),
+                Map.of("policy.txt","examples","reform.txt","examples"),
+                Map.of("policy.txt","examples","reform.txt","uploads","other.txt","uploads"))) {
+            request.put("policySources", bad);
+            assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+        }
+        var sources = Map.of("policy.txt","examples","reform.txt","uploads");
+        request.put("policySources", sources);
+        var reviewed = startup.reviewRequest(request);
+        assertEquals(List.of(first,reform), reviewed.get("schedule"));
+        assertEquals(sources, reviewed.get("policySources"));
+        var files = startup.selectedFiles(request);
+        assertEquals(training, files.get("EUROMODoutput/policy.txt"));
+        assertEquals(stage.resolve("uploads/EUROMODoutput/reform.txt"), files.get("EUROMODoutput/reform.txt"));
+        request.put("policySources", Map.of("policy.txt","uploads","reform.txt","uploads"));
+        assertEquals(stage.resolve("uploads/EUROMODoutput/policy.txt"), startup.selectedFiles(request).get("EUROMODoutput/policy.txt"));
+        request.put("ukmodSource","uploads");
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+        request.put("ukmodSource","mixed");
+        Files.delete(stage.resolve("uploads/EUROMODoutput/policy.txt"));
+        assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+    }
+
     @Test void bundledSurveyWithUploadedPoliciesRequiresTheSelectedFilesAndMatchingYear() throws Exception {
         Path input = examples(2019);
         var startup = new SimPathsUserDataStartup(input, root.resolve("stage"));
@@ -177,8 +242,14 @@ class SimPathsUserDataStartupTest {
         var spec = (Map<?,?>) uploads.stream().filter(o -> "workbooks".equals(((Map<?,?>) o).get("id")))
                 .findFirst().orElseThrow();
         assertEquals(".xlsx", spec.get("accept"));
-        var example = input.resolve("EUROMODoutput/training/DatabaseCountryYear.xlsx");
+        assertEquals(books, spec.get("filenames"));
+        var example = root.resolve("workbook.xlsx");
         for (String name : books) {
+            try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+                    var out = Files.newOutputStream(example)) {
+                book.createSheet(name.equals("system_bu_names.xlsx") ? "Names" : "inflation");
+                book.write(out);
+            }
             assertTrue(spec.get("label").toString().contains(name));
             try (var stream = Files.newInputStream(example)) { startup.upload(name,stream); }
             assertEquals(-1L, Files.mismatch(example,startup.selectedFiles(startup.defaultsRequest()).get(name)));
@@ -193,6 +264,39 @@ class SimPathsUserDataStartupTest {
             assertNull(SimPathsUserDataStartup.readOnlyReason(name,new InputEditingPolicy.State(false,false)));
         }
         assertEquals(books.stream().sorted().toList(),startup.describe().get("candidateFiles"));
+    }
+
+    @Test void wrongUploadTypesAndDisguisedFilesCannotReplacePendingInputs() throws Exception {
+        var input = examples(2019);
+        var work = root.resolve("stage");
+        var startup = new SimPathsUserDataStartup(input, work);
+        for (var pair : Map.of("InitialPopulations/uk_2019.txt", "Starting population",
+                "EUROMODoutput/population_initial_UK_2019.csv", "UKMOD", "uk_2019.txt", "Startup workbooks").entrySet()) {
+            var error = assertThrows(IllegalArgumentException.class, () -> startup.upload(pair.getKey(),InputStream.nullInputStream()));
+            assertTrue(error.getMessage().startsWith(pair.getValue()));
+        }
+        String population = SimPathsPreparedPopulation.survey(2019);
+        String policy = "EUROMODoutput/uk_2019.txt";
+        String workbook = "economic_time_series.xlsx";
+        var csv = Files.readAllBytes(input.resolve("InitialPopulations/training/population_initial_UK_2019.csv"));
+        var txt = String.join("\t", simpaths.data.Parameters.DONOR_POLICY_VARIABLES).getBytes();
+        var original = input.resolve(workbook);
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(original)) {
+            book.createSheet("inflation");
+            book.write(out);
+        }
+        var excel = Files.readAllBytes(original);
+        var valid = Map.of(population, csv, policy, txt, workbook, excel);
+        var wrong = Map.of(population, txt, policy, csv, workbook,
+                Files.readAllBytes(input.resolve("EUROMODoutput/training/DatabaseCountryYear.xlsx")));
+        for (String path : valid.keySet()) {
+            startup.upload(path, new ByteArrayInputStream(valid.get(path)));
+            var error = assertThrows(IllegalArgumentException.class,
+                    () -> startup.upload(path, new ByteArrayInputStream(wrong.get(path))));
+            assertTrue(error.getMessage().contains(Map.of(population,"CSV",policy,"UKMOD",workbook,"inflation").get(path)));
+            assertArrayEquals(valid.get(path), Files.readAllBytes(work.resolve("uploads").resolve(path)));
+        }
+        assertEquals(valid.keySet().stream().sorted().toList(),startup.describe().get("candidateFiles"));
     }
 
     @Test void missingPopulationDoesNotOfferDefaultsOrSilentlyChooseAnotherYear() throws Exception {

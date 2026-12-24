@@ -6,7 +6,10 @@ Verify the user-data context excludes existing databases and ordinary private da
 @author ross richardson
 """
 import importlib.util
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -18,6 +21,46 @@ spec.loader.exec_module(module)
 
 
 class PackagingTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('dpkg'), 'needs Debian version comparison')
+    def test_ubuntu_security_update_precedes_install_and_checks_each_floor(self):
+        source = Path(__file__).with_name('Dockerfile').read_text()
+        block = source.split('# End Ubuntu 26.04 security updates.')[0]
+        self.assertEqual(block.count('apt-get '), 2)
+        self.assertEqual(block.count('apt-get -o Acquire::Retries=0 '), 2)
+        self.assertIn('APT::Update::Error-Mode=any update', block)
+        self.assertIn('--no-remove', block)
+        self.assertLess(block.index('install -y'), block.index('require_version()'))
+        # Exercise only the version checks with a fake package inventory.
+        guards = block[block.index('require_version()'):block.index('rm -rf')]
+        floors = {
+            'apt': '3.2.1ubuntu0.1', 'libapt-pkg7.0': '3.2.1ubuntu0.1',
+            'libbrotli1': '1.2.0-3ubuntu0.1',
+            **dict.fromkeys(('libc-bin', 'libc-gconv-modules-extra', 'libc6', 'locales'),
+                            '2.43-2ubuntu2.8'),
+            'login.defs': '1:4.17.4-2ubuntu3.2', 'passwd': '1:4.17.4-2ubuntu3.2',
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            query = Path(directory)/'dpkg-query'
+            query.write_text('#!/bin/sh\ncase "$3" in\n' + ''.join(
+                f'  {name}) echo {version} ;;\n' for name, version in floors.items()
+            ) + '  *) exit 1 ;;\nesac\n')
+            query.chmod(0o700)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'])
+            def check():
+                return subprocess.run(['sh', '-eu', '-c', guards + 'true'], env=env,
+                                      text=True, capture_output=True)
+            result = check()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            original = query.read_text()
+            for name, version in floors.items():
+                with self.subTest(package=name):
+                    self.assertIn(name, block.split('--no-remove')[1].split(';')[0].split())
+                    query.write_text(original.replace(f'{name}) echo {version} ;',
+                                                      f'{name}) echo {version}~old ;'))
+                    result = check()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(name + ' ', result.stderr)
+
     def test_only_supplied_training_sources_and_workbooks_are_copied(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

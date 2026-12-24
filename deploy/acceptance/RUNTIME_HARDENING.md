@@ -88,3 +88,33 @@ cd ~/git/SimPathsWeb/SimPaths &&
 TMPDIR=/tmp-codex ~/simpaths-browser-tests/venv/bin/python -m unittest \
   deploy.acceptance.test_runtime_hardening -v
 ```
+
+## UK user-data image update on 24 December 2026
+
+The UK user-data Dockerfile requests updates for 24 Ubuntu 26.04 packages
+that had fixes in the 23 December scan. The first APT operation disables
+download retries until APT has been patched. See
+[Ubuntu's APT update guidance](https://ubuntu.com/blog/apt-vulnerability-fixes-available).
+The build checks minimum versions for the nine high-severity package findings
+in [APT](https://ubuntu.com/security/CVE-2026-109518),
+[Brotli](https://ubuntu.com/security/CVE-2026-111497),
+[glibc](https://ubuntu.com/security/CVE-2026-136270) and
+[shadow](https://ubuntu.com/security/CVE-2026-150246).
+
+For a release, compare the full installed binary versions in the original
+and updated images' dpkg status files. Include the architecture and check
+each package against the scanner's full version, including epoch and revision.
+For example, the two libc6 records both had Trivy Version `2.43`. Their
+Release fields were `2ubuntu2.4` and `2ubuntu2.9`. Use Debian version ordering
+and the corresponding source version when checking source package fixes.
+
+The laptop trial applied this update to the previously tested 19-layer
+image. All 24 expected packages advanced, with no additions or removals.
+The unchanged runtime configuration, application JAR, Visualiser worker,
+quota probes and startup review passed. The scan of 183 packages reported
+135 medium and seven low findings without listed fixes and no high or
+critical findings. The scan used Trivy 0.77.0 and the advisory database
+published on 23 December at 19:14 UTC. Review outstanding findings again
+before activation. A build from the pinned Temurin base applies the update
+earlier, before installing Xvfb. Verify the exact output of any such rebuild
+separately.

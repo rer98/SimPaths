@@ -2,6 +2,26 @@
 # Launch UK user-data SingleRun; bundled training files remain inactive examples.
 # @author ross richardson
 FROM eclipse-temurin:25-jre@sha256:bb036ed6cfdc57e3da7c22634d15f1b840d2caf76183861c80e81ca4b5104abb
+# Begin Ubuntu 26.04 security updates (24 December 2026).
+# Disable retries until APT itself is fixed (CVE-2026-109518). Limit upgrades
+# to packages with published fixes in the release scan and their dependencies.
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update; \
+    apt-get -o Acquire::Retries=0 install -y --no-install-recommends --no-remove \
+        apt libapt-pkg7.0 libbrotli1 libc-bin libc-gconv-modules-extra libc6 locales login.defs passwd \
+        bsdutils dpkg libblkid1 libmount1 libpcre2-8-0 libsmartcols1 libuuid1 libzstd1 \
+        login mount perl-base rust-coreutils tar util-linux zlib1g; \
+    require_version() { \
+        installed="$(dpkg-query -W -f='${Version}' "$1")"; \
+        dpkg --compare-versions "$installed" ge "$2" || { echo "$1 $installed is below $2" >&2; exit 1; }; \
+    }; \
+    for pkg in apt libapt-pkg7.0; do require_version "$pkg" 3.2.1ubuntu0.1; done; \
+    require_version libbrotli1 1.2.0-3ubuntu0.1; \
+    for pkg in libc-bin libc-gconv-modules-extra libc6 locales; do require_version "$pkg" 2.43-2ubuntu2.8; done; \
+    for pkg in login.defs passwd; do require_version "$pkg" 1:4.17.4-2ubuntu3.2; done; \
+    rm -rf /var/lib/apt/lists/*
+# End Ubuntu 26.04 security updates.
 # Security floors from the 15 October 2026 audit; allow newer distro fixes.
 RUN apt-get update && apt-get install -y xvfb libxtst6 libxi6 libxrender1 libexpat1 libxml2-16 \
     libfreetype6 libpng16-16t64 libssl3t64 openssl openssl-provider-legacy \

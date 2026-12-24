@@ -76,6 +76,16 @@ class InputPreparationTests(unittest.TestCase):
             (self.root/f'run{i}/input.mv.db').write_bytes(b'changed')
             verify_snapshot(self.output,receipt)
 
+    def test_population_selection_and_policy_errors_are_separate(self):
+        request=selection(self.request)
+        for names in ([], ['survey.csv'], ['population_initial_UK_2018.csv'],
+                      ['population_initial_UK_2018.csv','population_initial_UK_2019.csv']):
+            uploads={name:self.jar for name in ['policy.txt', *names]}
+            with self.subTest(names=names), self.assertRaisesRegex(ArtifactError, r'population_initial_UK_2019\.csv'):
+                selected_sources(self.defaults,uploads,request)
+        with self.assertRaisesRegex(ArtifactError,'UKMOD'):
+            selected_sources(self.defaults,{'population_initial_UK_2019.csv':self.jar},request)
+
     def test_selected_files_and_schedule_reject_unsupported_inputs(self):
         for name in ('input.mv.db','../evil.csv','DatabaseCountryYear.xlsx','unknown.xlsx','wrong.csv'):
             with self.subTest(name=name),self.assertRaises(ArtifactError):

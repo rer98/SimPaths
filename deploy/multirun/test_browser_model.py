@@ -59,6 +59,17 @@ class BrowserModelTests(unittest.TestCase):
         self.assertEqual((form['title'], form['subtitle']), (SITE['name'], SITE['subtitle']))
         self.assertEqual(SITE['logo'], '/static/simpaths-logo.svg')
 
+    def test_population_filename_rule_matches_the_preparation_contract(self):
+        from deploy.multirun.prepare_inputs import selected_sources
+        prep=self.model.browser_form()['preparation']
+        template=prep['population_filename']
+        self.assertEqual(template, 'population_initial_UK_{year}.csv')
+        self.assertIn(template.format(year='YEAR'), prep['help'])
+        for year in (2019,2020):
+            files={template.format(year=year):None, 'policy.txt':None}
+            selected_sources(self.model.releases['approved']['defaults'], files,
+                             dict(year=year, schedule=[['policy.txt','2015','2015','']]))
+
     def test_new_experiments_and_prepared_inputs_default_to_2026(self):
         self.assertEqual(next(f for f in self.model.browser_form()['common'] if f['id']=='end_year')['default'],2026)
         self.assertEqual(self.model.describe_dataset(self.resolved)['values']['end_year'],2026)

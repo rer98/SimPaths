@@ -26,6 +26,7 @@ from .import_quickstart import docker, UnconfirmedVerification
 from .prepared_dataset import INPUT_FORMAT, check_input_receipt
 
 ROOT = Path(__file__).resolve().parents[2]
+POPULATION_FILENAME = 'population_initial_UK_{year}.csv'
 RESERVED = {'DatabaseCountryYear.xlsx', 'EUROMODpolicySchedule.xlsx'}
 
 
@@ -70,10 +71,13 @@ def replacement_workbooks(defaults):
 def selected_sources(defaults, uploads, request):
     """Names are logical filenames; values are resolved private server paths."""
     default = replacement_workbooks(defaults)
-    required = {f"population_initial_UK_{request['year']}.csv"}
+    population = POPULATION_FILENAME.format(year=request['year'])
+    if {name for name in uploads if name.endswith('.csv')} != {population}:
+        raise ArtifactError(f"Select exactly one starting population for {request['year']}. Choose {population}.")
+    required = {population}
     required.update(r[0] for r in request['schedule'])
     if not required <= set(uploads):
-        raise ArtifactError('Selected population or policy file is missing')
+        raise ArtifactError('Select all UKMOD files used in the policy schedule.')
     if len(uploads) > 100:
         raise ArtifactError('Too many selected files')
     for name in uploads:

@@ -463,6 +463,13 @@ a temporary laptop directory is only a test location.
 
 ### Prepare uploaded or provider inputs
 
+Choose CSVs named `population_initial_UK_YEAR.csv` with a four-digit year.
+MultiRun checks every filename before uploading the selection. You can store
+several years together. For each dataset select only the CSV matching the
+population first year, for example `population_initial_UK_2019.csv` for 2019.
+The browser checks this when you click **Review preparation** and the model
+checks it again on the server.
+
 `prepare_inputs.py` reuses the existing `SimPathsUserDataStartup` and
 `SimPathsUserDataPreparation` validation inside an isolated container. It accepts
 the selected population CSV, UKMOD text files, declared parameter workbooks and

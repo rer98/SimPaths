@@ -7,6 +7,7 @@ The form exposes fixed configurations and a validated shared seed plan.
 """
 from .artifacts import ArtifactError, fingerprint
 from .configuration import normalise
+from .prepare_inputs import POPULATION_FILENAME
 from .prepared_dataset import FORMAT, INPUT_FORMAT, model_parameter_requirements
 from .queue_adapter import read_prepared
 from .schema import MODEL_FIELDS, OUTPUT_CONTRACT, SCHEMA_VERSION, SEED_PROFILE
@@ -53,7 +54,9 @@ class BrowserModel(BrowserYaml, BrowserSweep, BrowserCopy, SubmissionModel):
             collector_fields=[dict(id=k,label=COLLECTOR_LABELS[k],kind=v.kind,default=v.default,
                 locked=k in REQUIRED_OUTPUT) for k,v in COLLECTOR_FIELDS.items()],
             preparation=dict(year=2019, minimum_year=2011, maximum_year=2024,
-                help='Upload population_initial_UK_YEAR.csv for your first year and the UKMOD text files. '
+                population_filename=POPULATION_FILENAME,
+                help=f"Upload {POPULATION_FILENAME.format(year='YEAR')} with a four-digit year. "
+                     'Select only the CSV matching the population first year. Upload the UKMOD text files. '
                      'Include a policy starting in 2015 for the model’s base-price calculations. '
                      'Add each policy to the schedule below. Replacement parameter workbooks are optional.'),
             note='Configurations inherit the default input dataset, or use their own selected dataset. '

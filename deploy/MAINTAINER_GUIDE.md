@@ -26,6 +26,10 @@ Before promoting a UK model, Visualiser or integration update, run the
 on public fixtures for each affected service. Resolve missing views and
 record the review of new views with the release evidence.
 
+When adopting a new upstream model, start with the
+[country and release upgrade checklist](UPSTREAM_MODEL_UPGRADE.md).
+It includes the next UK upgrade plan and a record to complete during each port.
+
 ## Updates after the first VM deployment
 
 The first deployment is a recorded, tested starting release. Use the selected

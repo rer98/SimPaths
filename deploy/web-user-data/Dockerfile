@@ -22,11 +22,11 @@ RUN set -eu; \
     for pkg in login.defs passwd; do require_version "$pkg" 1:4.17.4-2ubuntu3.2; done; \
     rm -rf /var/lib/apt/lists/*
 # End Ubuntu 26.04 security updates.
-# Security floors from the 15 October 2026 audit; allow newer distro fixes.
+# Minimum Ubuntu versions, including the 25 December 2026 Expat update (CVE-2026-154165).
 RUN apt-get update && apt-get install -y xvfb libxtst6 libxi6 libxrender1 libexpat1 libxml2-16 \
     libfreetype6 libpng16-16t64 libssl3t64 openssl openssl-provider-legacy \
     libx11-6 libx11-data libx11-xcb1 libxpm4 \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libexpat1)" ge 2.7.4-1ubuntu0.1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libexpat1)" ge 2.7.4-1ubuntu0.6 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libxml2-16)" ge 2.15.2+dfsg-0.1ubuntu0.2 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libfreetype6)" ge 2.14.2+dfsg-1ubuntu0.2 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libpng16-16t64)" ge 1.6.57-1ubuntu0.1 \

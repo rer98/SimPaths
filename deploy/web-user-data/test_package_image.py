@@ -22,6 +22,18 @@ spec.loader.exec_module(module)
 
 class PackagingTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('dpkg'), 'needs Debian version comparison')
+    def test_expat_minimum_for_uk_user_data(self):
+        lines = Path(__file__).with_name('Dockerfile').read_text().splitlines()
+        guard, = [line.strip().removeprefix('&& ').rstrip(' \\') for line in lines
+                  if 'dpkg-query' in line and 'libexpat1' in line]
+        for revision, allowed in [('5', False), ('6', True), ('7', True)]:
+            with self.subTest(revision=revision):
+                command = 'query() { echo "$TEST_VERSION"; }\n' + guard.replace("dpkg-query", "query")
+                result = subprocess.run(['sh', '-eu', '-c', command],
+                                        env=dict(os.environ, TEST_VERSION='2.7.4-1ubuntu0.' + revision))
+                self.assertEqual(result.returncode == 0, allowed)
+
+    @unittest.skipUnless(shutil.which('dpkg'), 'needs Debian version comparison')
     def test_ubuntu_security_update_precedes_install_and_checks_each_floor(self):
         source = Path(__file__).with_name('Dockerfile').read_text()
         block = source.split('# End Ubuntu 26.04 security updates.')[0]

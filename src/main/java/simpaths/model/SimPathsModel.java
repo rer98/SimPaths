@@ -1,5 +1,7 @@
 // define package
 package simpaths.model;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.tuple.Triple;
 
 // import Java packages
 
@@ -23,9 +25,7 @@ import microsim.matching.MatchingScoreClosure;
 import org.apache.commons.collections4.keyvalue.MultiKey;
 import org.apache.commons.collections4.map.LinkedMap;
 import org.apache.commons.collections4.map.MultiKeyMap;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.time.StopWatch;
-import org.apache.commons.lang3.tuple.Triple;
 import org.apache.commons.math3.util.Pair;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -59,12 +59,37 @@ import java.util.random.RandomGenerator;
  */
 public class SimPathsModel extends AbstractSimulationManager implements EventListener {
 
+    @Transient private transient Runnable quickStartBuildValidation;
+    @Transient private transient boolean preparedDonorLookup;
+
+    public void setQuickStartBuildValidation(Runnable validation) {
+        quickStartBuildValidation = validation;
+    }
+
+    // SingleRun selects a private, already verified sample only after effective
+    // parameters are known. Never enable global population persistence for this.
+    @Transient private transient java.util.function.Supplier<String> userDataPreparation;
+    @Transient private transient String preparedSamplePath;
+    public void setUserDataPreparation(java.util.function.Supplier<String> preparation) {
+        userDataPreparation = preparation;
+    }
+
+    public void enablePreparedDonorLookup() {
+        preparedDonorLookup = true;
+    }
+
+    public boolean isIgnoreTargetsAtPopulationLoad() { return ignoreTargetsAtPopulationLoad; }
+
     public static String getPersistDatabasePath() {
         return PersistDatabasePath;
     }
 
     public static void setPersistDatabasePath(String persistDatabasePath) {
         PersistDatabasePath = persistDatabasePath;
+        if (persistDatabasePath != null) {
+            microsim.data.StorageProtection.protectDatabase("simpaths.processed-reuse",
+                java.nio.file.Path.of(persistDatabasePath), "Saved processed population for future builds");
+        } else microsim.data.StorageProtection.release("simpaths.processed-reuse");
     }
 
     public static void setPersistPopulation(boolean persistPopulation) {
@@ -89,13 +114,13 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 
     private boolean flagUpdateCountry = false;  // set to true if switch between countries
 
-    @GUIparameter(section = "Model Parameters", name = "Pop Size", description = "Simulated population size (base year)")
+    @GUIparameter(section = "Model Parameters", name = "Pop Size", description = "Simulated population size (base year)", runtimeModifiable = false)
     private Integer popSize = 50000;
 
-    @GUIparameter(section = "Model Parameters", name = "Start Year", description = "Simulation first year")
+    @GUIparameter(section = "Model Parameters", name = "Start Year", description = "Simulation first year", runtimeModifiable = false)
     private Integer startYear = 2011;
 
-    @GUIparameter(section = "Model Parameters", name = "End Year", description = "Simulation ends at year")
+    @GUIparameter(section = "Model Parameters", name = "End Year", description = "Simulation ends at year", runtimeModifiable = false)
     private Integer endYear = 2026;
 
     private Integer maxAge = 130;
@@ -116,9 +141,11 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 //
 //	private Integer maxRetireAgeFemales = 75;
 
+    // CompletedRun uses this setting to distinguish the model seed from the engine seed.
+    @GUIparameter(section = "Model Parameters", name = "Fix random seed", description = "Use the selected random seed", runtimeModifiable = false)
     private Boolean fixRandomSeed = true;
 
-    @GUIparameter(section = "Model Parameters", name = "Random Seed", description = "Seed used for reproducible simulation draws")
+    @GUIparameter(section = "Model Parameters", name = "Random Seed", description = "Seed used for reproducible simulation draws", runtimeModifiable = false)
     private Long randomSeedIfFixed = 606L;
 
     //The data comes from here: https://data.oecd.org/hha/household-savings.htm
@@ -140,12 +167,13 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 //	private boolean useSBAMMatching = false;
     private UnionMatchingMethod unionMatchingMethod = UnionMatchingMethod.ParametricNoRegion;
 
+    private boolean printSBAMMatchingMatrix = false;
     private boolean projectMortality = true;
 
-    @GUIparameter(section = "Alignments", name = "Align Population", description = "Align the population to official projections")
+    @GUIparameter(section = "Alignments", name = "Align Population", description = "Align the population to official projections", runtimeModifiable = false)
     private boolean alignPopulation = true; //TODO: routine fails to replicate results for minor variations between simulations
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which population alignment runs")
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which population alignment runs", runtimeModifiable = false)
     // The current population projection workbook runs through 2120.  Keep the
     // GUI default as a practical, user-visible year rather than a sentinel.
     private Integer POPULATION_ALIGNMENT_END_YEAR = 2120;
@@ -161,74 +189,74 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
     private record PendingParentLink(Person child, long sourceChildId, Long sourceMotherId,
                                      Long sourceFatherId, SampleEntry entry) { }
 
-    @GUIparameter(section = "Alignments", name = "Align Fertility", description = "Align fertility to projected fertility rates")
+    @GUIparameter(section = "Alignments", name = "Align Fertility", description = "Align fertility to projected fertility rates", runtimeModifiable = false)
     private boolean alignFertility = false;
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which fertility alignment runs")
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which fertility alignment runs", runtimeModifiable = false)
     private Integer FERTILITY_ALIGNMENT_END_YEAR = 2040;
     private Double lastFertilityAdjustment = null;
 
-    @GUIparameter(section = "Alignments", name = "Align In School", description = "Align the share of students aged 16–29")
+    @GUIparameter(section = "Alignments", name = "Align In School", description = "Align the share of students aged 16–29", runtimeModifiable = false)
     private boolean alignInSchool = false; //Set to true to align share of students among 16-29 age group
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which in-school alignment runs")
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which in-school alignment runs", runtimeModifiable = false)
     private Integer IN_SCHOOL_ALIGNMENT_END_YEAR = 2023;
     private Double lastInSchoolAdjustment = null;
 
-    @GUIparameter(section = "Alignments", name = "Align Cohabitation", description = "Align the share of cohabiting individuals")
+    @GUIparameter(section = "Alignments", name = "Align Cohabitation", description = "Align the share of cohabiting individuals", runtimeModifiable = false)
     private boolean alignCohabitation = true; //Set to true to align share of couples (cohabiting individuals)
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which cohabitation alignment runs")
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which cohabitation alignment runs", runtimeModifiable = false)
     private Integer PARTNERSHIP_ALIGNMENT_END_YEAR = 2023;
     private Double lastPartnershipAdjustment = null;
 
     // Set to true to align the share of retired persons among those aged Parameters.MIN_AGE_TO_RETIRE or older.
     // The search runs up to RETIREMENT_ALIGNMENT_END_YEAR and later years keep the adjustment of its last search: in a
     // run starting in that year, this is the one-year catch-up from the starting population to that year's target.
-    @GUIparameter(section = "Alignments", name = "Align Retirement", description = "Align the share of retired people aged 50 and over")
+    @GUIparameter(section = "Alignments", name = "Align Retirement", description = "Align the share of retired people aged 50 and over", runtimeModifiable = false)
     private boolean alignRetirement = false;
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which retirement alignment runs")
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which retirement alignment runs", runtimeModifiable = false)
     private Integer RETIREMENT_ALIGNMENT_END_YEAR = 2023;
     private Double lastRetirementAdjustment = null;
 
-    @GUIparameter(section = "Alignments", name = "Align Employment", description = "Align employment shares by benefit-unit type")
+    @GUIparameter(section = "Alignments", name = "Align Employment", description = "Align employment shares by benefit-unit type", runtimeModifiable = false)
     private boolean alignEmployment = false; //Set to true to align employment share
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which employment alignment runs")
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which employment alignment runs", runtimeModifiable = false)
     private Integer EMPLOYMENT_ALIGNMENT_END_YEAR = Parameters.EMPLOYMENT_ALIGNMENT_END_YEAR;
 
     // Macro-parameter values for the selected start year.  These defaults are
     // Refreshed from economic_time_series.xlsx in the constructors and when
     // Start Year changes through the GUI.
-    @GUIparameter(section = "Macro Parameters", name = "GDP", description = "GDP index at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "GDP", description = "GDP index at the simulation start year", runtimeModifiable = false)
     private Double gdp = 100.0;
 
-    @GUIparameter(section = "Macro Parameters", name = "Inflation", description = "Inflation index at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Inflation", description = "Inflation index at the simulation start year", runtimeModifiable = false)
     private Double inflation = 107.8;
 
-    @GUIparameter(section = "Macro Parameters", name = "Wage Growth", description = "Wage-growth index at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Wage Growth", description = "Wage-growth index at the simulation start year", runtimeModifiable = false)
     private Double wageGrowth = 160.03142759740257;
 
-    @GUIparameter(section = "Macro Parameters", name = "Saving Returns", description = "Real saving return at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Saving Returns", description = "Real saving return at the simulation start year", runtimeModifiable = false)
     private Double savingReturns = 0.00637147302054708;
 
-    @GUIparameter(section = "Macro Parameters", name = "Debt Cost Low", description = "Low-cost debt rate at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Debt Cost Low", description = "Low-cost debt rate at the simulation start year", runtimeModifiable = false)
     private Double debtCostLow = 0.018231447124304356;
 
-    @GUIparameter(section = "Macro Parameters", name = "Debt Cost High", description = "High-cost debt rate at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Debt Cost High", description = "High-cost debt rate at the simulation start year", runtimeModifiable = false)
     private Double debtCostHigh = 0.17796558441558474;
 
-    @GUIparameter(section = "Macro Parameters", name = "Carer Hourly Wage", description = "Carer hourly wage at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Carer Hourly Wage", description = "Carer hourly wage at the simulation start year", runtimeModifiable = false)
     private Double carerHourlyWage = 9.61038961038961;
 
-    @GUIparameter(section = "Macro Parameters", name = "Pension Returns", description = "Real pension return at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Pension Returns", description = "Real pension return at the simulation start year", runtimeModifiable = false)
     private Double pensionReturns = 0.22949545454545453;
 
-    @GUIparameter(section = "Macro Parameters", name = "Housing Returns", description = "Real housing return at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Housing Returns", description = "Real housing return at the simulation start year", runtimeModifiable = false)
     private Double housingReturns = -0.007899721706864371;
 
-    @GUIparameter(section = "Macro Parameters", name = "Mortgage Rates", description = "Real mortgage rate at the simulation start year")
+    @GUIparameter(section = "Macro Parameters", name = "Mortgage Rates", description = "Real mortgage rate at the simulation start year", runtimeModifiable = false)
     private Double mortgageRates = 0.00634471243042678;
 
     public boolean addRegressionStochasticComponent = true; //If set to true, and regression contains ResStanDev variable, will evaluate the regression score including stochastic part, and omits the stochastic component otherwise.
@@ -357,10 +385,80 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 
 //    private static String RunDatabasePath = RunDatabasePath;
     private static String RunDatabasePath;
+    // Retain starting-population resources across builds using the same database.
+    private static EntityManagerFactory startingPopulationFactory;
+    private static String startingPopulationFactoryPath;
+    private static boolean startingPopulationShutdownHookRegistered;
+
+    private static synchronized EntityManagerFactory getStartingPopulationFactory(String databasePath) {
+        if (!startingPopulationShutdownHookRegistered) {
+            Runtime.getRuntime().addShutdownHook(new Thread(
+                    SimPathsModel::closeStartingPopulationFactory, "simpaths-starting-population-shutdown"));
+            startingPopulationShutdownHookRegistered = true;
+        }
+        if (startingPopulationFactory != null &&
+                (!startingPopulationFactory.isOpen() || !databasePath.equals(startingPopulationFactoryPath))) {
+            closeStartingPopulationFactory();
+        }
+        if (startingPopulationFactory == null) {
+            var properties = new HashMap<String, String>();
+            properties.put("hibernate.connection.url", "jdbc:h2:file:" + databasePath +
+                    ";TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0;AUTO_SERVER=TRUE");
+            microsim.data.StorageProtection.protectDatabase("simpaths.startingPopulation",
+                java.nio.file.Path.of(databasePath), "Retained startingPopulation connection factory");
+            startingPopulationFactory = Persistence.createEntityManagerFactory("starting-population", properties);
+            startingPopulationFactoryPath = databasePath;
+        }
+        return startingPopulationFactory;
+    }
+
+    private static synchronized void closeStartingPopulationFactory() {
+        if (startingPopulationFactory != null && startingPopulationFactory.isOpen()) {
+            startingPopulationFactory.close();
+        }
+        microsim.data.StorageProtection.release("simpaths.startingPopulation");
+        startingPopulationFactory = null;
+        startingPopulationFactoryPath = null;
+    }
+
+    // Retain processed-population resources across builds using the same database.
+    private static EntityManagerFactory processedPopulationFactory;
+    private static String processedPopulationFactoryPath;
+    private static boolean processedPopulationShutdownHookRegistered;
+
+    private static synchronized EntityManagerFactory getProcessedPopulationFactory(String databasePath) {
+        if (!processedPopulationShutdownHookRegistered) {
+            Runtime.getRuntime().addShutdownHook(new Thread(
+                    SimPathsModel::closeProcessedPopulationFactory, "simpaths-processed-population-shutdown"));
+            processedPopulationShutdownHookRegistered = true;
+        }
+        if (processedPopulationFactory != null &&
+                (!processedPopulationFactory.isOpen() || !databasePath.equals(processedPopulationFactoryPath))) {
+            closeProcessedPopulationFactory();
+        }
+        if (processedPopulationFactory == null) {
+            var properties = new HashMap<String, String>();
+            properties.put("hibernate.connection.url", "jdbc:h2:file:" + databasePath +
+                    ";TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0;AUTO_SERVER=TRUE");
+            microsim.data.StorageProtection.protectDatabase("simpaths.processedPopulation",
+                java.nio.file.Path.of(databasePath), "Retained processedPopulation connection factory");
+            processedPopulationFactory = Persistence.createEntityManagerFactory("starting-population", properties);
+            processedPopulationFactoryPath = databasePath;
+        }
+        return processedPopulationFactory;
+    }
+
+    private static synchronized void closeProcessedPopulationFactory() {
+        if (processedPopulationFactory != null && processedPopulationFactory.isOpen()) {
+            processedPopulationFactory.close();
+        }
+        microsim.data.StorageProtection.release("simpaths.processedPopulation");
+        processedPopulationFactory = null;
+        processedPopulationFactoryPath = null;
+    }
+
     private static String PersistDatabasePath;
     private static boolean PersistPopulation = false;
-    private static EntityManagerFactory emfStartingPopulationRun = null;
-    private static EntityManagerFactory emfStartingPopulationPersist = null;
 
 
 
@@ -409,6 +507,16 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
      */
     @Override
     public void buildObjects() {
+        if (userDataPreparation != null) {
+            preparedDonorLookup = false;
+            preparedSamplePath = userDataPreparation.get();
+        }
+        if (quickStartBuildValidation != null) {
+            if (!PersistPopulation) throw new IllegalArgumentException("Quick Start requires processed-population reuse");
+            quickStartBuildValidation.run();
+        }
+
+
         // time check
         String outputPath = "./output/" + getEngine().getCurrentExperiment().runId;
         elapsedTime0 = System.currentTimeMillis();
@@ -425,6 +533,9 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         // popAlignInnov and later streams keep their seeds, which leaves results unchanged.
         SimulationEngine.getRnd().nextLong();
         popAlignInnov = new Random(SimulationEngine.getRnd().nextLong());
+
+        // The pilot checks the effective schedule on every Build, including after workbook edits.
+        if (preparedDonorLookup) Parameters.UKMODpolicyScheduleSystemYearMap.clear();
 
         // load model parameters
         Parameters.setEconomicTimeSeriesStartValues(Map.ofEntries(
@@ -477,7 +588,11 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
             taxDatabaseUpdate();
             TaxDonorDataParser.populateDonorTaxUnitTables(country, false); // Populate tax unit donor tables from person data
         }
-        populateTaxdbReferences();
+        if (preparedDonorLookup || userDataPreparation != null || quickStartBuildValidation != null) {
+            DonorLookup.initialise(java.nio.file.Path.of(RunDatabasePath), preparedDonorLookup && !flagUpdateCountry);
+        } else {
+            populateTaxdbReferences();
+        }
 
         // run pre-simulation diagnostic tests
         //TestTaxRoutine.run();
@@ -766,11 +881,18 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         yearlySchedule.addCollectionEvent(set, ee);
     }
 
+    static File resolveRunOptionsFile(String outputFolder) {
+        return new File(new File(outputFolder, "input"), "options.txt");
+    }
+
     private void saveRunParameters() {
 
-        String filePath = DatabaseUtils.databaseInputUrl;
-        filePath = filePath.substring(0, filePath.length()-5) + "options.txt";
-        try ( FileWriter fw = new FileWriter(filePath, true);
+        File optionsFile = resolveRunOptionsFile(getEngine().getCurrentExperiment().getOutputFolder());
+        File inputDirectory = optionsFile.getParentFile();
+        if (!inputDirectory.isDirectory() && !inputDirectory.mkdirs()) {
+            throw new IllegalStateException("Could not create run input directory: " + inputDirectory);
+        }
+        try ( FileWriter fw = new FileWriter(optionsFile, true);
               BufferedWriter bw = new BufferedWriter(fw);
               PrintWriter pw = new PrintWriter(bw)
         ) {
@@ -807,6 +929,8 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
             line = "fixRegressionStochasticComponent: " + fixRegressionStochasticComponent;
             pw.println(line);
             line = "commentsOn: " + commentsOn;
+            pw.println(line);
+            line = "printSBAMMatchingMatrix: " + printSBAMMatchingMatrix;
             pw.println(line);
             line = "debugCommentsOn: " + debugCommentsOn;
             pw.println(line);
@@ -1055,6 +1179,11 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
                     double timerForSim = (System.currentTimeMillis() - timerStartSim)/1000.0/60.0;
                     System.out.println("Finished simulating population in " + timerForSim + " minutes");
                     if (commentsOn) log.info("Finished simulating population in " + timerForSim + " minutes");
+                    double executionMinutes = getEngine().getExecutionTimeNanos() / 60_000_000_000.0;
+                    String executionMessage = "Simulation execution time: " + executionMinutes
+                            + " minutes (scheduled events up to this point; excluding build, waiting and pauses)";
+                    System.out.println(executionMessage);
+                    if (commentsOn) log.info(executionMessage);
                 }
                 year++;
             }
@@ -2027,8 +2156,10 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
             tmpCountInt++;
         }
 
-        //Print out adjusted frequencies
-        partnershipTypesToAdjustMap.keySet().iterator().forEachRemaining(key -> System.out.println(key + "=" + partnershipTypesToAdjustMap.get(key)));
+        // Optional diagnostics only; matching uses the same adjusted frequencies below.
+        if (printSBAMMatchingMatrix) {
+            partnershipTypesToAdjustMap.keySet().iterator().forEachRemaining(key -> System.out.println(key + "=" + partnershipTypesToAdjustMap.get(key)));
+        }
 
         /*
          * Use matching method provided with JAS-mine:
@@ -2834,7 +2965,8 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         double aggregateHouseholdsWeight = 0.;        //Aggregate Weight of simulated benefitUnits (a weighted sum of the simulated households)
 
         //TODO: Slight differences between otherwise identical simulations arise when loading "processed" vs "unprocessed" data (distinguished by the if statement below)
-        Processed processed = PersistPopulation ? getProcessed() : null;
+        Processed processed = (userDataPreparation == null ? PersistPopulation : preparedSamplePath != null)
+                ? getProcessed() : null;
         if (processed!=null) {
 
             List<Household> households = new ArrayList<>(processed.getHouseholds());
@@ -3004,7 +3136,7 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 
         // Save only newly compiled input data. The wealth module deliberately
         // reconstructs its transient state whenever population data load.
-        if (processed == null && PersistPopulation) {
+        if (processed == null && PersistPopulation && userDataPreparation == null) {
             System.out.println("Saving compiled input data for future reference");
             persistProcessed();
         }
@@ -3416,6 +3548,14 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         return wealthModule;
     }
 
+
+    public boolean isPrintSBAMMatchingMatrix() {
+        return printSBAMMatchingMatrix;
+    }
+
+    public void setPrintSBAMMatchingMatrix(boolean printSBAMMatchingMatrix) {
+        this.printSBAMMatchingMatrix = printSBAMMatchingMatrix;
+    }
 
     public UnionMatchingMethod getUnionMatchingMethod() {
         return unionMatchingMethod;
@@ -3975,14 +4115,12 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         Processed processed = null;
 
         EntityTransaction txn = null;
+        EntityManager em = null;
         try {
 
             // query database
-            var propertyMap = new HashMap<String, String>();
-            propertyMap.put("hibernate.connection.url", "jdbc:h2:file:" + getPersistDatabasePath() + ";TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0;AUTO_SERVER=TRUE");
-            if (emfStartingPopulationPersist == null)
-                emfStartingPopulationPersist = Persistence.createEntityManagerFactory("starting-population", propertyMap);
-            EntityManager em = emfStartingPopulationPersist.createEntityManager();
+            em = getProcessedPopulationFactory(preparedSamplePath == null
+                    ? getPersistDatabasePath() : preparedSamplePath).createEntityManager();
             txn = em.getTransaction();
             txn.begin();
 //            String query = "SELECT DISTINCT processed FROM Processed processed LEFT JOIN FETCH processed.households households LEFT JOIN FETCH households.benefitUnits benefitUnits LEFT JOIN FETCH benefitUnits.members members WHERE processed.startYear = " + startYear + " AND processed.popSize = " + popSize + " AND processed.country = " + country + " AND processed.noTargets = " + ignoreTargetsAtPopulationLoad + " ORDER BY households.key.id";
@@ -4017,15 +4155,16 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
                         .resetDependents();
             }
 
-            // close database connection
-            txn.commit();
-            em.close();
+            // Finish the read-only transaction without flushing loaded entities.
+            txn.rollback();
         } catch (Exception e) {
-            if (txn != null) {
+            if (txn != null && txn.isActive()) {
                 txn.rollback();
             }
             e.printStackTrace();
             throw new RuntimeException("Problem sourcing data for starting population");
+        } finally {
+            if (em != null) em.close();
         }
 
         return processed;
@@ -4036,13 +4175,10 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         List<Household> households;
 
         EntityTransaction txn = null;
+        EntityManager em = null;
         try {
 
-            var propertyMap = new HashMap<String, String>();
-            propertyMap.put("hibernate.connection.url", "jdbc:h2:file:" + RunDatabasePath + ";TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0;AUTO_SERVER=TRUE");
-            if (emfStartingPopulationRun == null)
-                emfStartingPopulationRun = Persistence.createEntityManagerFactory("starting-population", propertyMap);
-            EntityManager em = emfStartingPopulationRun.createEntityManager();
+            em = getStartingPopulationFactory(RunDatabasePath).createEntityManager();
             txn = em.getTransaction();
             txn.begin();
             String query = "SELECT households FROM Household households";
@@ -4058,14 +4194,16 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
                 }
             }
 
-            // close database connection
-            em.close();
+            // Finish the read-only transaction without flushing loaded entities.
+            txn.rollback();
         } catch (Exception e) {
-            if (txn != null) {
+            if (txn != null && txn.isActive()) {
                 txn.rollback();
             }
             e.printStackTrace();
             throw new RuntimeException("Problem sourcing data for starting population");
+        } finally {
+            if (em != null) em.close();
         }
 
         return households;
@@ -4078,13 +4216,10 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
     private void persistProcessed(Set<Household> households, Country country, int startYear, int popSize, boolean ignoreTargetsAtPopulationLoad) {
 
         EntityTransaction txn = null;
+        EntityManager em = null;
         try {
 
-            var propertyMap = new HashMap<String, String>();
-            propertyMap.put("hibernate.connection.url", "jdbc:h2:file:" + getPersistDatabasePath() + ";TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0;AUTO_SERVER=TRUE");
-            if (emfStartingPopulationPersist == null)
-                emfStartingPopulationPersist = Persistence.createEntityManagerFactory("starting-population", propertyMap);
-            EntityManager em = emfStartingPopulationPersist.createEntityManager();
+            em = getProcessedPopulationFactory(getPersistDatabasePath()).createEntityManager();
             txn = em.getTransaction();
             txn.begin();
 
@@ -4110,13 +4245,22 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
             log.info("Re-running em.persist()");
             em.persist(processed);
             txn.commit();
-            em.close();
         } catch (Exception e) {
-            if (txn != null) {
+            if (txn != null && txn.isActive()) {
                 txn.rollback();
             }
             e.printStackTrace();
             throw new RuntimeException("Problem sourcing data for starting population");
+        } finally {
+            if (em != null) em.close();
+        }
+    }
+
+    private static void closeDatabaseResources(EntityManager em, EntityManagerFactory factory) {
+        try {
+            if (em != null) em.close();
+        } finally {
+            if (factory != null) factory.close();
         }
     }
 

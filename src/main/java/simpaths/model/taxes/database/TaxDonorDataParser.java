@@ -139,21 +139,33 @@ public class TaxDonorDataParser {
     private static void createTaxDonorTables(Connection conn, Country country, int startYear) {
 
         // file for importing csv data
-        String taxDonorInputFileName = Parameters.getTaxDonorInputFileName();
-        String donorInputFileLocation = Parameters.INPUT_DIRECTORY + taxDonorInputFileName + ".csv";
+        String donorInputFileLocation = Parameters.INPUT_DIRECTORY + Parameters.getTaxDonorInputFileName() + ".csv";
+        String taxDonorInputFileName = DonorInputValidation.quoteIdentifier(Parameters.getTaxDonorInputFileName());
+        String benefitUnitColumn = DonorInputValidation.UK_HEAD_ID;
+        var requiredColumns = new LinkedHashSet<>(Arrays.asList(Parameters.DONOR_STATIC_VARIABLES));
+        requiredColumns.add(benefitUnitColumn);
+        for (var policy : Parameters.UKMODpolicyScheduleSystemYearMap.values())
+            for (String variable : Parameters.DONOR_POLICY_VARIABLES)
+                requiredColumns.add(variable + "_" + policy.getKey());
+        DonorInputValidation.validateAggregateHeader(Path.of(donorInputFileLocation), requiredColumns);
 
         // create temporary table for manipulating data
         Statement stat = null;
         try {
             stat = conn.createStatement();
-            stat.execute(
-
-                //Refresh table
-                "DROP TABLE IF EXISTS " + taxDonorInputFileName + " CASCADE;"
-
-                //Create new database table by reading in from population_country.csv file
-                + "CREATE TABLE " + taxDonorInputFileName + " AS SELECT * FROM CSVREAD('" + donorInputFileLocation + "');"
-            );
+            stat.execute("DROP TABLE IF EXISTS " + taxDonorInputFileName + " CASCADE");
+            // H2 resolves CSVREAD's columns while preparing CREATE TABLE, before parameters
+            // can be bound. Encode this filename as one SQL string literal instead.
+            stat.execute("CREATE TABLE " + taxDonorInputFileName + " AS SELECT * FROM CSVREAD('"
+                    + donorInputFileLocation.replace("'", "''") + "')");
+            var importedNames = new HashMap<String, String>();
+            try (var rows = stat.executeQuery("SELECT * FROM " + taxDonorInputFileName + " WHERE 1=0")) {
+                var metadata = rows.getMetaData();
+                for (int i = 1; i <= metadata.getColumnCount(); i++) {
+                    String name = metadata.getColumnName(i);
+                    importedNames.put(name.toUpperCase(Locale.ROOT), name);
+                }
+            }
 
             //---------------------------------------------------------------------------
             //	DonorPerson table
@@ -167,7 +179,7 @@ public class TaxDonorDataParser {
             stat.execute(
 
                 "DROP TABLE IF EXISTS " + personTableName + " CASCADE;"
-                + "CREATE TABLE " + personTableName + " AS (SELECT " + stringAppender(inputPersonStaticColumnNames) + " FROM " + taxDonorInputFileName + ");"
+                + "CREATE TABLE " + personTableName + " AS (SELECT " + DonorInputValidation.columnList(inputPersonStaticColumnNames, importedNames) + " FROM " + taxDonorInputFileName + ");"
 
                 //Add id column
                 + "ALTER TABLE " + personTableName + " ALTER COLUMN idperson RENAME TO ID;"
@@ -179,7 +191,7 @@ public class TaxDonorDataParser {
                 // map data from old column and drop old column
 
                 //adjust name for tax unit identifier
-                + "ALTER TABLE " + personTableName + " ALTER COLUMN tu_bu_uk_HeadID RENAME TO tuid;"
+                + "ALTER TABLE " + personTableName + " ALTER COLUMN " + DonorInputValidation.quoteExactIdentifier(importedNames.get(benefitUnitColumn.toUpperCase(Locale.ROOT))) + " RENAME TO tuid;"
                 + "ALTER TABLE " + personTableName + " ALTER COLUMN tuid BIGINT;"
 
                 //Age
@@ -324,7 +336,7 @@ public class TaxDonorDataParser {
 
                 stat.execute(
                     "INSERT INTO " + personPolicyTableName + " (" + varList2 + ")"
-                    + " SELECT " + stringAppender(inputPersonDynamicColumnNames) + " FROM " + taxDonorInputFileName + ";"
+                    + " SELECT " + DonorInputValidation.columnList(inputPersonDynamicColumnNames, importedNames) + " FROM " + taxDonorInputFileName + ";"
                 );
                 stat.execute(
                     "UPDATE " + personPolicyTableName + " SET SYSTEM_YEAR = " + systemYear + " WHERE SYSTEM_YEAR IS NULL;"
@@ -455,6 +467,17 @@ public class TaxDonorDataParser {
 
         // prepare file and buffer to write data
         Map<Integer, String> ukmodPolicySchedule = Parameters.calculateUKMODpolicySchedule(country);
+        String benefitUnitColumn = DonorInputValidation.UK_HEAD_ID;
+        boolean firstPolicy = true;
+        try {
+            for (String policyName : ukmodPolicySchedule.values()) {
+                DonorInputValidation.validateDonorHeader(Path.of(Parameters.getUKMODOutputDirectory(), policyName + ".txt"),
+                        benefitUnitColumn, firstPolicy);
+                firstPolicy = false;
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Cannot read UKMOD donor headers", e);
+        }
         Path target = FileSystems.getDefault().getPath(Parameters.INPUT_DIRECTORY, Parameters.getTaxDonorInputFileName() + ".csv");
         if (target.toFile().exists()) {
             target.toFile().delete();		// delete previous version of the file to allow the new one to be constructed
@@ -503,7 +526,9 @@ public class TaxDonorDataParser {
                 List<String[]> fileContentByLineSplit = new ArrayList<>(numRows);
 
                 for (String line: fileContentByLine) {
-                    String[] dataArray = line.split("\t");
+                    String[] dataArray = line.split("\t", -1);
+                    if (dataArray.length != tmpHeader.length)
+                        throw new IllegalArgumentException("UKMOD row has a different number of columns from its header: " + policyName + ".txt");
                     List<String> usedVars = new ArrayList<>();
                     for (Integer ind: indices.values()) usedVars.add(dataArray[ind]);
                     fileContentByLineSplit.add(usedVars.toArray(new String[0]));
@@ -533,7 +558,7 @@ public class TaxDonorDataParser {
                 String columnName = header[i];
                 if (policyInvariantAttributeNames.contains(columnName)) { //PB RMK: If name of variable has been misspelled for example, this will not pick it up - will proceed but produce a file with the variable missing and crash later
                     firstFilenameMapColumnNameToIndex.put(header[i], i);
-                    bufferWriter.append(columnName + delimiter);
+                    bufferWriter.append(DonorInputValidation.csvField(columnName) + delimiter);
                 }
             }
 
@@ -545,7 +570,7 @@ public class TaxDonorDataParser {
                     String columnName = header[i];
                     if (policyOutputVariables.contains(columnName)) {
                         mapColumnNameToIndex.put(columnName, i);
-                        bufferWriter.append(columnName + "_" + filename + delimiter);		//Note that the policy dependent variable names have an additional label that follows the filename of the specific UKMOD policy output file.
+                        bufferWriter.append(DonorInputValidation.csvField(columnName + "_" + filename) + delimiter);		//Note that the policy dependent variable names have an additional label that follows the filename of the specific EUROMOD policy output file.
                     }
                 }
             }
@@ -560,7 +585,7 @@ public class TaxDonorDataParser {
                         if (!columnName.equals(allFilesByName.get(filename).get(0)[column])) {
                             throw new IllegalArgumentException("ERROR - column names do not match!");
                         }
-                        bufferWriter.append(allFilesByName.get(filename).get(row)[column] + delimiter);
+                        bufferWriter.append(DonorInputValidation.csvField(allFilesByName.get(filename).get(row)[column]) + delimiter);
                     }
                 }
                 bufferWriter.append(newLine);
@@ -573,8 +598,10 @@ public class TaxDonorDataParser {
         }
         finally {
             try {
-                bufferWriter.flush();
-                bufferWriter.close();
+                if (bufferWriter != null) {
+                    bufferWriter.flush();
+                    bufferWriter.close();
+                }
             } catch (IOException e) {
                 e.printStackTrace();
             } catch (Throwable e) {
@@ -612,11 +639,14 @@ public class TaxDonorDataParser {
 
         // establish session for database link
         EntityTransaction txn = null;
+        jakarta.persistence.EntityManagerFactory factory = null;
+        EntityManager em = null;
         try {
             // access database and obtain donor pool
             var propertyMap = new HashMap<String, String>();
             propertyMap.put("hibernate.connection.url", "jdbc:h2:file:" + Parameters.getInputDirectory() + "input" + ";TRACE_LEVEL_FILE=0;TRACE_LEVEL_SYSTEM_OUT=0;AUTO_SERVER=TRUE");
-            EntityManager em = Persistence.createEntityManagerFactory("tax-database", propertyMap).createEntityManager();
+            factory = Persistence.createEntityManagerFactory("tax-database", propertyMap);
+            em = factory.createEntityManager();
             txn = em.getTransaction();
             txn.begin();
 
@@ -760,13 +790,17 @@ public class TaxDonorDataParser {
 
             // close connection
             txn.commit();
-            em.close();
         } catch (Exception e) {
-            if (txn != null) {
-                txn.rollback();
+            if (txn != null && txn.isActive()) {
+                try { txn.rollback(); } catch (RuntimeException rollback) { e.addSuppressed(rollback); }
             }
-            e.printStackTrace();
-            throw new RuntimeException("Problem populating tax unit database for imputing tax and benefit payments");
+            throw new RuntimeException("Problem populating tax unit database for imputing tax and benefit payments", e);
+        } finally {
+            try {
+                if (em != null && em.isOpen()) em.close();
+            } finally {
+                if (factory != null && factory.isOpen()) factory.close();
+            }
         }
 
         // remove message box

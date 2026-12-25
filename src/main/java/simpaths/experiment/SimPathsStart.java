@@ -4,8 +4,6 @@ package simpaths.experiment;
 // import Java packages
 import java.awt.Dimension;
 
-import org.apache.commons.beanutils.ConvertUtils;
-import org.apache.commons.beanutils.Converter;
 import org.apache.commons.cli.*;
 import org.apache.commons.cli.help.HelpFormatter;
 
@@ -36,7 +34,6 @@ import microsim.gui.shell.MicrosimShell;
 
 // import SimPaths packages
 import simpaths.model.enums.Country;
-import simpaths.model.enums.UnionMatchingMethod;
 import simpaths.data.*;
 import simpaths.model.taxes.database.TaxDonorDataParser;
 
@@ -46,7 +43,44 @@ import simpaths.model.taxes.database.TaxDonorDataParser;
  * 	CLASS FOR SINGLE SIMULATION EXECUTION
  *
  */
-public class SimPathsStart implements ExperimentBuilder {
+public class SimPathsStart implements ExperimentBuilder, microsim.web.server.WebBuildValidator, microsim.parameter.ParameterConstraints.Provider, microsim.input.InputEditingPolicy {
+
+    private static SimPathsStartupConfig webProfile;
+
+    static void configureWeb(SimPathsStartupConfig config) {
+        webProfile = config;
+        country = config.country();
+        startYear = config.startYear();
+    }
+
+    @Override
+    public String inputReadOnlyReason(String path, microsim.input.InputEditingPolicy.State state) {
+        if (webProfile == null) return null;
+        if (!webProfile.training()) return SimPathsUserDataStartup.readOnlyReason(path, state);
+        return switch (path) {
+            case "UKMOD/UKMODpolicySchedule.xlsx" ->
+                    "Read-only: this training deployment replaces this file with the supplied training schedule during Build.";
+            case "UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx" ->
+                    "Read-only: schedule edits are not supported in this training deployment because they can conflict with donor data and retained model state.";
+            default -> null;
+        };
+    }
+
+    @Override
+    public Map<String, microsim.parameter.ParameterConstraints.Rule> parameterConstraints() {
+        return webProfile == null ? Map.of() : webProfile.constraints(SimPathsQuickStart.isEnabled());
+    }
+
+    @Override
+    public void validateWebBuildParameters(Map<String, Object> parameters) {
+        if (SimPathsQuickStart.isEnabled()) {
+            SimPathsQuickStart.validateRequest(parameters);
+        } else if (webProfile != null) {
+            webProfile.validateBuildParameters(parameters);
+            if (webProfile.training()) SimPathsSetupService.requirePreparedInputs();
+            else SimPathsUserDataStartup.requireReady();
+        }
+    }
 
 	// default simulation parameters
 	private static Country country = Country.UK;
@@ -97,19 +131,7 @@ public class SimPathsStart implements ExperimentBuilder {
 
 		// start the JAS-mine simulation engine
 		System.out.println("Starting simulation...");
-        ConvertUtils.register(new Converter() {
-            @Override
-            public <T> T convert(Class<T> type, Object value) {
-                if (value == null || value.toString().isBlank()) {
-                    return type.cast(UnionMatchingMethod.ParametricNoRegion);
-                }
-                try {
-                    return type.cast(UnionMatchingMethod.valueOf(value.toString()));
-                } catch (IllegalArgumentException e) {
-                    return type.cast(UnionMatchingMethod.ParametricNoRegion);
-                }
-            }
-        }, UnionMatchingMethod.class);
+        SimPathsSetupService.registerConverters();
 		final SimulationEngine engine = SimulationEngine.getInstance();
 		MicrosimShell gui = null;
 		if (showGui) {
@@ -245,12 +267,20 @@ public class SimPathsStart implements ExperimentBuilder {
 
 		// instantiate simulation processes
 		SimPathsModel model = new SimPathsModel(country, startYear);
+        if (webProfile != null) {
+            model.setPopSize(webProfile.populationSize());
+            model.setEndYear(webProfile.endYear());
+            if (webProfile.training()) model.setFixRandomSeed(true);
+            model.setRandomSeedIfFixed(webProfile.seed());
+        }
+        SimPathsQuickStart.attach(model);
+        if (webProfile != null && !webProfile.training()) SimPathsUserDataStartup.attach(model);
 		SimPathsCollector collector = new SimPathsCollector(model);
 		SimPathsObserver observer = new SimPathsObserver(model, collector);
 
 		engine.addSimulationManager(model);
 		engine.addSimulationManager(collector);
-		if (showGui) engine.addSimulationManager(observer);
+		if (webProfile == null ? showGui : webProfile.includeObserver()) engine.addSimulationManager(observer);
 
 		model.setCollector(collector);
 	}

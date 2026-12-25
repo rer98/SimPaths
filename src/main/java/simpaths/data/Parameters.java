@@ -2150,9 +2150,6 @@ public class Parameters {
     }
 
     public static TreeMap<Integer, String> calculateUKMODpolicySchedule(Country country) {
-        //Load current values for policy description and initiation year
-        MultiKeyCoefficientMap currentUKMODpolicySchedule;
-
         if (trainingFlag) {
             File trainingSchedule = new File(UKMOD_TRAINING_DIRECTORY + UKMODpolicyScheduleFilename + ".xlsx");
             File runSchedule = new File(UKMOD_DIRECTORY + UKMODpolicyScheduleFilename + ".xlsx");
@@ -2163,7 +2160,11 @@ public class Parameters {
             }
         }
         
-        currentUKMODpolicySchedule = ExcelAssistant.loadCoefficientMap(UKMOD_DIRECTORY + UKMODpolicyScheduleFilename + ".xlsx", country.toString(), 1, 3);
+        return readUKMODpolicySchedule(country, UKMOD_DIRECTORY + UKMODpolicyScheduleFilename + ".xlsx");
+    }
+
+    public static TreeMap<Integer, String> readUKMODpolicySchedule(Country country, String workbook) {
+        var currentUKMODpolicySchedule = ExcelAssistant.loadCoefficientMap(workbook, country.toString(), 1, 3);
         TreeMap<Integer, String> newUKMODpolicySchedule = new TreeMap<>();
 
         for (var k : currentUKMODpolicySchedule.keySet()) {

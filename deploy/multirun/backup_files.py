@@ -150,29 +150,72 @@ def copy_tree(source, destination, *, exclude=(), indexed=False):
     return tree, before
 
 
-def copy_selected(source, destination, keys, *, existing=False):
+def selected_batches(source,keys,through,*,directories=None):
+    """Index every source identity before copying. Finalise one SQL group at a time.
+
+    DiskMap orders canonical UUIDs by their bytes, matching PostgreSQL uuid
+    comparisons. Workspace keys never change in the archive. Non-workspace
+    files and ordinary callers retain one final all-files check.
+    """
+    from .backup_inventory import DiskMap
+    experiments=getattr(keys,'experiments',None) if through is not None else None
+    groups=()
+    if experiments is not None:
+        grouped=DiskMap()
+        groups=DiskMap()
+    other=DiskMap()
+    previous=batch=None
+    for key in keys:
+        parts=name(key).parts
+        if directories is not None:
+            for i in range(1,len(parts)):
+                directories.add('/'.join(parts[:i]))
+        target=other
+        if experiments is not None and len(parts)>1 and parts[0]=='execution':
+            if parts[1]!=previous:
+                previous=parts[1]
+                experiment=experiments.get(previous)
+                if experiment is None and previous.startswith('batch-'):
+                    raise ArtifactError('Unregistered workspace in online backup')
+                batch=None
+                if experiment is not None:
+                    groups.add(experiment)
+                    batch=grouped.below(experiment)
+            if batch is not None:
+                target=batch
+        with open_file(source,key) as stream:
+            target[key]=identity(os.fstat(stream.fileno()))
+
+    def copy(write):
+        def verified(batch):
+            for key,info in batch.items():
+                write(key,info)
+            for key,info in batch.items():
+                with open_file(source,key) as stream:
+                    if identity(os.fstat(stream.fileno()))!=tuple(info):
+                        raise ArtifactError('Selected source files changed during backup')
+        for group in groups:
+            verified(grouped.below(group))
+            through(group)
+        verified(other)
+    return copy
+
+
+def copy_selected(source, destination, keys, *, existing=False, through=None):
     """Retain selected immutable files, checking their identities again after copying."""
     from .backup_inventory import DiskMap, FileTree
     source = existing_directory(source)
-    directories, before, files = DiskMap(), DiskMap(), DiskMap()
-    for key in keys:
-        parts = name(key).parts
-        for i in range(1, len(parts)):
-            directories.add('/'.join(parts[:i]))
-        with open_file(source, key) as stream:
-            before[key] = identity(os.fstat(stream.fileno()))
+    directories, files = DiskMap(), DiskMap()
+    copy=selected_batches(source,keys,through,directories=directories)
     # A private staging tree may already contain independently copied
     # publications. Subdirectories and files are still created exclusively.
     if existing:existing_directory(destination)
     else:destination.mkdir(mode=0o700)
     for key in directories:
         (destination/key).mkdir(mode=0o700)
-    for key, info in before.items():
+    def write(key,info):
         files[key]=file_hash(source,key,destination=destination/key,expected_identity=info)
-    for key, info in before.items():
-        with open_file(source,key) as stream:
-            if identity(os.fstat(stream.fileno())) != tuple(info):
-                raise ArtifactError('Selected source files changed during backup')
+    copy(write)
     sync_tree(destination)
     return FileTree(directories, files)
 

@@ -129,6 +129,51 @@ class LiveBackupTests(unittest.TestCase):
         self.assertEqual((self.state/key).read_bytes(),(self.f.target/key).read_bytes())
         self.assertTrue((self.f.target/GATE).exists())
 
+    def test_first_experiment_can_be_removed_before_second_and_both_restore(self):
+        from jasmine_web.batch import backup_guard as guard
+        groups={str(self.f.exp):self.f.completed,str(self.f.provider_exp):self.f.provider_completed}
+        keys={group:'execution/'+lease.execution_key+'/work/output/run_1/csv/Person.csv'
+              for group,lease in groups.items()}
+        saved={key:(self.state/key).read_bytes() for key in keys.values()}
+        original=guard._OutputRelease.through
+        calls=[]
+        def copied(reader,group):
+            original(reader,group)
+            with guard.output_guard(self.state,partial=True) as through:
+                self.assertEqual(str(through),group)
+                self.assertEqual(group,sorted(groups)[len(calls)])
+                calls.append(group)
+                if len(calls)==1:
+                    (self.state/keys[group]).unlink()
+                    self.assertTrue((self.state/keys[max(groups)]).exists())
+            with self.assertRaises(guard.BackupBusy),guard.file_guard(self.state):pass
+        with patch.object(guard._OutputRelease,'through',copied):
+            self.save()
+        self.assertEqual(calls,sorted(groups))
+        self.assertTrue(self.restore()['inactive'])
+        for key,content in saved.items():
+            self.assertEqual((self.f.target/key).read_bytes(),content)
+
+    def test_late_removal_cannot_change_the_restored_raw_bytes(self):
+        from jasmine_web.batch.backup_guard import BackupBusy,file_guard,output_guard
+        from . import backup_visualiser
+        key='execution/'+self.f.completed.execution_key+'/work/output/run_1/csv/Person.csv'
+        saved=(self.state/key).read_bytes()
+        original=backup_visualiser._capture_publications
+        def during():
+            with self.assertRaises(BackupBusy),output_guard(self.state):pass
+        def after(*args,**kwargs):
+            with self.assertRaises(BackupBusy),file_guard(self.state):pass
+            with output_guard(self.state):
+                (self.state/key).unlink()
+            return original(*args,**kwargs)
+        (self.state/backup_visualiser.ROOT).mkdir(mode=0o700,exist_ok=True)
+        with patch.object(backup_visualiser,'_capture_publications',side_effect=after):
+            self.save(after_snapshot=during)
+        self.assertFalse((self.state/key).exists())
+        self.assertTrue(self.restore()['inactive'])
+        self.assertEqual((self.f.target/key).read_bytes(),saved)
+
     def test_completed_output_receipts_use_the_same_exported_snapshot(self):
         attempt=self.f.completed.attempt_id
         before=self.f.f.sql('SELECT actual_seed,output_fingerprint FROM repetitions WHERE attempt_id=%s ORDER BY ordinal',

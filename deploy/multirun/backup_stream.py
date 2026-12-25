@@ -11,7 +11,7 @@ import stat
 import tarfile
 
 from .artifacts import ArtifactError
-from .backup_files import identity, name, open_file, scan
+from .backup_files import identity, name, open_file, scan, selected_batches
 from .backup_inventory import DiskMap, FileTree, FILENAME, write
 from .releases import existing_directory
 
@@ -75,17 +75,13 @@ class Archive:
                 raise ArtifactError('Source files changed during backup')
         return value
 
-    def copy_selected(self, source, prefix, keys):
-        source=existing_directory(source); before=DiskMap()
+    def copy_selected(self, source, prefix, keys, *, through=None):
+        source=existing_directory(source)
         self.mkdir(prefix)
-        for key in keys:
-            with open_file(source,key) as incoming: before[key]=identity(os.fstat(incoming.fileno()))
-        for key,info in before.items():
+        def write(key,info):
             self.add_file(source/key,prefix+'/'+key,expected=info,source_root=source)
-        for key,info in before.items():
-            with open_file(source,key) as incoming:
-                if identity(os.fstat(incoming.fileno()))!=tuple(info):
-                    raise ArtifactError('Selected source files changed during backup')
+        copy=selected_batches(source,keys,through)
+        copy(write)
         return self.tree(prefix)
 
     def copy_tree(self, source, prefix):

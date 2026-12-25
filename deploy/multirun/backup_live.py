@@ -14,7 +14,7 @@ import shutil
 import stat
 import tempfile
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .artifacts import ArtifactError, write_attribution
 from . import backup_inventory
@@ -55,13 +55,25 @@ def finished_attempts(c, queue):
             yield row
 
 
+class SelectedFiles(backup_inventory.DiskMap):
+    """Bind workspace names to the same SQL snapshot as their file receipts."""
+    def __init__(self):
+        super().__init__()
+        self.experiments=backup_inventory.DiskMap()
+
+    def register(self, workspace, experiment):
+        if workspace in self.experiments:
+            raise ArtifactError('Repeated attempt workspace in the backup snapshot')
+        self.experiments[workspace]=str(UUID(str(experiment)))
+
+
 def selected_files(c, queue, state):
     """Choose only snapshot-referenced uploads, prepared inputs and settled output."""
     from .queue_adapter import read_prepared
     from .backup_output_receipts import verify_completed_output
     from .prepared_dataset import verify_snapshot
     from .backup import source_roots
-    keys = backup_inventory.DiskMap()
+    keys = SelectedFiles()
     uploads = rows(c,queue,"SELECT id,bytes,sha256 FROM {} WHERE state='ready'",['uploads'])
     for row in uploads:
         key='uploads/'+row['id']
@@ -84,6 +96,7 @@ def selected_files(c, queue, state):
             keys.add_all((path.relative_to(state)/key).as_posix() for key,info in walk(path) if stat.S_ISREG(info[2]))
     roots=source_roots(state,[p['location'] for p in prepared])
     for row in finished_attempts(c,queue):
+        keys.register(row['execution_key'],row['experiment_id'])
         base=state/'execution'/row['execution_key']
         pending_raw=(row['deletion_reason']=='raw_only' and row['requested_at'] is not None
                      and row['deleted_at'] is None)
@@ -161,7 +174,7 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
         raise ArtifactError('Keep backups outside service state')
     staging=Path(tempfile.mkdtemp(prefix='.backup-incomplete-',dir=parent))
     try:
-        with reserve_space(minimum_free_gib*1024**3),backup_inventory.workspace(parent),state_guard(state),file_guard(state,backup=True,wait_seconds=60),ExitStack() as stack:
+        with reserve_space(minimum_free_gib*1024**3),backup_inventory.workspace(parent),state_guard(state),file_guard(state,backup=True,wait_seconds=60) as raw_copied,ExitStack() as stack:
             if (state/GATE).exists(): raise ArtifactError('Activate or finish the inactive restoration first')
             registry=ReleaseRegistry(state)
             stack.enter_context(registry.locked())
@@ -170,6 +183,11 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
             archived_inventory(registry)
             # VM removals/proxy mutations use a separate shared PostgreSQL fence.
             vm_schemas=discover(queue)
+            from .backup_visualiser import summary_guard, capture_summaries
+            # Lock before the database snapshot. An upgrade from raw-only
+            # deletion can withdraw protected summaries at any later point.
+            summary_locks=stack.enter_context(ExitStack())
+            summaries=summary_locks.enter_context(summary_guard(state))
             vm_guards=stack.enter_context(ExitStack())
             for schema in vm_schemas: vm_guards.enter_context(schema_guard(queue.dsn,schema,backup=True))
             with online_database(queue) as (c,snapshot):
@@ -197,9 +215,7 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                 captured=c.execute('SELECT transaction_timestamp() AS time').fetchone()['time'].isoformat()
                 active=rows(c,queue,"SELECT id::text AS id FROM {} WHERE phase<>'finished' ORDER BY id",['attempts'])
                 receiving=rows(c,queue,"SELECT id FROM {} WHERE state='receiving' ORDER BY id",['uploads'])
-                database=table_inventory(c,queue)
-                vm={schema:dict(database=table_inventory(c,SimpleNamespace(schema=schema))) for schema in vm_schemas}
-                if after_snapshot: after_snapshot()
+                vm={schema:{} for schema in vm_schemas}
                 # Capture the SingleRun registry/closed exports against this SQL
                 # snapshot first. Its controls need protection only while those
                 # files are read, not during the later bulk MultiRun capture.
@@ -211,6 +227,15 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                     vm[schema].update((single_capture or capture)(c,queue.dsn,schema,single_state,state,**options))
                     images.update(vm[schema]['images'])
                 vm_guards.close()
+                # Do not keep SingleRun controls fenced while reading summaries.
+                # Release the cache before any bulk file or publication walks.
+                finish_visualiser=capture_summaries(state,staging,c,queue,summaries,stream=stream)
+                summary_locks.close()
+                # These hashes only require the retained SQL snapshot.
+                database=table_inventory(c,queue)
+                for schema in vm_schemas:
+                    vm[schema]['database']=table_inventory(c,SimpleNamespace(schema=schema))
+                if after_snapshot: after_snapshot()
                 keys,roots=selected_files(c,queue,state)
                 if any(destination.is_relative_to(Path(p['source'])) or Path(p['source']).is_relative_to(destination) for p in roots):
                     raise ArtifactError('Keep backups outside prepared input storage')
@@ -231,8 +256,9 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                 if not has_space(parent,estimate):
                     raise ArtifactError('Insufficient free space for the complete online backup')
                 tools.dump(staging/'database.dump',schema=[queue.schema,*vm_schemas],snapshot=snapshot)
+                through=getattr(raw_copied,'through',None)
                 if stream is None:
-                    copy_selected(state,staging/'state',keys)
+                    copy_selected(state,staging/'state',keys,through=through)
                     for entry in single_state.iterdir():os.rename(entry,staging/'state'/entry.name)
                     single_state.rmdir()
                 else:
@@ -241,9 +267,13 @@ def _capture(queue, state, destination, tools, *, after_snapshot=None, single_ca
                         # a second read of a potentially newer live file.
                         file_hash(state,'training-imports.json',destination=staging/'state/training-imports.json')
                         del keys['training-imports.json']
-                    stream.copy_selected(state,'state',keys)
-                from .backup_visualiser import capture as capture_visualiser,inventory as visualiser_inventory
-                visualiser=capture_visualiser(state,staging/'state',c,queue,stream=stream)
+                    stream.copy_selected(state,'state',keys,through=through)
+                # Both paths have finished reading the selected live workspaces.
+                # All subsequent reads use staged copies or other protected trees.
+                if raw_copied is not None:
+                    raw_copied()
+                from .backup_visualiser import inventory as visualiser_inventory
+                visualiser=finish_visualiser()
                 for key in ('uploads','artifacts','execution'):
                     (staging/'state'/key).mkdir(mode=0o700,exist_ok=True)
                     if stream is not None: stream.mkdir('state/'+key)

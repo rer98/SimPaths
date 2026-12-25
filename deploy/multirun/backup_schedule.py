@@ -543,7 +543,7 @@ def failure_diagnostic(error,stage):
              'OSError','FileNotFoundError','PermissionError','TimeoutExpired','JSONDecodeError',
              'CalledProcessError','OperationalError','DatabaseError'}
     modules={'backup_schedule.py','backup_live.py','backup_files.py','backup_transport.py',
-             'backup_inventory.py','backup_stream.py','backup_visualiser.py','backup_single.py','backup_postgres.py',
+             'backup_inventory.py','backup_stream.py','backup_visualiser.py','backup_summary_retention.py','backup_single.py','backup_postgres.py',
              'queue_adapter.py','backup_output_receipts.py','csv_validation.py','releases.py',
              'artifacts.py','backup_guard.py'}
     sites=[]

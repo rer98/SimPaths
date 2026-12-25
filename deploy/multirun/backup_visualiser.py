@@ -341,11 +341,89 @@ def _capture_publications(root,destination,c,queue,stream,result,maintenance):
                 held_us=held//1000, longest_us=longest//1000, wait_us=waited//1000, outcome=outcome)
 
 
-def capture(state,destination,c=None,queue=None,*,stream=None):
+@contextmanager
+def summary_guard(state, start_phase=lambda phase: None):
+    """Pin the summary generation before exporting the online SQL snapshot."""
+    from .releases import existing_directory
     root=Path(state)/ROOT
-    result=dict(format=FORMAT,publications=0,summaries=0,evictions=0,experiment_views=0)
+    summaries=root/'summaries'
+    if root.is_symlink() or summaries.is_symlink():
+        raise ArtifactError('Linked Visualiser summary storage')
+    if not summaries.exists():
+        yield None
+        return
+    existing_directory(summaries)
+    start_phase('wait_for_summary_lock')
+    from jasmine_web.batch.backup_guard import SUMMARY
+    from jasmine_web.batch.downloads import lock
+    with capture_lock(summaries/'.cache.lock'), ExitStack() as message:
+        # A concurrent Storage status read must never add a lock wait or
+        # abort capture. The cache lock alone protects the snapshot.
+        try:
+            message.enter_context(lock(summaries/SUMMARY))
+        except BlockingIOError:
+            pass
+        yield summaries
+
+
+def _summary_keys(state,summaries,c,queue,keys,start_phase):
+    root=Path(state)/ROOT
+    count=0
+    if summaries is not None:
+        start_phase('check_summaries')
+        for path in sorted(summaries.iterdir()):
+            if not HEX.fullmatch(path.name):continue
+            selected,identity=summary(root,path.name)
+            attempt=identity.get('execution',{}).get('attempt')
+            if known_source(c,queue,identity.get('owner'),attempt):
+                keys.add_all(selected);count+=1
+        for name in ('.summary-holds.json','.cache-usage.json'):
+            if (summaries/name).exists():
+                read_metadata(summaries/name);keys.add('summaries/'+name)
+    elif (root/'summaries').exists() or (root/'summaries').is_symlink():
+        # The cache appeared between taking the guard and exporting SQL.
+        # Never read a new generation without its lock.
+        from jasmine_web.batch.backup_guard import VisualiserBackupBusy
+        raise VisualiserBackupBusy('Summary cache appeared during snapshot')
+    if c is not None:
+        from .backup_summary_retention import verify as verify_retention
+        start_phase('verify_retention')
+        checked=verify_retention(c,queue,state)
+        if summaries is None and checked['sources']:
+            raise ArtifactError('Promised summaries were not pinned at snapshot')
+    return count
+
+
+def capture_summaries(state,staging,c,queue,summaries,*,stream):
+    """Caller holds summary_guard from before SQL export until these copies finish."""
+    keys=DiskMap()
+    count=_summary_keys(state,summaries,c,queue,keys,lambda phase: None)
+    saved=None
+    if summaries is not None:
+        if stream is None:
+            saved=staging/'summary-snapshot'
+            copy_selected(Path(state)/ROOT,saved,keys)
+        else:
+            stream.copy_selected(Path(state)/ROOT,'state/'+ROOT,keys)
+
+    # Bind the early files and count to this SQL connection and archive.
+    # A caller cannot skip verification by passing a count to capture().
+    def finish():
+        if summaries is not None and not (Path(state)/ROOT).is_dir():
+            raise ArtifactError('Visualiser root disappeared after snapshot')
+        return _capture(state,staging/'state',c,queue,stream,count,saved)
+    return finish
+
+
+def capture(state,destination,c=None,queue=None,*,stream=None):
+    return _capture(state,destination,c,queue,stream,None,None)
+
+
+def _capture(state,destination,c,queue,stream,snapshot_count,saved):
+    root=Path(state)/ROOT
+    result=dict(format=FORMAT,publications=0,summaries=snapshot_count or 0,evictions=0,experiment_views=0)
     if not root.exists():
-        if c is not None:
+        if c is not None and snapshot_count is None:
             from .backup_summary_retention import verify as verify_retention
             verify_retention(c,queue,state)
         return result
@@ -353,7 +431,12 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
     destination=Path(destination)/ROOT
     destination.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     with workspace(destination.parent), ExitStack() as guards:
-        if stream is None:destination.mkdir(mode=0o700)
+        if stream is None:
+            destination.mkdir(mode=0o700)
+            if saved is not None:
+                if (saved/'summaries').exists():
+                    os.rename(saved/'summaries',destination/'summaries')
+                saved.rmdir()
         maintenance=_MaintenanceWait(root)
         _capture_publications(root,destination,c,queue,stream,result,maintenance)
         keys=DiskMap()
@@ -373,31 +456,15 @@ def capture(state,destination,c=None,queue=None,*,stream=None):
                         sql.Identifier(queue.schema,'experiments')),
                         (queue.pool_id,value['experiment'],value['owner'])).fetchone():continue
                 keys.add(DIRECTORY+'/'+path.name);result['experiment_views']+=1
-        summaries=root/'summaries'
-        if summaries.exists():
-            if summaries.is_symlink():raise ArtifactError('Linked summary storage')
-            start_phase('wait_for_summary_lock')
-            guards.enter_context(capture_lock(summaries/'.cache.lock'))
-            start_phase('check_summaries')
-            for path in sorted(summaries.iterdir()):
-                if not HEX.fullmatch(path.name):continue
-                selected,identity=summary(root,path.name)
-                attempt=identity.get('execution',{}).get('attempt')
-                if known_source(c,queue,identity.get('owner'),attempt):
-                    keys.add_all(selected);result['summaries']+=1
-            for name in ('.summary-holds.json','.cache-usage.json'):
-                if (summaries/name).exists():
-                    read_metadata(summaries/name);keys.add('summaries/'+name)
-        if c is not None:
-            from .backup_summary_retention import verify as verify_retention
-            start_phase('verify_retention')
-            verify_retention(c,queue,state)
+        if snapshot_count is None:
+            summaries=guards.enter_context(summary_guard(state,start_phase))
+            result['summaries']=_summary_keys(state,summaries,c,queue,keys,start_phase)
         start_phase('copy_files' if stream is None else 'stream_files')
         if stream is None:
             copy_selected(root,destination,keys,existing=True)
         else:
             # Publications were already streamed under their individual locks.
-            # Keep maintenance and summary locks through the remaining reads.
+            # Keep the remaining metadata pinned through streaming.
             stream.copy_selected(root,'state/'+ROOT,keys)
         start_phase('release_locks')
     if stream is None:verify(Path(destination).parents[1],result)

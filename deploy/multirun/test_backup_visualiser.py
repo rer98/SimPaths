@@ -46,7 +46,7 @@ class LiveRawOnlySelectionTests(unittest.TestCase):
         (self.base/'work/output/run_1/input').mkdir(mode=0o700)
         (self.base/'work/output/run_1/input/options.txt').write_text('fictional options')
         atomic_json(self.base/'identity.json',dict(fictional=True))
-        self.attempt=dict(id='attempt',execution_key='batch-fictional',outcome='success',specification={},
+        self.attempt=dict(id='attempt',experiment_id='12345678-0000-4000-8000-000000000001',execution_key='batch-fictional',outcome='success',specification={},
                           requested_at=1,deleted_at=None,deletion_reason='raw_only',retention_state='deleting')
         self.expected=self.catalogue(None,None)
 

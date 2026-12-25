@@ -99,10 +99,18 @@ sections are hashed and streamed. Other jobs can proceed during those reads.
 A composite is included only after its components have been copied and its
 receipt has been checked again under lock.
 
-The final maintenance window covers preferences, budget and summaries. With
-the summary cache locked, the backup indexes admitted holds once by exact seed
-and attempt. It checks the full source deadline and live coverage before and
-after hashing. Inactive recovery repeats these checks with a fresh index.
+Online capture locks the summary cache before the database snapshot. Once
+the SingleRun files have been captured and their controls released, it checks
+the admitted holds by seed and attempt and copies the summaries and holds
+together. It releases the cache before hashing database tables or walking the
+publication inventory. A deletion requested during this first phase can wait
+for the cache. A later deletion can retire the live copies while the backup
+continues. An earlier recovery point can therefore retain data deleted after
+its snapshot. The final maintenance window covers preferences and budget.
+
+The backup checks the full source deadline and live coverage before and after
+hashing. Inactive recovery repeats these checks with a fresh index. A missing
+or damaged promised summary still prevents a successful backup.
 Publication count affects capture time and storage without requiring an open
 descriptor per publication. See
 [Visualiser retention and recovery](VISUALISER_RETENTION.md). Regenerable download
@@ -246,8 +254,27 @@ instead of `--config`, adding `--online`. Keep the source launcher and PostgreSQ
 running. Capture retains immutable files against deletion, locks release updates,
 and exports a repeatable-read database snapshot. Native `pg_dump --snapshot` uses
 that exact snapshot. Ordinary queue transactions, uploads/new publication, model
-execution, chart/status reads and existing downloads continue. Housekeeping defers
-physical deletion; an explicit deletion request receives a retryable conflict.
+execution, chart/status reads and existing downloads continue. The service can accept results deletion during capture. A raw-only request
+requires proof that the summaries can replace the raw files. If backup temporarily
+prevents that check, retry the request. An accepted request needs no resubmission.
+
+During online capture the reader first selects and validates the files and
+records their identities. It copies the selected workspaces in experiment UUID
+order using a private disk index. No live path changes. The reader rechecks
+each group's identities before releasing that group for stopped-attempt raw
+cleanup. A later extension is a separate experiment in SQL. Storage reports a
+wait on the displayed group while any requested attempt remains protected.
+A group near the end can still wait through most of the workspace copy.
+
+An exclusive progress signal and the shared raw-file fence bind the last
+completed UUID to this capture. The worker filters by the job's database
+experiment ID and retains the fence through deletion and acknowledgement.
+Missing or unreadable progress defers early cleanup. If progress is unavailable,
+the reader can still release all workspaces after the full selected copy.
+The general file lock protects uploads, other destructive operations and updates.
+The next reader must wait for any raw cleanup still in progress before taking its
+snapshot. Use the matching reader and workers together. Never edit a recovery
+point to reflect a later deletion. An older archive may still contain the data.
 
 Shared SingleRun capture temporarily fences Java mutations and container removal
 with a separate nonblocking PostgreSQL advisory lock. Start/Pause/Reset/uploads
@@ -286,7 +313,7 @@ command or resuming pre-update work. Space checks retain `minimum_free_gib`
 (default 1 GiB), including the encrypted-output pump; this is a safety floor, not
 a disk quota or shared reservation. Size volumes from measured peaks.
 
-Capture retains source/deletion fences and its matching exported SQL snapshot
+Capture retains the general file fence and its matching exported SQL snapshot
 through compression. Running scientific engines and ordinary SQL writers continue;
 deletion/reconfiguration and some SingleRun controls may need to retry. A long
 exported snapshot can delay PostgreSQL vacuum reclamation. Network transfer happens

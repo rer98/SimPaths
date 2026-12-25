@@ -46,6 +46,65 @@ class StreamArchiveTests(unittest.TestCase):
                 archive=Archive(tar); action(archive)
         return output.getvalue(),archive
 
+    def test_interleaved_workspaces_release_as_one_verified_group_in_both_modes(self):
+        from uuid import UUID
+        from jasmine_web.batch.backup_guard import file_guard,output_guard
+        for streaming in (False,True):
+            keys=backup_live.SelectedFiles()
+            expected={}
+            for workspace,number in [('batch-a',1),('batch-b',2),('batch-c',1)]:
+                keys.register(workspace,UUID(int=number))
+                key='execution/'+workspace+'/file.csv'
+                keys.add(key)
+                path=self.source/key
+                path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                path.parent.parent.chmod(0o700)
+                expected[key]=key.encode()
+                path.write_bytes(expected[key])
+            copied=[]
+            with file_guard(self.source,backup=True) as release:
+                def ready(group):
+                    release.through(group)
+                    with output_guard(self.source,partial=True) as through:
+                        copied.append(through.int)
+                        if through.int==1:
+                            for k in ('batch-a','batch-c'):
+                                (self.source/'execution'/k/'file.csv').unlink()
+                            self.assertTrue((self.source/'execution/batch-b/file.csv').exists())
+                if streaming:
+                    data,_=self.write(lambda out:out.copy_selected(self.source,'state',keys,through=ready))
+                    with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+                        for key,value in expected.items():
+                            self.assertEqual(archive.extractfile('backup/state/'+key).read(),value)
+                else:
+                    backup_files.copy_selected(self.source,self.root/'saved',keys,through=ready)
+                    for key,value in expected.items():
+                        self.assertEqual((self.root/'saved'/key).read_bytes(),value)
+                self.assertEqual(copied,[1,2])
+                release()
+
+    def test_corruption_before_group_recheck_cannot_advance_release(self):
+        from uuid import UUID
+        keys=backup_live.SelectedFiles()
+        keys.register('batch-a',UUID(int=1))
+        workspace=self.source/'execution/batch-a'
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        for leaf in ('a','b'):
+            (workspace/leaf).write_bytes(b'old')
+            keys.add('execution/batch-a/'+leaf)
+        seen=[]
+        def action(out):
+            original=out.add_file
+            def add(path,key,**kwargs):
+                result=original(path,key,**kwargs)
+                if path.name=='b':(workspace/'a').write_bytes(b'changed')
+                return result
+            out.add_file=add
+            out.copy_selected(self.source,'state',keys,through=seen.append)
+        with self.assertRaisesRegex(ArtifactError,'changed'):self.write(action)
+        self.assertEqual(seen,[])
+        with self.assertRaises(ArtifactError):keys.register('batch-a',UUID(int=2))
+
     def test_large_source_is_compressed_without_a_second_raw_tree_and_restores_exact_bytes(self):
         source=self.source/'people.csv'
         with source.open('wb') as output:
@@ -420,6 +479,14 @@ class NativeStreamRestoreTests(unittest.TestCase):
         with patch.object(backup_live,'create',side_effect=self.streamed_create):
             self.live.test_running_attempt_new_publication_and_heartbeat_continue_while_snapshot_stays_fixed()
 
+    def test_encrypted_restoration_after_first_experiment_released_during_copy(self):
+        with patch.object(backup_live,'create',side_effect=self.streamed_create):
+            self.live.test_first_experiment_can_be_removed_before_second_and_both_restore()
+
+    def test_late_removal_preserves_raw_bytes_in_the_encrypted_archive(self):
+        with patch.object(backup_live,'create',side_effect=self.streamed_create):
+            self.live.test_late_removal_cannot_change_the_restored_raw_bytes()
+
     def test_shared_singlerun_permissions_and_saved_exports_restore_from_stream(self):
         with patch.object(backup_live,'create',side_effect=self.streamed_create):
             self.live.test_shared_single_run_ownership_saved_exports_and_inactive_gate_survive_native_restore()
@@ -427,6 +494,11 @@ class NativeStreamRestoreTests(unittest.TestCase):
     def test_singlerun_controls_are_released_before_streaming_bulk_multirun_data(self):
         with patch.object(backup_live,'create',side_effect=self.streamed_create):
             self.live.test_singlerun_controls_resume_before_bulk_multirun_verification()
+
+    def test_withdrawal_after_snapshot_keeps_exact_seeds_in_encrypted_backup(self):
+        from .test_backup_summary_retention import NativeFixedSummaryRestoreTests
+        with patch.object(backup_live,'create',side_effect=self.streamed_create):
+            NativeFixedSummaryRestoreTests.roundtrip(self,online=True,withdraw=True)
 
     def test_expired_raw_data_summaries_charts_and_revocation_survive_streamed_restore(self):
         from .test_backup_visualiser import NativeVisualiserRestoreTests

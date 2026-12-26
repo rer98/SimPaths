@@ -42,8 +42,9 @@ public final class SimPathsDefaultPackage {
         Parameters.setTrainingFlag(false);
         Parameters.readUKMODpolicySchedule(Country.UK, INPUT.resolve("UKMOD/UKMODpolicySchedule.xlsx").toString());
         DonorLookup.prepare(database);
-        JSON.writeValue(STATE.toFile(), new Receipt(1, year, hash(jar), schedule, hashes(INPUT, sources.keySet()),
-                hashes(INPUT, OUTPUTS), hash(LOOKUP), null, Map.of()));
+        JSON.writeValue(STATE.toFile(), new Receipt(VERSION, year, hash(jar), schedule, hashes(INPUT, sources.keySet()),
+                hashes(INPUT, OUTPUTS), hash(LOOKUP), null, Map.of(),
+                SimPathsDonorInflation.read(INPUT.resolve(SimPathsUserDataStartup.ECONOMIC), schedule)));
     }
 
     private static void publish(Receipt base, Path home, boolean sample) throws Exception {
@@ -58,8 +59,8 @@ public final class SimPathsDefaultPackage {
         Files.createDirectory(home);
         for (String name : OUTPUTS) Files.copy(INPUT.resolve(name), home.resolve(name));
         if (sample) Files.copy(Path.of(SAMPLE), home.resolve(SAMPLE));
-        JSON.writeValue(home.resolve("receipt.json").toFile(), new Receipt(1, base.year(), base.jar(),
-                base.schedule(), base.inputs(), base.outputs(), base.lookup(), sampleHash, settings));
+        JSON.writeValue(home.resolve("receipt.json").toFile(), new Receipt(VERSION, base.year(), base.jar(),
+                base.schedule(), base.inputs(), base.outputs(), base.lookup(), sampleHash, settings, base.inflation()));
     }
 
     public static void main(String[] args) {
@@ -68,6 +69,8 @@ public final class SimPathsDefaultPackage {
                 prepare(Path.of(args[1]), Path.of(args[2]));
             } else {
                 var base = JSON.readValue(STATE.toFile(), Receipt.class);
+                if (base.version() != VERSION || base.inflation() == null)
+                    throw new IOException("Prepare the UK defaults again with the current model.");
                 switch (args[0]) {
                     case "ordinary", "save", "reload" -> SimPathsSampleCheck.run(args[0], base.year());
                     case "publish" -> {

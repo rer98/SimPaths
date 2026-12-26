@@ -10,7 +10,7 @@ import java.util.*;
 import static simpaths.experiment.SimPathsPreparedDefaults.hash;
 
 record SimPathsPreparedDonors(SimPathsPreparedPopulation population, List<List<String>> schedule,
-        Map<String,String> inputs, String csvHash, SimPathsPreparedDefaults lookup) {
+        Map<String,String> inputs, String csvHash, SimPathsPreparedDefaults lookup, Map<Integer,Double> inflation) {
     private static final String CSV = "tax_donor_population_UK.csv";
 
     private static Set<String> dependencies(List<List<String>> schedule) {
@@ -23,10 +23,11 @@ record SimPathsPreparedDonors(SimPathsPreparedPopulation population, List<List<S
             SimPathsPreparedDefaults lookup) throws IOException {
         return new SimPathsPreparedDonors(SimPathsPreparedPopulation.installed(input, year), rows,
                 SimPathsPreparedDefaults.hashes(input, dependencies(rows)), hash(input.resolve(CSV)),
-                lookup == null ? null : lookup.lookupOnly());
+                lookup == null ? null : lookup.lookupOnly(),
+                SimPathsDonorInflation.read(input.resolve(SimPathsUserDataStartup.ECONOMIC), rows));
     }
 
-    enum Reuse { NONE, SURVEY, DONORS, RECALCULATE }
+    enum Reuse { NONE, SURVEY, DONORS, BOTH, RECALCULATE }
 
     // Compare the effective inputs in the private candidate after applying all upload choices.
     Reuse stage(Path candidate, int year, List<List<String>> rows, long copyBudget) throws IOException {
@@ -36,10 +37,12 @@ record SimPathsPreparedDonors(SimPathsPreparedPopulation population, List<List<S
         boolean sameSurvey = year == population.year() && population.surveyHash().equals(
                 hash(candidate.resolve(SimPathsPreparedPopulation.survey(year))));
         boolean sameEconomics = inputs.get(economic).equals(hash(candidate.resolve(economic)));
+        for (String name : dependencies(rows))
+            if (!name.equals(economic) && !hash(candidate.resolve(name)).equals(inputs.get(name))) return Reuse.NONE;
         Reuse reuse;
-        if (!sameSurvey && sameEconomics) {
-            reuse = Reuse.DONORS;
-        } else if (sameSurvey && !sameEconomics) {
+        if (sameEconomics || SimPathsDonorInflation.matches(inflation, candidate.resolve(economic), rows)) {
+            reuse = sameSurvey ? Reuse.BOTH : Reuse.DONORS;
+        } else if (sameSurvey) {
             // The model looks policies up by system year. Avoid ambiguous lookups.
             var years = new HashSet<Integer>();
             for (var row : rows) if (!years.add(Integer.parseInt(row.get(2)))) return Reuse.NONE;
@@ -47,8 +50,6 @@ record SimPathsPreparedDonors(SimPathsPreparedPopulation population, List<List<S
         } else {
             return Reuse.NONE;
         }
-        for (String name : dependencies(rows))
-            if (!name.equals(economic) && !hash(candidate.resolve(name)).equals(inputs.get(name))) return Reuse.NONE;
         return copyVerified(candidate, copyBudget) ? reuse : Reuse.NONE;
     }
 

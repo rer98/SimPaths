@@ -83,7 +83,7 @@ class PackagingTests(unittest.TestCase):
                         'input/UKMOD/UKMODoutput/training/uk_2019_std.txt',
                         'input/FILE_DESCRIPTIONS.md', 'input/private.md',
                         'input/input.mv.db', 'input/private.csv', 'input/UKMOD/UKMODoutput/private.txt',
-                        'input/InitialPopulations/private.csv', 'input/model_parameters/economic_time_series.xlsx',
+                        'input/scenario/scenario_CPI.xlsx', 'input/InitialPopulations/private.csv', 'input/model_parameters/economic_time_series.xlsx',
                         'webserver.properties', 'license.txt', 'COPYRIGHT.md',
                         'deploy/web-user-data/Dockerfile', 'deploy/web-user-data/README.md']
             fixtures += [f'input/UKMOD/UKMODoutput/training/uk_{year}_std.txt'
@@ -109,7 +109,7 @@ class PackagingTests(unittest.TestCase):
                 module.package(repo, output)
             with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
                 for name in ('SimPathsDefaultPackage', 'SimPathsPreparedDefaults', 'SimPathsPreparedPopulation',
-                             'SimPathsPreparedDonors', 'SimPathsPreparedDonors$Reuse', 'SimPathsSampleCheck'):
+                             'SimPathsDonorInflation', 'SimPathsPreparedDonors', 'SimPathsPreparedDonors$Reuse', 'SimPathsSampleCheck'):
                     archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
             for name in ('microsim/web/server/SessionStorage.class', 'simpaths/experiment/SimPathsQuotaCheck.class'):
                 with self.assertRaisesRegex(ValueError, 'Docker quota check'):
@@ -135,7 +135,7 @@ class PackagingTests(unittest.TestCase):
             self.assertIn('chmod 0444 /app/prepared-donor-lookup.bin.gz', dockerfile)
             self.assertTrue((output/'input/InitialPopulations/training/training_population_initial_UK_2021.csv').is_file())
             for relative in ['input/input.mv.db', 'input/private.csv', 'input/UKMOD/UKMODoutput/private.txt',
-                             'input/InitialPopulations/private.csv']:
+                             'input/scenario/scenario_CPI.xlsx', 'input/InitialPopulations/private.csv']:
                 self.assertFalse((output / relative).exists())
             self.assertTrue((output / 'input/model_parameters/economic_time_series.xlsx').exists())
             self.assertEqual('fixture', (output/'input/FILE_DESCRIPTIONS.md').read_text())

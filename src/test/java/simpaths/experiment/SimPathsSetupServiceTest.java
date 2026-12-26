@@ -45,8 +45,8 @@ class SimPathsSetupServiceTest {
             parameters.when(Parameters::getInputDirectory).thenReturn(temporary.toString());
             SimPathsSetupService.prepareQuickStart(SimPathsStartupConfig.quickStart(), false);
             SimPathsSetupService.requirePreparedInputs();
-            parameters.verify(() -> Parameters.loadTimeSeriesFactorMaps(Country.UK));
-            parameters.verify(Parameters::instantiateAlignmentMaps);
+            parameters.verify(() -> Parameters.loadTimeSeriesFactorMaps(Country.UK), never());
+            parameters.verify(Parameters::instantiateAlignmentMaps, never());
         }
         assertArrayEquals(before, Files.readAllBytes(temporary.resolve("input.mv.db")));
         assertEquals("existing policy", Files.readString(policy));

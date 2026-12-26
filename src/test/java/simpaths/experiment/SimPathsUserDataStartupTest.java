@@ -342,6 +342,33 @@ class SimPathsUserDataStartupTest {
         selection.put("year","2019");selection.remove("useSuppliedWorkbooks");
         assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
     }
+    @Test void protectedInflationCannotBeOverriddenAtBuild() {
+        var current = SimPathsStartupConfig.userData(2021, List.of(List.of("a.txt","2015","2026","")));
+        double index = new simpaths.model.SimPathsModel(simpaths.model.enums.Country.UK,2021).getInflation();
+        var rule = current.constraints(false).get("inflation");
+        assertEquals(rule.minimum(),rule.maximum());
+        current.validateBuildParameters(Map.of("inflation",index,"wageGrowth",123.0));
+        current.validateBuildParameters(Map.of());
+        assertThrows(IllegalArgumentException.class, () -> current.validateBuildParameters(Map.of("inflation",index+1)));
+        var later = SimPathsStartupConfig.userData(2021, List.of(List.of("b.txt","2025","2015","")));
+        assertFalse(later.constraints(false).containsKey("inflation"));
+        later.validateBuildParameters(Map.of("inflation",index+1));
+    }
+    @Test void webFieldsFollowReleaseAndExcludeUnsupportedOptimisation() {
+        var model = new simpaths.model.SimPathsModel(simpaths.model.enums.Country.UK,2021);
+        var fields = new ArrayList<Map<String,Object>>();
+        microsim.web.server.ParameterIntrospection.extractParameters(model,fields);
+        var names = fields.stream().map(f -> f.get("name")).toList();
+        assertTrue(names.containsAll(List.of("startYear","inflation","wageGrowth","savingReturns","debtCostLow","debtCostHigh")));
+        assertFalse(model.isEnableIntertemporalOptimisations());
+        String option = "enableIntertemporalOptimisations";
+        assertFalse(names.contains(option));
+        assertTrue(microsim.web.server.ParameterIntrospection.validateBuildTypes(
+                Map.of(option,true), model.getClass()).containsKey(option));
+        assertFalse(SimPathsUserDataStartup.parameterPath("scenario/scenario_CPI.xlsx"));
+        assertNotNull(SimPathsUserDataStartup.readOnlyReason(SimPathsUserDataStartup.ECONOMIC,
+                new InputEditingPolicy.State(false,true)));
+    }
     @Test void userProfileFollowsModelDefaults() {
         var model = new simpaths.model.SimPathsModel(simpaths.model.enums.Country.UK, 2021);
         var profile = SimPathsStartupConfig.userData(2021);
@@ -369,14 +396,16 @@ class SimPathsUserDataStartupTest {
         assertTrue(Files.isDirectory(input.resolve("z")));
     }
     @Test void failedWorkerLeavesActiveInputsUntouchedAndRemovesAttempt() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(root).getUsableSpace() > (3L<<30));
+        // The worker refuses to start below its 2 GiB reserve. This tiny invalid
+        // workbook fails preflight before any database or CSV import.
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(root).getUsableSpace() > (2L<<30) + (64L<<20));
         Path input = root.resolve("input"), stage = root.resolve("stage"); Files.createDirectories(input);
         Path bad = root.resolve("economic_time_series.xlsx"); Files.writeString(bad,"not a workbook");
         Files.writeString(input.resolve("input.mv.db"),"existing database");
         Files.createDirectories(input.resolve("UKMOD"));
         Files.writeString(input.resolve("UKMOD/UKMODpolicySchedule.xlsx"),"existing schedule");
         var messages = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        assertThrows(IOException.class, () -> SimPathsUserDataPreparation.run(input,stage,Map.of("economic_time_series.xlsx",bad),
+        assertThrows(IOException.class, () -> SimPathsUserDataPreparation.run(input,stage,Map.of(SimPathsUserDataStartup.ECONOMIC,bad),
                 List.of(List.of("policy_2019.txt","2019","2019","Example")),2019,messages::add));
         assertTrue(messages.stream().anyMatch(m -> m.contains("Preparation failed while checking files")), messages.toString());
         assertEquals("existing database",Files.readString(input.resolve("input.mv.db")));

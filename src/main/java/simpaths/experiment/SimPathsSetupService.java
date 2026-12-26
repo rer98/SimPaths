@@ -29,8 +29,6 @@ public final class SimPathsSetupService {
         // Only a definitely absent database permits automatic preparation.
         if (!rebuild && !Files.notExists(input.resolve("input.mv.db"))) {
             verifyDatabase(input.resolve("input"));
-            Parameters.loadTimeSeriesFactorMaps(config.country());
-            Parameters.instantiateAlignmentMaps();
             Parameters.setTaxDonorInputFileName("tax_donor_population_" + config.country());
             System.out.println("Reusing existing UK/2021 input database after basic readiness checks");
             return;
@@ -118,11 +116,7 @@ public final class SimPathsSetupService {
 		data[0][1] = startYear;
 		XLSXfileWriter.createXLSX(Parameters.INPUT_DIRECTORY, Parameters.DatabaseCountryYearFilename, "Data", columnNames, data);
 
-		// load uprating factors
-		Parameters.loadTimeSeriesFactorMaps(country);
-		Parameters.instantiateAlignmentMaps();
-
-		// set-up database
+		// databaseSetup loads and rebases its own tax-donor index.
 		Parameters.databaseSetup(country, showGui, startYear);
     }
     public static void writePolicySchedule(Country country) {

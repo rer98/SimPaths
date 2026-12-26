@@ -2,6 +2,7 @@ package simpaths.experiment;
 
 import microsim.parameter.ParameterConstraints;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import simpaths.model.SimPathsModel;
 import simpaths.model.enums.Country;
@@ -14,16 +15,26 @@ import simpaths.model.enums.Country;
  *
  */
 public record SimPathsStartupConfig(Country country, int startYear, int endYear,
-        int populationSize, long seed, boolean includeObserver, boolean training) {
+        int populationSize, long seed, boolean includeObserver, boolean training, Double preparedInflation) {
     private static final int MAX_TRAINING_END_YEAR = 2026;
     public SimPathsStartupConfig(Country country, int startYear, int endYear,
             int populationSize, long seed, boolean includeObserver) {
         this(country, startYear, endYear, populationSize, seed, includeObserver, true);
     }
+    public SimPathsStartupConfig(Country country, int startYear, int endYear,
+            int populationSize, long seed, boolean includeObserver, boolean training) {
+        this(country, startYear, endYear, populationSize, seed, includeObserver, training, null);
+    }
     public static SimPathsStartupConfig userData(int year) {
+        return userData(year, List.of());
+    }
+    static SimPathsStartupConfig userData(int year, List<List<String>> schedule) {
+        // Build applies sidebar values after loading the workbook. Preserve the
+        // installed start-year index when the prepared donors depend on it.
         var model = new SimPathsModel(Country.UK, year);
         return new SimPathsStartupConfig(Country.UK, year, Math.max(year, model.getEndYear()),
-                model.getPopSize(), model.getRandomSeedIfFixed(), true, false);
+                model.getPopSize(), model.getRandomSeedIfFixed(), true, false,
+                !schedule.isEmpty() && year <= SimPathsDonorInflation.through(schedule) ? model.getInflation() : null);
     }
     public SimPathsStartupConfig {
         if (country != Country.UK || endYear < startYear || populationSize <= 0
@@ -43,12 +54,19 @@ public record SimPathsStartupConfig(Country country, int startYear, int endYear,
     }
 
     public Map<String, ParameterConstraints.Rule> constraints(boolean prepared) {
-        if (!training) return Map.of(
-                "country", ParameterConstraints.Rule.required("UK", "This deployment supports UK"),
-                "startYear", ParameterConstraints.Rule.integerRange(startYear, startYear, "Start year is selected during startup"),
-                "endYear", new ParameterConstraints.Rule(Integer.toString(startYear), null, null, true, "End year must not precede start year"),
-                "popSize", ParameterConstraints.Rule.integerRange(1, 50000, "This deployment supports target populations up to 50000"));
         var rules = new LinkedHashMap<String, ParameterConstraints.Rule>();
+        if (!training) {
+            rules.put("country", ParameterConstraints.Rule.required("UK", "This deployment supports UK"));
+            rules.put("startYear", ParameterConstraints.Rule.integerRange(startYear, startYear, "Start year is selected during startup"));
+            rules.put("endYear", new ParameterConstraints.Rule(Integer.toString(startYear), null, null, true, "End year must not precede start year"));
+            rules.put("popSize", ParameterConstraints.Rule.integerRange(1, 50000, "This deployment supports target populations up to 50000"));
+            if (preparedInflation != null) {
+                String index = preparedInflation.toString();
+                rules.put("inflation", new ParameterConstraints.Rule(index, index, null, false,
+                        "The starting inflation index is fixed by donor preparation. To change it, supply economic_time_series.xlsx at startup."));
+            }
+            return Map.copyOf(rules);
+        }
         rules.put("country", ParameterConstraints.Rule.required(country.toString(), "This training profile requires country=" + country));
         rules.put("startYear", ParameterConstraints.Rule.integerRange(startYear, startYear,
                 "This training profile requires startYear=" + startYear));

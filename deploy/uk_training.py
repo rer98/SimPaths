@@ -34,6 +34,8 @@ def training_files(directory):
               ECONOMIC: checked(ECONOMIC)}
     for folder in WORKBOOK_FOLDERS:
         for path in sorted((root / folder).glob("*.xlsx")):
+            if folder == "scenario" and path.name.lower() == "scenario_cpi.xlsx":
+                continue  # Obsolete in the UK 2026.12.24 release.
             if re.fullmatch(r"[A-Za-z0-9_.-]+\.xlsx", path.name):
                 key = f"{folder}/{path.name}"
                 source[key] = checked(key)

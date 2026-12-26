@@ -37,8 +37,6 @@ public final class SimPathsQuickStart {
         requireReady(false);
         Parameters.setTrainingFlag(true);
         SimPathsSetupService.registerConverters();
-        Parameters.loadTimeSeriesFactorMaps(Country.UK);
-        Parameters.instantiateAlignmentMaps();
         Parameters.setTaxDonorInputFileName("tax_donor_population_UK");
         SimPathsStart.configureWeb(selectedProfile);
         SimPathsModel.setPersistPopulation(true);

@@ -92,8 +92,6 @@ public final class SimPathsTrainingStartup implements WebStartupProvider {
         SimPathsSetupService.registerConverters();
         Parameters.setTrainingFlag(true);
         Parameters.setTaxDonorInputFileName("tax_donor_population_UK");
-        Parameters.loadTimeSeriesFactorMaps(Country.UK);
-        Parameters.instantiateAlignmentMaps();
         if (choices.getOrDefault("population", false)) {
             progress.accept("Importing starting population from supplied training files...");
             DataParser.databaseFromCSV(Country.UK, false);

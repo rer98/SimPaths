@@ -51,8 +51,8 @@ simulation and deployment of this release are pending.
   `input/model_parameters/economic_time_series.xlsx`.
 - The donor parser reads `tu_bu_uk_HeadID` directly. Searches of main Java
   sources found no references to `system_bu_names` or `scenario_CPI`.
-  The desktop setup still calls the two early loaders. Test their removal
-  in the web adaptation.
+  The desktop setup still calls the two early loaders. See the local
+  SingleRun preparation checks below for the web adaptation.
 - Review the new unemployment process, public health spending, population
   and regression updates against web controls, output coverage and baselines.
 
@@ -66,14 +66,14 @@ The following actions reflect UK model maintainer guidance received on
   review to preparation and Build. Confirm filenames and folders, including
   the transition from `EUROMODpolicySchedule.xlsx` to `UKMODpolicySchedule.xlsx`.
   Distinguish the active schedule from training examples.
-- [ ] Confirm the donor parser reads `tu_bu_uk_HeadID` directly. Then remove
+- [x] Confirm the donor parser reads `tu_bu_uk_HeadID` directly. Then remove
   `system_bu_names.xlsx` from this version's startup choices, mandatory files,
   validation, preparation fingerprints and tests. Keep `economic_time_series.xlsx`
   as the only replaceable parameter workbook required for preparation.
-- [ ] Confirm that `scenario_CPI.xlsx` has no reader. Remove obsolete entries
+- [x] Confirm that `scenario_CPI.xlsx` has no reader. Remove obsolete entries
   from this release's file lists, descriptions, examples and replacement choices.
   Preserve the source files required by retained versions.
-- [ ] Remove the early calls to `loadTimeSeriesFactorMaps()` and
+- [x] Remove the early calls to `loadTimeSeriesFactorMaps()` and
   `instantiateAlignmentMaps()` from web preparation after confirming that
   `loadTimeSeriesFactorForTaxDonor()` independently loads and rebases inflation.
   Keep the full Build parameter load. Compare independent preparations with
@@ -110,11 +110,12 @@ disabled until independently qualified.
 | --- | --- |
 | Starting population or first year | Import the required population. Reuse donor data only if all donor dependencies still match. |
 | Policy schedule or UKMOD outputs | Retain the unchanged population tables. Prepare donor data again and invalidate the old lookup. |
-| Inflation through the last selected UKMOD system year, inclusive | Recompute the affected donor tax units, matching keys and lookup. Reuse imported records only if verified against independent preparation. |
+| Inflation through the last selected UKMOD system year or 2017, whichever is later | Recompute the affected donor tax units, matching keys and lookup. Reuse imported records only if verified against independent preparation. |
 | Only later inflation, wages, saving returns or borrowing costs | Test reuse of prepared donor data. Install the new workbook and verify that Build reads the new assumptions. |
 | Regression coefficients, alignment targets or run options | Verify the next Build reads the new values and honours the model's parameter constraints. |
 
-Use the **maximum policy system year** in the selected schedule. The policy
+Use the **maximum policy system year** in the selected schedule, with a
+minimum cutoff of 2017 for UK 2026.12.24. The policy
 start year and simulation end year answer different questions. For a final
 system year of 2026, test 2026 and 2027 separately. Repeat with a shorter
 schedule. Include the base-price year and any observations needed for
@@ -461,3 +462,88 @@ the model. It makes no judgement about which setting to use for research.
 
 The packaged MultiRun JAR SHA-256 was
 `6ae439b4c006c1682b6f7bc14c3ee4eba5cc83c734aad8bdc7c55fbf62130f8e`.
+
+### Local SingleRun preparation checks, 26 December 2026
+
+The 2026.12.24 desktop startup offers a start year, population import,
+UKMOD Light, import of tax and benefit data, and policy selection.
+Online users select a population and UKMOD files independently. They
+generate any additional UKMOD outputs externally. Preparation writes
+`input/DatabaseCountryYear.xlsx` and `input/UKMOD/UKMODpolicySchedule.xlsx`.
+The latter records the filename, policy start year, system year and
+description. Keep the supplied training schedule separate.
+
+The desktop model has four general controls, twelve alignment controls
+and ten starting macroeconomic values. The web model also exposes the
+existing fixed-seed switch. The user-data profile fixes the prepared
+population year. It fixes the start-year inflation index when that year
+is within the protected interval, including on direct Build requests.
+Other starting macro values remain editable. The release defaults to
+intertemporal optimisation off. The model field is absent from the web
+controls and the Build type check rejects it. After the first Build,
+changing the survey, UKMOD inputs or whole economic workbook still
+requires a fresh session. Reset leaves these inputs locked.
+
+The UK parser uses `tu_bu_uk_HeadID` directly. Only
+`model_parameters/economic_time_series.xlsx` is replaceable at startup.
+The UK web preparation paths omit the two early loaders. The tax donor
+loader reads its own inflation index. Build retains its full parameter
+load. Leave the desktop launcher and older release profiles intact.
+
+For future ports, check the TaxDonor branch of
+`Parameters.getTimeSeriesVariable`, the rebasing year in `Parameters`
+and the matching reference year in `KeyFunction4` before reusing this
+rule. Prepared receipt version 2 records numeric inflation observations
+through the latest system year, covering at least 2015 and 2017. Keep
+the whole workbook hash as well. Require exact equality of the protected
+observations, schedule and selected UKMOD inputs for reuse across
+workbook edits. Missing coverage or gaps disable this shortcut. Reject
+malformed inflation data and ambiguous headers. Rebuild older packages
+when moving to this receipt version. Keep saved population reuse off.
+
+#### Repeating the comparison
+
+1. Use isolated directories. Prepare a fresh control with the early calls
+   and repeat without them. Compare logical rows in every table, the donor
+   CSV, the recorded country and year, donor contents and ordered matching
+   lists. Ignore only storage order of unique policies within each donor.
+2. Multiply the 2026 inflation observation by 1.05. Compare selective
+   recalculation with a fresh import using the same edited workbook.
+   Check that the prior lookup is invalidated.
+3. Starting again from the control, multiply 2027 inflation, 2021 wage
+   growth and the three 2022 rates (saving, low and high borrowing) by
+   1.05. Test both package and previous-session reuse against independent
+   preparation. Check the installed workbook bytes and read back the
+   effective model values. Compare each rate by name.
+4. Run the prepared-defaults and startup tests for shorter schedules,
+   different policy start and system years, missing coverage, invalid
+   workbooks, rollback and direct parameter overrides.
+
+The local comparison used embedded H2 with automatic server mode off,
+compiled development classes and a reduced public sample. It used the
+first 200 households of an earlier public UK 2021 survey (464 people)
+and the first 200 households in each of the 16 release UKMOD files.
+The available December survey copy contained only a header.
+
+Keep the packaged JAR as the source of persistence metadata in both arms.
+Putting the entire Maven classes directory before it changed entity discovery
+in one repeat. The two empty JAS-mine experiment tables were absent. Using
+the JAR with only the changed classes on the test classpath restored all
+26 tables. Require the same table inventory in both arms.
+
+| Trial | Observed result |
+| --- | --- |
+| Omit the early calls | All 26 tables (20,054 rows), donor CSV, country and year agreed. The lookup contained 226 donors, 3,616 policy records and 4,952 matching lists. Policy storage order varied. The ordered matching lists agreed. |
+| Change 2026 inflation | Eight matching-key rows changed in DONORTAXUNITPOLICY. The recalculation and fresh import agreed, including the 4,950 matching lists. |
+| Change later inflation and other series | Both reuse paths agreed with fresh preparation. The model read the changed wage, inflation and three annual rates. |
+
+These checks cover preparation and selected value loading. They do not
+resolve the separate questions about rate averages or optimised simulations.
+The focused checks passed 105 Java tests, 79 MultiRun tests, four image
+packaging tests, nine web rendering and startup tests and 51 JavaScript
+tests. Chromium exited before opening the fixture in the restricted local
+environment. Browser acceptance remains outstanding.
+
+Before promotion, repeat on the complete release survey in a newly built
+image. Exercise the startup page in Chromium, compare Build and Reset with
+the desktop reference, and check saved inputs, results and all exports.

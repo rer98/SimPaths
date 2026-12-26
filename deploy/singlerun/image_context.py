@@ -34,6 +34,7 @@ def package(profile, repo, output, visualiser_bundle=None):
         if profile == 'user-data' and not {
                 'simpaths/experiment/SimPathsDefaultPackage.class',
                 'simpaths/experiment/SimPathsPreparedDefaults.class',
+                'simpaths/experiment/SimPathsDonorInflation.class',
                 'simpaths/experiment/SimPathsPreparedPopulation.class',
                 'simpaths/experiment/SimPathsPreparedDonors.class',
                 'simpaths/experiment/SimPathsPreparedDonors$Reuse.class',

@@ -19,8 +19,10 @@ final class SimPathsPreparedDefaults {
     static final String SAMPLE = "sample.mv.db";
     static final List<String> OUTPUTS = List.of("input.mv.db", "DatabaseCountryYear.xlsx", "tax_donor_population_UK.csv");
     static final String SWITCH = "USE_PREPARED_SIMULATION_POPULATION";
+    static final int VERSION = 2;
     record Receipt(int version, int year, String jar, List<List<String>> schedule, Map<String,String> inputs,
-                   Map<String,String> outputs, String lookup, String verifiedSample, Map<String,String> parameters) {}
+                   Map<String,String> outputs, String lookup, String verifiedSample, Map<String,String> parameters,
+                   Map<Integer,Double> inflation) {}
 
     private final Path home;
     private final Receipt receipt;
@@ -45,7 +47,7 @@ final class SimPathsPreparedDefaults {
 
     SimPathsPreparedDonors donors() {
         return new SimPathsPreparedDonors(population(), receipt.schedule(), receipt.inputs(),
-                receipt.outputs().get("tax_donor_population_UK.csv"), lookupOnly());
+                receipt.outputs().get("tax_donor_population_UK.csv"), lookupOnly(), receipt.inflation());
     }
 
     static SimPathsPreparedDefaults find(Path home, Path jar, int year, List<List<String>> rows, boolean allowSample) {
@@ -73,7 +75,7 @@ final class SimPathsPreparedDefaults {
             Path file = home.resolve("receipt.json");
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
             var r = new ObjectMapper().readValue(file.toFile(), Receipt.class);
-            if (r.version() != 1 || r.year() < 1900 || r.year() > 2500 || r.schedule() == null || r.inputs() == null
+            if (r.version() != VERSION || r.year() < 1900 || r.year() > 2500 || r.schedule() == null || r.inputs() == null
                     || !hash(jar).equals(r.jar()) || !r.outputs().keySet().equals(Set.copyOf(OUTPUTS))) return null;
             return new SimPathsPreparedDefaults(home, r, allowSample);
         } catch (IOException | RuntimeException invalid) {
@@ -101,7 +103,11 @@ final class SimPathsPreparedDefaults {
         for (String name : names) {
             Path file = candidate.resolve(name);
             if (hash(file).equals(receipt.inputs().get(name))) continue;
-            if (required.contains(name) || !SimPathsUserDataStartup.parameterPath(name)) return false;
+            if (required.contains(name)) {
+                if (!SimPathsDonorInflation.matches(receipt.inflation(), file, receipt.schedule())) return false;
+                continue;
+            }
+            if (!SimPathsUserDataStartup.parameterPath(name)) return false;
             // The ordinary worker checks workbook limits. Keep that protection
             // when installing a replacement alongside the verified database.
             WorkbookBudget.validate(file, name);

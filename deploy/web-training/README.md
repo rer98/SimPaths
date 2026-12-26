@@ -13,7 +13,7 @@ runs the UK model as a single simulation. See the
 [SimPaths documentation](https://simpaths.org/) for the scientific methods and
 assumptions.
 
-This configuration uses supplied public **training data** for **2019**. It lets
+This configuration uses supplied public **training data** for **2021**. It lets
 you explore the startup preparation choices and build a population for your run.
 Quick Start instead loads a population that has already been constructed.
 **Training-data results are for learning and demonstration, not substantive
@@ -54,7 +54,7 @@ You can use Cancel to read this guide or inspect the simulation page first.
     preparation. Wait until **Start** becomes available.
 
 Continue also confirms that every Build will use the supplied training policy
-schedule, replacing the active `input/EUROMODpolicySchedule.xlsx`. Both schedule
+schedule, replacing the active `input/UKMOD/UKMODpolicySchedule.xlsx`. Both schedule
 files are read-only in this configuration.
 
 If preparation fails, read the message in the window and Console, correct the
@@ -65,15 +65,15 @@ choose a different dataset or repeat startup configuration after that point.
 
 ## Choose parameters and run
 
-For a short first run, set `endYear` to **2020** and leave other settings at their
+For a short first run, set `endYear` to **2022** and leave other settings at their
 defaults. After Build, use **Start** to run, **Pause** to inspect results, or
 **Step** to advance incrementally. Click the button beside **Charts** to switch between **Grid** and **Stack**.
 
 | Parameter | Meaning in this configuration |
 | --- | --- |
 | `popSize` | Requested starting population. Default: 50,000; must be positive. Larger populations need more time and resources. The actual number selected can differ from the requested number. |
-| `startYear` | Fixed at 2019. |
-| `endYear` | Last simulation year; choose 2019–2026. Default: 2026. |
+| `startYear` | Fixed at 2021. |
+| `endYear` | Last simulation year; choose 2021–2026. Default: 2026. |
 | `fixRandomSeed`, `randomSeedIfFixed` | Use a fixed seed to control random variation. Fixed seeding is on and the seed is 606 by default. |
 | `exportToCSV`, `exportToDatabase` | Choose output formats before Build. CSV export is on and database export is off by default. |
 | `persistPersons`, `persistBenefitUnits`, `persistHouseholds` | Select detailed individual, benefit-unit and household outputs. A benefit unit is the family grouping used for tax and benefit calculations. |

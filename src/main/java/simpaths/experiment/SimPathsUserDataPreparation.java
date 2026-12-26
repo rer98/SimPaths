@@ -81,7 +81,7 @@ public final class SimPathsUserDataPreparation {
                 for (var source : prepared) {
                     if (source == null) continue;
                     reuse = source.stage(candidate, year, schedule, copyBudget);
-                    if (reuse == Reuse.DONORS) reusedDonors = source;
+                    if (reuse == Reuse.DONORS || reuse == Reuse.BOTH) reusedDonors = source;
                     if (reuse != Reuse.NONE) break;
                 }
                 if (reuse == Reuse.NONE) {
@@ -102,6 +102,7 @@ public final class SimPathsUserDataPreparation {
                         .directory(attempt.toFile()).redirectErrorStream(true);
                 switch (reuse) {
                     case NONE -> { }
+                    case BOTH -> worker.command().add("reuse-both");
                     case SURVEY -> worker.command().add("donors-only");
                     case DONORS -> worker.command().addAll(List.of("population-only",
                             Integer.toString(reusedDonors.population().year())));
@@ -210,6 +211,7 @@ public final class SimPathsUserDataPreparation {
             int year = Integer.parseInt(args[0]);
             Reuse reuse;
             if (args.length == 1) reuse = Reuse.NONE;
+            else if (args.length == 2 && "reuse-both".equals(args[1])) reuse = Reuse.BOTH;
             else if (args.length == 2 && "donors-only".equals(args[1])) reuse = Reuse.SURVEY;
             else if (args.length == 3 && "population-only".equals(args[1])) reuse = Reuse.DONORS;
             else if (args.length == 2 && "recalculate-donors".equals(args[1])) reuse = Reuse.RECALCULATE;
@@ -221,10 +223,11 @@ public final class SimPathsUserDataPreparation {
             SimPathsSetupService.registerConverters();
             Parameters.setTaxDonorInputFileName("tax_donor_population_UK");
             Parameters.setPopulationInitialisationInputFileName("population_initial_UK");
-            stage = "loading parameter workbooks"; progress.println("WEB_PREP:Loading parameter workbooks");
-            Parameters.loadTimeSeriesFactorMaps(Country.UK); Parameters.instantiateAlignmentMaps();
+            stage = "checking the inflation worksheet in economic_time_series.xlsx";
+            progress.println("WEB_PREP:Checking the inflation worksheet in economic_time_series.xlsx");
+            SimPathsDonorInflation.read(Path.of("input", SimPathsUserDataStartup.ECONOMIC), List.of());
             quietOut.checkStorage(); quietErr.checkStorage();
-            if (reuse == Reuse.SURVEY || reuse == Reuse.RECALCULATE) {
+            if (reuse == Reuse.SURVEY || reuse == Reuse.RECALCULATE || reuse == Reuse.BOTH) {
                 if (!Files.isRegularFile(Path.of("input/input.mv.db"), LinkOption.NOFOLLOW_LINKS))
                     throw new IOException("Missing verified starting population");
                 progress.println("WEB_PREP:Reusing verified starting population tables.");
@@ -245,7 +248,7 @@ public final class SimPathsUserDataPreparation {
                     if (quietErr.outputSeen()) throw new IOException("Population import reported an error");
                 }
             }
-            if (reuse == Reuse.DONORS) {
+            if (reuse == Reuse.DONORS || reuse == Reuse.BOTH) {
                 progress.println("WEB_PREP:Reusing verified UKMOD donor tables and CSV.");
             } else {
                 stage = "preparing tax/benefit donor data";
@@ -253,7 +256,7 @@ public final class SimPathsUserDataPreparation {
                     progress.println("WEB_PREP:Recalculating UKMOD tax units and matching keys from verified donor records.");
                     // The skipped CSV generator normally initialises the system-year map.
                     Parameters.calculateUKMODpolicySchedule(Country.UK);
-                        } else {
+                } else {
                     progress.println("WEB_PREP:Preparing tax/benefit donor data");
                     TaxDonorDataParser.constructAggregateTaxDonorPopulationCSVfile(Country.UK, false);
                     quietOut.checkStorage(); quietErr.checkStorage();

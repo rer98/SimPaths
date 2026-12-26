@@ -16,12 +16,12 @@ assumptions.
 
 ## First run with the public examples
 
-1. Choose **Use defaults**. This fills in the public 2019 population and UKMOD
+1. Choose **Use defaults**. This fills in the public 2021 population and UKMOD
     schedule. You can still change them. Check any confirmation before discarding
     pending uploads or replacing edited workbooks.
 2. Click **Review selected actions**, check the inputs, then click **Continue**.
     When the simulation page is ready, set the run parameters. For a short
-    example, set `popSize` to **5000** and `endYear` to **2020**.
+    example, set `popSize` to **5000** and `endYear` to **2022**.
 3. Leave the annual CSV settings unchanged if you want to use the Visualiser.
     Click **Build** and then **Start** when it becomes available.
 4. Let the simulation finish. When results are ready, click **Visualiser ↗**
@@ -36,10 +36,10 @@ and follow the [input-data guide](https://simpaths.org/getting-started/data/).
 
 | Input | Required format and purpose |
 | --- | --- |
-| Starting population | A CSV named `population_initial_UK_YEAR.csv`, with `YEAR` matching the selected start year. For example, `population_initial_UK_2019.csv` must contain the person, benefit-unit and household variables expected by SimPaths for 2019. |
+| Starting population | A CSV named `population_initial_UK_YEAR.csv`, with `YEAR` matching the selected start year. For example, `population_initial_UK_2021.csv` must contain the person, benefit-unit and household variables expected by SimPaths for 2021. |
 | UKMOD output files | Compatible tab-separated `.txt` donor files containing the required tax/benefit variables. Filenames may contain letters, digits, underscores and hyphens, followed by `.txt`. Omit spaces. Each active policy-schedule row must refer to an available file. |
 | Policy schedule | A table entered in the startup window specifying when each policy applies and the UKMOD system year used for its donor output. |
-| Startup workbooks (optional) | Supply `system_bu_names.xlsx` or `economic_time_series.xlsx` if needed. Keep the original filenames, sheets and columns. |
+| Startup workbook (optional) | Supply `economic_time_series.xlsx` if needed. Keep the original filename, sheets and columns. |
 
 The starting population contains the people whose lives will be simulated.
 The donor files provide precomputed tax and benefit outcomes for similar
@@ -67,7 +67,7 @@ You can choose the population and UKMOD sources independently. To use
 your own files, follow these steps.
 
 1. Under **Starting population**, choose **Supplied training population
-    (2019)** or **Upload my own population**. The supplied population sets
+    (2021)** or **Upload my own population**. The supplied population sets
     its own start year. For your own population, enter the year matching your
     CSV (2011–2024) and choose the file under **Starting-population CSV**.
 
@@ -106,8 +106,8 @@ your own files, follow these steps.
     in 2028, set **Policy start year** to **2028** and **UKMOD system year** to
     **2026**. Keep the system year consistent with the file you supplied.
 
-5. Under **Startup workbooks**, optionally replace one or both of
-    `system_bu_names.xlsx` and `economic_time_series.xlsx`. For changes to
+5. Under **Startup workbooks**, you can replace
+    `economic_time_series.xlsx`. For changes to
     regression coefficients or alignment targets, use **Input Files** on the
     simulation page before Build. If an upload fails, check the message beside
     that file chooser. A rejected replacement leaves the previous file intact.
@@ -155,8 +155,9 @@ parts it cannot verify. You do not need to choose a preparation method.
 | --- | --- |
 | Keep the supplied defaults | The service installs a private copy of the prepared database. Build can use the prepared UKMOD donor lookup. |
 | Starting population or its year only | The service imports the survey and keeps the verified donor tables and donor CSV. |
-| Policy schedule, UKMOD files or `system_bu_names.xlsx` | The service keeps the verified survey tables and prepares the donor data again. This can still take several minutes. |
-| Only `economic_time_series.xlsx` | The service can keep the survey, donor CSV and imported records. It recalculates tax units and matching keys. Repeated UKMOD system years require fresh donor preparation. |
+| Policy schedule or UKMOD files | The service keeps the verified survey tables and prepares the donor data again. This can still take several minutes. |
+| Inflation used for donor matching | The service can keep the survey, donor CSV and imported records. It recalculates tax units and matching keys. Repeated UKMOD system years require fresh donor preparation for this change. |
+| Only later inflation or other economic series | The service installs your workbook and can keep the survey, donor tables and matching lookup. |
 | Model parameters such as wage coefficients | Edit them in **Input Files** before Build. These edits leave the prepared inputs in place. |
 
 **Build still samples the simulation population.** Reusing the survey
@@ -165,12 +166,18 @@ and your settings.
 
 ## Parameter workbooks and later input changes
 
-Startup accepts two optional workbooks. `system_bu_names.xlsx` identifies
-the benefit-unit variable in the donor data. Inflation in
-`economic_time_series.xlsx` affects donor matching. Supply any changes to
-these inputs at startup so the prepared data reflect your assumptions.
-The service generates `DatabaseCountryYear.xlsx` and creates
-`EUROMODpolicySchedule.xlsx` from the policy table.
+The only optional startup workbook is `economic_time_series.xlsx`. On its
+`inflation` sheet, use numeric years and positive index values in the
+`Year` and `Value` columns, with one row per year and no formulas.
+
+With the supplied policies, changing inflation in 2026 requires new matching
+keys. Changing only 2027 inflation leaves them valid. The cutoff follows the
+latest **UKMOD system year** in your schedule. It always covers 2015 and
+2017, the base and matching reference years. Changing wages, saving returns
+or borrowing costs alone also leaves the keys valid.
+
+Preparation records the country and population year in `DatabaseCountryYear.xlsx`
+and writes your policy table to `UKMOD/UKMODpolicySchedule.xlsx`.
 
 To vary a model parameter with the public examples, choose **Use defaults**,
 review the settings and click **Continue**. On the simulation page, use
@@ -187,7 +194,7 @@ the current folder and its subfolders as you type. The folder shown under
 each matching filename distinguishes the active inputs from training
 examples. Clear the search to return to the current folder. **Editable files
 only** limits the list to files you can change now. Use **View** to inspect read-only
-workbooks, including the active schedule in the main input folder. The schedule in the training
+workbooks, including the active schedule in the UKMOD folder. The schedule in the training
 folder is the original example.
 
 Before Build or after Reset, **Edit** opens a workbook and **Replace** accepts
@@ -209,7 +216,9 @@ and launch a new session to change those inputs.
 | Control | Meaning in this configuration |
 | --- | --- |
 | `popSize` | Requested starting population. The default is 50,000 and the allowed range is 1–50,000. The actual population selected can differ from the requested number. |
-| `startYear` | The year chosen during startup. It must match the prepared population. |
+| `startYear` | The year chosen during startup. It is fixed to match the prepared population. |
+| `inflation` | The inflation index in the starting year. It is read-only when the year falls within the donor matching period. To change it, supply the workbook at startup. |
+| Other macro parameters | Set starting values such as wage growth and saving returns. Use the startup workbook to supply a series of annual values. |
 | `endYear` | Last simulation year. It defaults to 2026 and must be at least the start year. |
 | `fixRandomSeed`, `randomSeedIfFixed` | Control random variation. Fixed seeding is on and the seed is 606 by default. |
 | `exportToCSV`, `exportToDatabase` | Choose output formats before Build. CSV export is on and database export is off by default. |

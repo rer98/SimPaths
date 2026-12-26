@@ -269,6 +269,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         return List.copyOf(result);
     }
     static boolean parameterPath(String path) {
+        if (path.equalsIgnoreCase("scenario/scenario_CPI.xlsx")) return false;
         int split = path.indexOf('/');
         return split > 0 && PARAMETER_FOLDERS.contains(path.substring(0, split))
                 && path.substring(split+1).matches("[A-Za-z0-9_.-]+\\.xlsx?");
@@ -473,13 +474,13 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         var image = interactive ? SimPathsPreparedDefaults.forModel() : null;
         var candidate = defaultsRequested(request) && image != null && image.year() == year ? image : null;
         preparedDefaults = SimPathsUserDataPreparation.run(input, workspace, files, rows, year, progress, candidate,
-                image == null ? null : image.donors(), previousInputs);
+                previousInputs, image == null ? null : image.donors());
         // MultiRun prepares independent datasets and never retains a session receipt.
         if (interactive) previousInputs = SimPathsPreparedDonors.installed(input, year, rows, preparedDefaults);
         preparedYear = year;
         approvedFiles = versions(datasetFiles());
         Parameters.setTrainingFlag(false);
-        SimPathsStart.configureWeb(SimPathsStartupConfig.userData(year));
+        SimPathsStart.configureWeb(SimPathsStartupConfig.userData(year, rows));
         ready = true;
     }
     private Map<String,Path> datasetFiles() throws IOException {

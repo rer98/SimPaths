@@ -21,7 +21,7 @@ public class KeyFunction4 implements IKeyFunction {
      * ATTRIBUTES
      */
     private final int MID_AGE = 45;
-    private final int INCOME_REF_YEAR = 2017;
+    public static final int INCOME_REF_YEAR = 2017;
     private final double LO_INCOME = 225.0;
     private final double HI_INCOME = 710.0;
 

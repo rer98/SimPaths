@@ -38,6 +38,98 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
+# Withdrawal-only, in-process and bounded. Never consumed by an access,
+# reservation, backup or publication check. The live key is a digest of the
+# entire immutable seed identity. Changed keys therefore require a fresh read.
+MAX_HINTS = 8192
+HINT_SECONDS = 60
+
+
+def _source(identity):
+    execution = identity.get('execution', {})
+    return (identity['owner'], identity['configuration'], execution.get('job'), execution.get('attempt'))
+
+
+def _projection(identity):
+    """Bound retained metadata to fields needed by SummaryHolds and CacheUsage."""
+    if not isinstance(identity, dict) or 'owner' not in identity or 'configuration' not in identity:
+        return None
+    execution = identity.get('execution', {})
+    if not isinstance(execution, dict):
+        return None
+    job, attempt = execution.get('job'), execution.get('attempt')
+    small = {key: identity[key] for key in ('owner', 'configuration', 'node', 'seed') if key in identity}
+    fields = [*small.values(), job, attempt]
+    calc = identity.get('calculation')
+    if isinstance(calc, dict) and len(calc) <= 8:
+        fields.extend(calc.keys())
+        fields.extend(calc.values())
+    else:
+        fields.append(calc)
+    if any(value is not None and type(value) not in (int, str) for value in fields):
+        return None
+    if sum(len(str(value)) for value in fields) > 1024:
+        return None
+    return dict(small, execution=dict(job=job, attempt=attempt), calculation=calc)
+
+
+def _fingerprint(path):
+    info = os.stat(path, follow_symlinks=False)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        return None
+    receipt = os.stat(path + '/receipt.json', follow_symlinks=False)
+    if (not stat.S_ISREG(receipt.st_mode) or receipt.st_uid != os.getuid()
+            or receipt.st_nlink != 1 or receipt.st_mode & 0o077):
+        return None
+    return (info.st_dev, info.st_ino, info.st_ctime_ns, receipt.st_dev, receipt.st_ino,
+            receipt.st_ctime_ns, receipt.st_size, receipt.st_mtime_ns)
+
+
+class _WithdrawalScan:
+    """One use under the cross-process cache lock. Always enumerate the live directory."""
+    def __init__(self, cache, targets):
+        self.cache = cache
+        self.targets = targets
+        self.now = time.monotonic()
+        self.old = getattr(cache, '_withdrawal_hints', {})
+        cache._withdrawal_hints = {}
+        self.next = {}
+        self.hits = self.reads = 0
+
+    def receipt(self, path):
+        key = path.name
+        directory = str(path)
+        try:
+            stamp = _fingerprint(directory)
+        except OSError:
+            stamp = None  # Consult the normal validator on any uncertainty.
+        old = self.old.get(key)
+        if (old and old[0] > self.now and old[1] == stamp
+                and old[2] == self.cache.entry_bytes and len(self.next) < MAX_HINTS):
+            _, _, _, target, name, size, receipt = old
+            if target not in self.targets:
+                try:
+                    data = os.stat(directory + '/' + name, follow_symlinks=False)
+                except OSError:
+                    pass
+                else:
+                    if (stat.S_ISREG(data.st_mode) and data.st_nlink == 1 and data.st_uid == os.getuid()
+                            and not data.st_mode & 0o077 and data.st_size == size):
+                        self.next[key] = old
+                        self.hits += 1
+                        return receipt, size + stamp[-2], stamp[-1]
+        self.reads += 1
+        receipt, total, used = self.cache._receipt(path)
+        if stamp is not None and len(self.next) < MAX_HINTS:
+            small = _projection(receipt['identity'])
+            if small is not None:
+                from_name = payload(receipt)
+                size = stored(receipt)[0]
+                self.next[key] = (self.now + HINT_SECONDS, stamp, self.cache.entry_bytes,
+                                  _source(small), from_name, size, dict(identity=small))
+        return receipt, total, used
+
+
 class SummaryCache:
     """Disk budgets cover data and receipts; locks occupy a fixed, bounded set.
 
@@ -241,7 +333,7 @@ class SummaryCache:
         else:
             shutil.rmtree(path)
 
-    def _entries(self, *, read_only=False):
+    def _entries(self, *, read_only=False, withdrawal=None):
         entries = []
         rejected = []
         for path in self.root.iterdir():
@@ -253,7 +345,7 @@ class SummaryCache:
                 self._remove(path)
             elif KEY.fullmatch(path.name):
                 try:
-                    receipt, size, used = self._receipt(path)
+                    receipt, size, used = (withdrawal.receipt(path) if withdrawal else self._receipt(path))
                     entries.append((used, path.name, size, receipt))
                 except (OSError, ValueError, KeyError, TypeError):
                     if read_only:
@@ -302,25 +394,55 @@ class SummaryCache:
             targets.add((owner,configuration,job,attempt))
         if not targets:
             return
+        started = time.perf_counter_ns()
         with self._lock('.cache.lock'):
-            entries=self._entries()
-            holds=self.holds.load()
-            for owner,configuration,job,attempt in targets:
-                holds=self.holds.invalidate(holds,owner,configuration,job=job,attempt=attempt)
-            self.holds.save(holds)
-            retained=[]
-            invalidated=[]
+            locked = time.perf_counter_ns()
+            scan = _WithdrawalScan(self, targets)
+            entries = self._entries(withdrawal=scan)
+            scanned = time.perf_counter_ns()
+            original = self.holds.load()
+            # One pass over the live ledger, including any holds recreated
+            # since a previous group. A shared baseline outside the exact
+            # (owner, configuration, job, attempt) set remains protected.
+            holds = {k:r for k,r in original.items() if not any(
+                (r['owner'], c['configuration'], c['job'], c['attempt']) in targets
+                for c in r['configurations'])}
+            self.holds.save(holds)  # Also commit expirations filtered by load().
+            planned = time.perf_counter_ns()
+            retained = []
+            invalidated = []
             for entry in entries:
-                identity=entry[3]['identity']
-                execution=identity.get('execution',{})
-                target=(identity['owner'],identity['configuration'],execution.get('job'),execution.get('attempt'))
-                if target in targets:
-                    self._remove(self.root/entry[1])
-                    invalidated.append((entry[1],identity,'invalidated'))
+                identity = entry[3]['identity']
+                if _source(identity) in targets:
+                    self._remove(self.root / entry[1])
+                    scan.next.pop(entry[1], None)
+                    invalidated.append((entry[1], identity, 'invalidated'))
                 else:
                     retained.append(entry)
-            self.usage.update(dict(invalidations=len(invalidated)),markers=invalidated)
-            self._evict(retained,holds=holds)
+            if invalidated or not scan.hits:
+                self.usage.update(dict(invalidations=len(invalidated)), markers=invalidated)
+            removed = time.perf_counter_ns()
+            # Never select an eviction victim from a hint. Under pressure,
+            # use the original full receipt check before any eviction.
+            rechecked = 0
+            if scan.hits:
+                total, count, _ = self.holds.occupancy(holds, retained)
+                if total > self.maximum_bytes or count > self.maximum_entries:
+                    fresh = self._entries()
+                    rechecked = len(fresh)
+                    self._evict(fresh, holds=holds)
+                    scan.next.clear()
+            else:
+                self._evict(retained, holds=holds)
+            self._withdrawal_hints = scan.next
+            finished = time.perf_counter_ns()
+        return dict(summary_lock_us=(locked-started)//1000,
+                    summary_scan_us=(scanned-locked)//1000,
+                    summary_holds_us=(planned-scanned)//1000,
+                    summary_remove_us=(removed-planned)//1000,
+                    summary_budget_us=(finished-removed)//1000,
+                    summary_reads=scan.reads, summary_reuses=scan.hits,
+                    summary_removed=len(invalidated), summary_rechecked=rechecked)
 
     def prune(self, *, owner=None, configuration=None, job=None, attempt=None, unless_held=False):
         """Enforce budgets, or explicitly invalidate an owner's/config's entries."""

@@ -211,16 +211,29 @@ def maintenance_guard(operation):
 @asynccontextmanager
 async def private_processors(service, stop):
     """Keep private cache and source guards until every background worker stops."""
+    ready=getattr(getattr(service,'visualiser',None),'retirement_ready',None)
     def maintain():
         while not stop.is_set():
+            started=time.monotonic()
             pending=False
+            progress=False
             try:
                 service.results.downloads.retire()
                 if hasattr(service,'visualiser'):
                     pending=bool(service.visualiser.retire())
+                    progress=getattr(service.visualiser,'retirement_progress',False) is True
             except Exception as error:
                 print('Private cache cleanup waiting: '+type(error).__name__,flush=True)
-            stop.wait(1 if pending else 30)
+            if stop.is_set():break
+            if pending:
+                # Release all cache and maintenance locks before yielding.
+                stop.wait(.25 if progress else 1)
+            elif ready is None:
+                stop.wait(30)
+            elif ready.wait(30) and not stop.is_set():
+                # Bound repeated wakeups (including replayed reviews). A full
+                # ordinary sweep can already have lasted more than a second.
+                stop.wait(max(0,1-(time.monotonic()-started)))
     def process(slot):
         while not service.visualiser.stop.is_set():
             try:
@@ -255,6 +268,7 @@ async def private_processors(service, stop):
     finally:
         async def shutdown():
             stop.set()
+            if ready is not None:ready.set()
             if processors:
                 service.visualiser.close()
             # close() now joins builders. Run it off the event loop and retain

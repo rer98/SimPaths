@@ -40,6 +40,14 @@ python3 -B deploy/acceptance/visualiser_coverage.py \
 python3 -B deploy/singlerun/test_prepare.py --views "$RUNTIME" "$RESULT"
 ```
 
+For UK 2026.12.24 add `--uk-december-2026` and set the years to 2021
+and 2022 for the short check, or 2021 and 2026 for the full desktop
+comparison. The December example with target 50,000 and seed 606 has 25
+variables and 215 views per reporting year. Its six additional distributions
+show gross private pension income by age, disability, ethnicity, gender,
+income quintile and region. Check that pension values are usable. Keep
+the original profile for earlier public fixtures.
+
 The last command uses the staged SingleRun worker as `RUNTIME`. It also checks
 that the reader can open every advertised view.
 
@@ -70,7 +78,7 @@ care and Household Type are outside the initial reference.
   results. Exit 2 means the check could not finish. Resolve either before release.
 - Exit 0 passes the automated checks. Inspect every REVIEW line before promotion.
   Extra views may be improvements. Other unused CSV columns are informational.
-- The training example has a `yPensYear` column containing only nulls. Its
+- The earlier 2019 training example has a `yPensYear` column containing only nulls. Its
   Gross private pension income views contain missing-value indicators. This
   known limitation triggers review. A missing required heading still fails.
 - The reference in `visualiser_coverage.py` describes 25 variables and 209

@@ -20,7 +20,7 @@ dashboard is installed separately. Ordinary builds omit both.
 Use clean, reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web. Build the
 matching Java 25 jars as described in [WEB_IMAGES.md](../WEB_IMAGES.md).
 Use Python 3.11 or later for packaging and the official Linux x64 Node
-22.23.1 distribution on PATH, with its LICENSE beside the bin directory.
+22.24.0 distribution on PATH, with its LICENSE beside the bin directory.
 
 Set these absolute paths before running the commands from the SimPaths root.
 
@@ -29,12 +29,27 @@ Set these absolute paths before running the commands from the SimPaths root.
 | `JASMINE_WEB` | Matching JAS-mine-web checkout |
 | `VISUALISER` | Visualiser Git checkout containing the revision below |
 | `VISUALISER_BUILD` | Approved [calculator build](../multirun/visualiser/BUILDING.md) including build.json and notices |
-| `DEPS` | Trusted dashboard npm installation from the pinned Visualiser package-lock.json, including node_modules |
+| `DEPS` | Hosted compiler directory from the SimPaths build, including package.json, package-lock.json and node_modules |
 | `BUNDLE` | New release directory outside all repositories, under an existing private directory |
 
-The dashboard uses the Visualiser application's npm lock. The calculator
-compiler has its own lock. The calculator runs inside the session without
-a MultiRun service connection.
+Use the same hosted compiler installation for the dashboard and calculator.
+The build verifies the source application's lock separately. The calculator
+runs inside the session without a MultiRun service connection.
+
+For UK 2026.12.24 the benefit unit file supplies annual private pensions in
+`yPensionAnnual` and income quintiles in `yBuQuintilesMonthC5`. The reader
+also accepts `yPensYear` and `yHhQuintilesMonthC5` from older exports.
+Test both conventions before packaging.
+
+```bash
+node deploy/singlerun/test_columns.mjs "$VISUALISER_BUILD"
+```
+
+For each upgrade, compare the chart catalogue against a full desktop run.
+Check usable values as well as chart counts. The 2021–26 UK desktop example
+with a target of 50,000 and seed 606 produces 215 views per year after
+the starting year, including six additional pension breakdowns. A chart
+with only missing values cannot confirm a successful column mapping.
 
 ```bash
 python3 -B deploy/singlerun/bundle.py build --web "$JASMINE_WEB" \
@@ -127,8 +142,8 @@ record the review of new views with the release evidence.
 ## Local setup
 
 Use the matching JAS-mine-core and SimPaths web sources, including the
-completed-run hook. The worker was tested with Python 3.12, Node 22.23.1
-and Visualiser revision `ab1c3370ac78bb63fb403c2ef31a790df05f0a36`.
+completed-run hook. The worker was tested with Python 3.12, Node 22.24.0
+and Visualiser revision `3de0493b363b0977310c348c9be312ed309e688a`.
 Use a trusted JAS-mine-web checkout and its matching approved Visualiser
 build directory. The staging command needs a new destination. Keep it
 outside the session directory and read-only to the service user.

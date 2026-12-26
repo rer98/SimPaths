@@ -15,9 +15,9 @@ HOME = Path(__file__).resolve().parent
 MIB = 1024**2
 # Pin both parts of the locally tested calculator. A manifest supplied with
 # an alternative build is not sufficient to approve a different calculation.
-REVISION = 'ab1c3370ac78bb63fb403c2ef31a790df05f0a36'
+REVISION = '3de0493b363b0977310c348c9be312ed309e688a'
 FILES = {
-    'calculation.cjs': 'e9acb0dc4dbf6a934a6c9ff4c5c03d8cad2908d1f81bc58377da08fa48f8b49c',
+    'calculation.cjs': 'f02bc92739efba70845f397dccc7761195351d401efe484b832b7a6b4cd3f56c',
     'runner.cjs': '7092eb2963c0effe429f13feef272ba5ef13285e065d7ab4b39d26ad30be22c6',
 }
 

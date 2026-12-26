@@ -10,7 +10,18 @@ upstream release. Keep the tested baseline available while qualifying the new
 model. The [maintainer guide](MAINTAINER_GUIDE.md) covers building and publishing
 images. This page covers what to check and change **before** using those steps.
 
-## Working plan for the next UK release
+## UK SingleRun deployment record, 26 December 2026
+
+UK SingleRun opened for public launches at 23:50:41 UTC with SimPaths
+[2026.12.24](https://github.com/simpaths/SimPaths/releases/tag/2026.12.24),
+the 2021 UK survey and the paired Visualiser. MultiRun retained its existing
+services and dataset. Keep the 25 December release for rollback.
+
+See [production verification](#production-verification) for the active image,
+checks performed and remaining scientific questions. Earlier entries below
+record what was known at each step of the upgrade.
+
+## UK upgrade plan and previous release
 
 The UK service activated on 25 December 2026 uses model commit
 `8d92fc433416e929352a8efc797dba0b00f0fefb` and web commit
@@ -31,17 +42,16 @@ rollback directory throughout qualification.
    Rebase and retest each relevant proposal against the agreed target.
    Keep the release reproduction and the development-branch results distinct.
 
-**24 December 2026 · planned.** The current SingleRun demonstration uses the
+**24 December 2026 · planned.** The demonstration at this stage used the
 previous UK model. Keep its Java code, workbooks, input rules, prepared data
 and Reset restrictions together. In particular, its donor parser still reads
-`system_bu_names.xlsx`. The next release is being checked separately.
+`system_bu_names.xlsx`. The next release was checked separately.
 
 **25 December 2026 · source and parameter checks.** Verified release
 [2026.12.24](https://github.com/simpaths/SimPaths/releases/tag/2026.12.24)
 at `e4bf0127bfa0cddb7bd73c3c63e2ee17fa945455`. The partial checkout
 includes the Maven project file, main sources and supplied Excel workbooks.
-The model compiled with Java 25 and JAS-mine-core 5.2.0. Full integration,
-simulation and deployment of this release are pending.
+The model compiled with Java 25 and JAS-mine-core 5.2.0. Integration, simulation and deployment followed this check.
 
 - The training population is now listed as
   `input/InitialPopulations/training/training_population_initial_UK_2021.csv`.
@@ -367,9 +377,8 @@ MultiRun schedule validator accepted 2015, 2021 and 2022 and rejected a
 missing 2015 system year. The upload fixture presents the training survey
 under its logical name, `population_initial_UK_2021.csv`. The packaged
 labour and imputation classes match the integration checkpoint. Neither
-diagnostic patch is included. The hosted MultiRun dataset and upload migration,
-fresh input preparation and end-to-end checks for both services remain
-outstanding. Review the workbook reuse rules
+diagnostic patch is included. At this stage, hosted MultiRun migration, fresh input preparation
+and end-to-end checks for both services were still pending. Review the workbook reuse rules
 and full upstream tests separately. Keep the running service on its
 qualified version while these checks are open.
 
@@ -542,8 +551,322 @@ resolve the separate questions about rate averages or optimised simulations.
 The focused checks passed 105 Java tests, 79 MultiRun tests, four image
 packaging tests, nine web rendering and startup tests and 51 JavaScript
 tests. Chromium exited before opening the fixture in the restricted local
-environment. Browser acceptance remains outstanding.
+environment. The later browser checks are recorded below.
 
-Before promotion, repeat on the complete release survey in a newly built
-image. Exercise the startup page in Chromium, compare Build and Reset with
-the desktop reference, and check saved inputs, results and all exports.
+### Packaged SingleRun and desktop Restart, 26 December 2026
+
+The full public UK 2021 survey was retrieved and verified against the
+desktop reference and upstream Git. A local image with all 16 policies
+passed a Chromium trial for 2021–22, target 5,000, seed 607. It covered
+startup, Leave, the locked population year, Build, Start, a live Plotly
+chart, the Visualiser, Reset, reopening tabs and XLSX and PNG downloads.
+
+For the six-year test, run **two simulations in each interface**. Use the
+same inputs for both Builds, UK 2021–26, target 50,000, seed 606, employment
+alignment and intertemporal optimisation off. Run the unmodified desktop
+engine headlessly in one JVM with Restart. Exercise the packaged SingleRun
+API in one session with Reset. Keep the original ID counters and benefit
+draws. Compare first Build with first Build and second with second. Keep a
+separate comparison between Builds within each interface.
+
+The donor CSV matched. Both corresponding pairs agreed on saved options
+(an absent desktop `printSBAMMatchingMatrix` defaults to false), column
+names, row counts and all compared values outside the four receipt flags.
+All 17 CSVs were checked, including the eight supplementary exports. Check
+run numbers separately where present and ignore row order while preserving
+duplicates. Match receipt flags by year and ID. Every key matched in each
+corresponding pair. The counts below are differing observations per field
+and can overlap.
+
+| Desktop vs SingleRun | Person-years | UC flag | Non-UC flag | Benefit-unit-years | UC flag | Legacy flag |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First Build | 305,314 | 26,031 | 8,168 | 175,445 | 11,437 | 3,430 |
+| Second Build | 305,330 | 25,805 | 7,714 | 175,493 | 11,327 | 3,261 |
+
+**Restart changed results in both interfaces.** Fifteen exports differed
+between Builds. The generated IDs shifted, so a direct year and ID join
+between Builds found no matches. For diagnosis, match unique statistical
+seeds within year and check for missing and ambiguous keys. Both interfaces
+showed the same shift of 57,185 for all 49,610 matched people in 2021.
+Of 422 synthetic inheritance shares, 421 changed recipient and all kept
+the same amount. Non-pension wealth changed for 777 people, all among
+the affected recipients. In 2022, monthly disposable income changed for
+769 of 28,313 matched benefit units. For research comparisons, repeat the
+baseline and record run order. Use the first Build of a fresh session for
+each scenario to avoid this Restart effect. Receipt flags still need review.
+
+Both web runs returned 16 live chart series and passed all 215 Visualiser
+checks for each year from 2022 through 2026. The second Reset retained both
+publications and 34 CSV files. The disposable container was removed.
+
+### UK startup selection and preparation, 26 December 2026
+
+Check selection separately from preparation. The candidate JAR accepted
+all 16 full-sized public UKMOD files through the Java startup session.
+For each population source (bundled or uploaded), check bundled, uploaded
+and mixed policies. All six selections resolved each file to the requested
+source. The test changed a 2026 upload with the same filename as a bundled
+file. It also reviewed a new filename with a 2028 policy start and a 2026
+system year. Discarding candidates restored the default selection and
+preserved the hashes of the active files.
+
+The direct preparation trial used the full survey of 34,329 people in
+15,657 households. To shorten the initial comparisons, it used the first
+200 households of each UKMOD file, giving 226 donor tax units. The
+test classpath used embedded H2 connections in three classes to avoid
+starting network listeners. Keep this evidence separate from the full
+packaged service tests.
+
+| Change in a disposable copy | Observed result |
+| --- | --- |
+| Remove one two-person household | Only the three survey tables changed. The donor CSV and all 4,952 matching lists agreed with the control. |
+| Increase one 2026 UKMOD disposable income by 10 | The mixed selection and uploading all 16 files gave identical results across 26 tables, the donor CSV and the lookup. |
+| Make both edits | The survey tables matched the population-only case. The donor data and lookup matched the UKMOD-only case. |
+| Select the 2015 system and apply the 2026 system from 2023 | The installed schedule retained both years as specified. Donor policy rows fell from 3,616 to 452. |
+| Increase 2026 inflation by 5% | The donor tax unit policy table and lookup changed. The raw donor CSV and survey tables stayed the same. |
+| Increase 2027 inflation, 2021 wages and all three 2022 rates by 5% | Verified defaults were reused. The replacement workbook was installed, and the model read the revised values. |
+
+Two independent fresh imports confirmed the selective results for the
+edited schedule and for the 2026 inflation change. Each matched all 26
+table digests, the CSV and the regenerated lookup, including all 623 and
+4,950 ordered matching lists respectively.
+
+Check failures at each stage. The tests rejected wrong file categories,
+a mismatched survey year, missing policies, duplicate start years, an empty
+schedule and an expired confirmation. An invalid replacement left the previous
+candidate intact. A negative inflation index prevented preparation and
+blocked Build. After discarding the failed candidate the defaults installed
+successfully. A separate file conflict forced installation to fail after
+both a replacement and an addition. Rollback restored the original file
+and removed the addition.
+
+### Full UK startup trials through the packaged Java API, 26 December 2026
+
+All 11 laptop cases passed using 34,329 people and the complete set of 16
+public UKMOD files. The default lookup covered 22,260 donor tax units and
+39,438 matching lists. The launcher ran each case in its own networkless
+container. For each independent import it mounted an empty temporary
+directory over the prepared defaults. The application JAR was unchanged.
+
+Compare the installed survey, selected UKMOD files and economic workbook
+against their intended source bytes. Read back the country, year and
+policy schedule. Check the preparation worker mode and independently
+compare the columns, row counts and row digests of all 26 public tables,
+the donor CSV and the regenerated lookup. Preserve donor order and the
+order of each matching list. Normalise only the order of policy records
+within a donor after checking unique system years.
+
+| Selective case | Selective (s) | Fresh (s) | Result of comparing both preparations |
+| --- | ---: | ---: | --- |
+| Edited schedule | 113.7 | 224.4 | Agreed on 44,520 donor policy rows and 4,942 matching lists. |
+| Uploaded population | 280.8 | 607.7 | Agreed on 34,327 people, 19,320 benefit units and 15,656 households. Only the three survey tables changed from the control. |
+| Mixed UKMOD | 466.1 | 576.0 | One edited upload and 15 bundled files agreed with an independent import of all 16 uploads, including the edited file. |
+| 2026 inflation | 352.2 | 546.1 | Only DONORTAXUNITPOLICY and the lookup changed. Both paths produced the same 39,431 matching lists. |
+
+All four pairs agreed on every compared table, donor CSV and lookup.
+The combined upload reproduced the population-only survey tables and the
+mixed-policy donor results. Changing 2027 inflation, 2021 wage growth and
+the three 2022 rates preserved the default database and lookup. The
+model read all five revised values. The invalid-input case confirmed
+that a failed preparation preserved the active data. Discarding the
+candidates and preparing defaults again returned the session to ready.
+A separate mid-install failure tested rollback using disposable files.
+
+Times include startup and verification. Each case ran once. The laptop
+used two CPUs and a 9 GiB memory limit including a RAM-backed workspace
+with a 10 GiB size ceiling. Peak charge was 8,496 MiB for the fresh import
+of 16 uploads. No container reported a memory limit event or out-of-memory
+kill. All 11 containers were removed. Measure resource use again with the
+server's disk-backed quota and actual memory limit.
+
+These tests start at the Java API. Repeat through the browser and gateway
+with a clean distribution image, including the researcher guidance, before
+promotion. Check dependencies on the final image and retain the desktop
+Restart and receipt-flag caveats.
+
+Local image ID `sha256:e0ee0da8568668f58630aff0883843b225eda980ee47aeedd0a9bd29f3cab070`
+
+Trial report SHA-256 `ac14ec54e2d0b3c70a010517c7786f46089a546eea120cd040d3353ba70d4be5`
+
+
+### Clean image preflight for UK 2026.12.24
+
+Keep the original laptop trial guide with its input hashes. The distribution
+guide now explains why repeated Builds can differ and how to compare fresh
+sessions. The packager verified 171 files against the trial manifest with
+only this guide changed. No simulation code was changed for this step.
+
+The release build starts from the pinned Temurin base. Install the verified
+25.0.5.1+2 JRE before invoking Java, use Node 22.24.0 and prepare the public
+database afresh. A compressed copy of the input directory and temporary
+storage in memory reduce the space needed on the build machine. Verify
+every input after unpacking. The image must include the worker and the
+matching dashboard must be staged separately.
+
+The offline check accounted for all 36,537 Java class files. The upstream
+model and JAS-mine-core both provide `ParameterFrame` and
+`ParameterInspector`. The final JAR uses both SimPaths versions. Check the
+two project archives and verify the classes chosen by the packaging step
+when the next release arrives. A new overlap or changed dependency needs
+review.
+
+The 102 external Maven archives matched the earlier qualification by
+SHA-256. The 23 emitted Visualiser dependencies, compiler lock, browser
+assets and Python versions also matched. This establishes the inventory.
+Run a fresh advisory scan with the finished image's Ubuntu package list,
+then repeat the browser and private gateway tests on that exact build.
+Record its image ID, config digest, layers and viewer manifest before
+preparing a switch. Keep the deployed image and rollback files separately.
+
+### UK SingleRun laptop acceptance, 26 December 2026
+
+The clean UK 2026.12.24 image passed local checks. BuildKit completed
+the export and unpacking but ran out of disk space while writing its
+metadata file. The recovery record ties the build log, Dockerfile, build
+context and 171-file manifest to the inspected image. The original
+BuildKit metadata remains unavailable. Preserve the recovery record
+alongside the test report.
+
+| Item | Verified value |
+| --- | --- |
+| Local image | `simpaths-interactive:uk-2021-release-366ad022a43a` |
+| Manifest list SHA-256 | `e22b7eeadd057182a56ab4d0e205109ab50e3df5079d5f627e82ec166a2c76cd` |
+| Image config SHA-256 | `4729cf84da6a158a64c00c25e4a51ef7cca17fd4f526cae82cb673b4f0e4ed42` |
+| Runtime configuration and 21 ordered layers, SHA-256 | `47860b4fe2f659a790cfc5333db4ddac4a40a89d6f15f5be2208e4992e8d28ca` |
+| Visualiser SHA256SUMS digest | `27975e080be2fd4829796eb2d961169254fdf79606136b269896bbaed3d8231e` |
+| Laptop passed.json SHA-256 | `72cc89c0f966e1e9495434cd63912c22f7814f5fc4c6d85e966d3eaa3f2a1926` |
+
+The 26 December Trivy database (19:10 UTC) produced the same findings
+as the previous rollout. Ubuntu had 129 medium and seven low findings
+with no listed fixes. The other five inventories had no matches. Refresh
+the scan before promotion if the inputs or advisory data change.
+
+Chromium exercised a UK 2021–22 run with a target of 5,000 and seed 607.
+Checks covered the locked start year, prepared lookup, Plotly rendering,
+215 Visualiser views, retained results, XLSX and PNG downloads, Reset,
+tab reopening, final close and Leave. The earlier 11 preparation cases
+were verified from saved evidence. The full desktop Restart comparison
+above used the earlier trial image.
+
+Before a hosted trial, check the current SingleRun service directories,
+active catalogue, image and web assets against the previous deployment.
+Recheck MultiRun activity, reservations, storage and backup timing at
+launch. Verify the imported config digest, ordered layers and matching
+dashboard before starting a private session. Exercise the hosted limits
+of two CPUs, a 4 GiB heap, a 5 GiB container and a 10 GiB disk quota.
+The laptop trial used an in-memory workspace. Record private test and
+cleanup results separately before considering a production switch.
+
+### Private UK SingleRun VPS acceptance, 26 December 2026
+
+Trial `ee5e56145e12448acab013d7` started at 22:47 UTC. The VPS verified the
+21-layer image recorded above by its configuration digest and ordered
+layer fingerprint. The private gateway served 444 verified static responses
+at concurrency levels of six and twelve. All four browser cases passed
+under the hosted limits. No public session was launched.
+
+| Case | Observed result |
+| --- | --- |
+| Mixed UKMOD review and Leave | Confirmed both same-name sources, cleared and restored the schedule, discarded the upload and released the slot. The sample stopped at review. |
+| Bundled 2021 population | First storage estimate after 17.0 seconds. Build took 177.9 seconds. Checked the Visualiser, Reset, retained results, tab reopening and final closure. |
+| Uploaded 2021 population | Omitted one household from the public training survey. Fresh import and first estimate took 434.3 seconds. Builds took 138.7 and 116.0 seconds. Verified both publications, changed the baseline and downloaded XLSX and PNG files. |
+| Idle expiry | Verified automatic removal with one inactive tab and a shortened idle timeout. |
+
+All three simulations used a target of 5,000 people for 2021–22. Each
+Build retained the read-only 2021 start year and inflation index of 111.6.
+The largest reported quota reading was 2,792.2 MiB of 10 GiB. These
+readings are samples. The longer desktop comparison remains separate.
+
+Each session released its container and network. The final check confirmed
+removal of the temporary PostgreSQL database, browser, code, credentials
+and sockets. The candidate remains in Docker. The production service
+continued using its 25 December release.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Private trial report | `857dc9da01dde99589a702075414be94ed389f0797dcd779a7b3b9c3c93d6889` |
+| Tested file manifest | `6ca32958bbabd4b97437fbfee55a9778a20049584b008dbb6db597c2b2a26a15` |
+| Reconstructed 472-member application archive | `99d174429cd72550888a84d9b46c73b7bcf0a96cff6e9cf9ef50b7bb656bb007` |
+
+For this upgrade the web base remained `b1ce5061b6cd9eb511f990d6ac517235ea228c96`.
+The tested package replaced `jasmine_web/parameters.py`,
+`static/jasmine_model_startup.js` and `jasmine_web/single_results.py`,
+and paired the dashboard with Visualiser revision
+`3de0493b363b0977310c348c9be312ed309e688a`. Use the archive receipt's
+individual hashes to identify the complete build. The base revision
+alone does not describe it.
+
+For subsequent upgrades, resolve the active catalogue from the installed
+SingleRun executor settings and verify both service overrides. Keep
+the active release and its private environment files available for
+rollback. Stage a separate directory and compare every catalogue field.
+Only the UK model image ID changes in this upgrade. Rehearse activation
+and rollback separately after checking the staging receipt.
+
+### Rehearsing a second SingleRun deployment
+
+On 26 December 2026 at 23:30 UTC, staging verified all 472 archive
+members under `/opt/simpaths-online/singlerun-4729cf84da6a` and recorded
+11 original files for rollback. The staging receipt was
+`ce485725c728ed39f0328406bbd1da012cb9058b8136cdd6e0db964de1b6d3ff`.
+The active release remained `singlerun-3d4b7ae9174f`.
+
+1. Verify the receipt, archive, catalogue, rollback copies and service
+   identities before and after rehearsal. Investigate any drift.
+2. In disposable copies of the executor and frontend unit directories,
+   replace each previous release drop-in with the proposed one. Preserve
+   unrelated overrides. Leaving both release drop-ins in place can cause
+   systemd to load both environment files.
+3. Simulate interruption after one replacement and completion of both.
+   In each case remove the new drop-ins from the copies, restore the
+   previous ones from backup and compare the resulting definitions
+   byte for byte with the originals. Check both sets with
+   `systemd-analyze verify`.
+4. Test launch restrictions and operator access using an isolated nginx
+   instance and a dummy upstream. Check the live HTTPS endpoints and
+   active assets without starting a model. Record the outcome separately
+   from activation and repeat host readiness checks before switching.
+
+The operator confirmed the VPS rehearsal passed at 23:36 UTC on
+26 December 2026. Both services still used the previous release.
+For activation, run the switch and browser checks in a detached service
+on the host. Give the operator a way to reconnect to the same report.
+Check the image ID of the running model container, the release-specific
+startup defaults and the release of the shared reservation before reopening
+launches. If restoring the previous release, verify the running container
+against the previous image ID. Keep both releases and the recovery records
+until the outcome has been confirmed.
+
+
+### Production verification
+
+Activation `c6b5d19a05758b93ac56a72d` ran from 23:44:26 to 23:50:41
+UTC on 26 December 2026. Both SingleRun services ran from
+`/opt/simpaths-online/singlerun-4729cf84da6a/web`. The model container
+matched image configuration
+`sha256:4729cf84da6a158a64c00c25e4a51ef7cca17fd4f526cae82cb673b4f0e4ed42`.
+The dashboard, three replaced web files and Python packages are identified
+by the 472-member archive recorded above.
+
+The operator's Chromium session used the public HTTPS route while new
+public launches were paused. It verified all 16 policies, the read-only
+2021 start year, an inflation index of 111.6 and the 10 GiB quota. The
+first storage estimate arrived after 23.8 seconds. Build took 161 seconds
+for 5,000 people through 2022 with seed 607. The Visualiser displayed the
+results, Reset retained them, and either tab could reopen the other.
+Closing the final tab released the session, container, network and shared
+reservation. The launch route reopened and both HTTPS services passed
+their health checks. MultiRun and nginx retained their service identities.
+
+The public check covered one short simulation. The six-year comparison
+and the 215-view audit are separate tests described above. The web release
+preserves the upstream Restart behaviour. For independent repetitions use
+fresh sessions. Differences in the four benefit-receipt flags and the
+effects of identifiers on inheritance remain upstream review items.
+
+The activation report SHA-256 is
+`82e69ee0c13d6e1cd0f8f2c04af888be1da6adc0e796e3326644d6fec03392d8`.
+Keep the previous image, previous release directory and the new release's
+private rollback directory. The public service can now have active users.
+Any subsequent rollback requires a fresh activity check and a planned
+maintenance window.

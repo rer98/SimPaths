@@ -13,8 +13,8 @@ import tempfile
 from prepare import REVISION, verify_calculator
 from stage import stage
 
-# Official Linux x64 Node 22.23.1 executable used for the capped trials.
-NODE_SHA256 = '93956de2e59480474a7b46571da1651180b1a050cdf32641ebec4ce6e478e068'
+# Official Linux x64 Node 22.24.0 executable used for the capped trials.
+NODE_SHA256 = '72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e'
 NOTICES = ('calculation.cjs.LICENSE.txt', 'dependencies.LICENSE.txt', 'visualiser.LICENSE.txt', 'COPYRIGHT.md')
 VIEWER = {'index.html', 'index.css', 'viewer.js', 'viewer.js.LICENSE.txt', 'LICENSE', 'revision',
           'SimPaths-logo-transparent.png', 'pmh_logo.png', 'UKRILogo.png', 'citation.html',
@@ -44,7 +44,7 @@ def verify(root):
     worker = root/'worker'
     verify_calculator(worker)
     if digest(worker/'node') != NODE_SHA256:
-        raise ValueError('Expected the reviewed Linux x64 Node 22.23.1 binary')
+        raise ValueError('Expected the reviewed Linux x64 Node 22.24.0 binary')
     for name in ('prepare.py', 'read.py', 'node.LICENSE', 'web.LICENCE', *NOTICES,
                  'jasmine_web/batch/aggregate_sections.py', 'jasmine_web/batch/visualiser.py'):
         if not (worker/name).is_file():
@@ -59,7 +59,7 @@ def verify(root):
 def build(web, calculator, visualiser, dependencies, output):
     node = Path(shutil.which('node') or '/missing-node').resolve()
     if not node.is_file() or digest(node) != NODE_SHA256:
-        raise ValueError('Use the reviewed Linux x64 Node 22.23.1 distribution on PATH')
+        raise ValueError('Use the reviewed Linux x64 Node 22.24.0 distribution on PATH')
     if output.exists() or output.is_symlink():
         raise ValueError('Choose a new bundle directory')
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:

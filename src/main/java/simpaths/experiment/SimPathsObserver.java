@@ -142,7 +142,12 @@ public class SimPathsObserver extends AbstractSimulationObserverManager implemen
         }
     }
 
-    private void addChartsWindow(JInternalFrame chartsFrame) {
+    static void addChartsWindow(JInternalFrame chartsFrame) {
+        // SingleRun registers the plotters for /simulation/charts without a Swing desktop.
+        if (GuiUtils.isWebMode()) {
+            GuiUtils.addWindow(chartsFrame);
+            return;
+        }
         JDesktopPane desktop = MicrosimShell.currentShell.getJDesktopPane();
         Dimension desktopSize = desktop.getSize();
         int gap = 8;

@@ -37,6 +37,7 @@ EXPECTED = (
     | {('Hourly earnings', 'wage_bin', s) for s in BREAKDOWNS}
     | {('Age', 'pyramid_bin', 'Gender'), (PENSION, 'income_bin', 'Overall')}
 )
+UK_DECEMBER = EXPECTED | {(PENSION, "income_bin", strat) for strat in BREAKDOWNS}
 REQUIRED = (CATEGORICAL | MEANS | BREAKDOWNS | {PENSION}) - {'Overall', 'Population size'}
 # These fields must be on the person side of the join (parseCore PERSON_ONLY_KEYS).
 PERSON_ONLY = {
@@ -110,16 +111,17 @@ def view(row):
     return row['variable'], 'levels' if metric in ('mean', 'share') else metric, row['stratifier']
 
 
-def compare(actual, errors, warnings):
-    for missing in sorted(EXPECTED - actual):
+def compare(actual, errors, warnings, expected=EXPECTED):
+    for missing in sorted(expected - actual):
         errors.append('missing view ' + ' / '.join(missing))
-    for extra in sorted(actual - EXPECTED):
+    for extra in sorted(actual - expected):
         warnings.append('new view ' + ' / '.join(extra))
 
 
-def check_year(rows, population, repetitions, minimum, errors, warnings):
+def check_year(rows, population, repetitions, minimum, errors, warnings, *, december=False):
+    expected = UK_DECEMBER if december else EXPECTED
     actual = {view(r) for r in rows}
-    compare(actual, errors, warnings)
+    compare(actual, errors, warnings, expected)
     groups = defaultdict(dict)
     usable = set()
     for row in rows:
@@ -142,8 +144,8 @@ def check_year(rows, population, repetitions, minimum, errors, warnings):
             errors.append(f'invalid share for {key}')
         elif category != 'Missing':
             usable.add(view(row))
-    for key in sorted((actual & EXPECTED) - usable):
-        if key[0] != PENSION:
+    for key in sorted((actual & expected) - usable):
+        if december or key[0] != PENSION:
             errors.append('no usable values for ' + ' / '.join(key))
 
     def overall(var, metric):
@@ -155,7 +157,10 @@ def check_year(rows, population, repetitions, minimum, errors, warnings):
     # The training fixture has a yPensYear header but only nulls. Do not
     # count an all-Missing distribution as proof of pension data availability.
     if not any(x is not None for x in overall(PENSION, 'mean').values()):
-        warnings.append(f'{PENSION}: no usable overall mean (also missing in training reference)')
+        if december:
+            errors.append(f'{PENSION}: no usable December UK overall mean')
+        else:
+            warnings.append(f'{PENSION}: no usable overall mean (also missing in training reference)')
     for var in sorted(CATEGORICAL):
         values = overall(var, 'share')
         if var == 'Income Quintile' and any(values.get('Q'+str(i)) is None for i in range(1, 6)):
@@ -193,7 +198,8 @@ def configurations(publication):
         yield config, rows
 
 
-def audit(publication, catalogue, directories, start, end, columns, minimum):
+def audit(publication, catalogue, directories, start, end, columns, minimum, *, december=False):
+    expected = UK_DECEMBER if december else EXPECTED
     if start >= end:
         raise ValueError('Expected at least one year after initialisation')
     years = set(range(start, end + 1))
@@ -232,9 +238,9 @@ def audit(publication, catalogue, directories, start, end, columns, minimum):
                 errors.append(f'{prefix}: no results')
                 continue
             issues, notes = [], []
-            actual = check_year(by_year[year], totals[year] / len(runs), len(runs), minimum, issues, notes)
+            actual = check_year(by_year[year], totals[year] / len(runs), len(runs), minimum, issues, notes, december=december)
             print(f'{prefix}: {len({v[0] for v in actual})} variables, {len(actual)} views, '
-                  f'{len(EXPECTED - actual)} missing, {len(actual - EXPECTED)} new')
+                  f'{len(expected - actual)} missing, {len(actual - expected)} new')
             errors.extend(f'{prefix}: {s}' for s in issues)
             warnings.extend(f'{prefix}: {s}' for s in notes)
     indexed = {}
@@ -253,6 +259,8 @@ def audit(publication, catalogue, directories, start, end, columns, minimum):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--calculator', required=True, type=Path, help='Verified local calculation.cjs')
+    parser.add_argument('--uk-december-2026', action='store_true',
+                        help='Require the six extra pension distributions and usable pension values')
     parser.add_argument('--node', default='node')
     parser.add_argument('--publication', required=True, type=Path, help='published.json')
     parser.add_argument('--index', required=True, type=Path, help='Chart sections index.json')
@@ -270,7 +278,7 @@ def main():
             raise ValueError('Index does not match published.json')
         publication = json.loads(raw)
         json.dumps(publication, allow_nan=False)  # Also reject non-finite confidence bounds and deltas.
-        errors, warnings = audit(publication, catalogue, args.csv, args.start, args.end, columns, minimum)
+        errors, warnings = audit(publication, catalogue, args.csv, args.start, args.end, columns, minimum, december=args.uk_december_2026)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, csv.Error) as exc:
         print(f'Cannot check Visualiser release: {exc}', file=sys.stderr)
         return 2

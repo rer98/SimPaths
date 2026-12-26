@@ -280,6 +280,22 @@ available, **Build now** lets both tasks run together. **Cancel Build**
 withdraws the waiting request and leaves results preparation running.
 A request still waiting after 12 minutes expires. You can request Build again.
 
+### Comparing runs with a fixed seed
+
+Using the same seed helps control random variation. Two runs with identical
+inputs can still differ after **Reset** in SingleRun or **Restart** on the
+desktop. SimPaths uses generated person identifiers when choosing recipients
+for some inheritances. These identifiers can change between Builds, which
+can affect who inherits, wealth and subsequent disposable income. The
+indicators for receipt of Universal Credit and other benefits can vary even
+between fresh launches.
+
+Before interpreting a small difference as a policy effect, repeat the
+baseline with unchanged inputs. Record the model release, inputs, options,
+seed and run order. For a closer comparison, run each scenario as the first
+Build of a fresh session with the same seed. Download results before leaving
+a session. Check whether your conclusions hold across several seeds.
+
 ## If preparation or Build cannot proceed
 
 - **Missing or invalid input.** Read the message in the startup window and

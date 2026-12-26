@@ -27,7 +27,7 @@ resolution evidence and is not the selected lock. The corrected tree passes
 The repository lock freezes the complete dependency graph.
 [`npm ci`](https://docs.npmjs.com/cli/v11/commands/npm-ci/) installs it without
 updating that graph; `--ignore-scripts` disables package lifecycle scripts.
-The qualification used Node 22.23.1. Record and review the installed Node/npm
+The December SingleRun build used Node 22.24.0 with semver 6.3.2 and terser 5.51.3. Record and review the installed Node/npm
 versions for a future host rather than inferring their security from an npm scan.
 
 ```bash

@@ -14,5 +14,5 @@ ENV PATH="/opt/simpaths-visualiser:${PATH}"
 USER 10001:10001
 RUN test "$(stat -c '%u:%g:%a' /app/.simpaths-visualiser)" = 10001:10001:700 \
     && test -w /app/.simpaths-visualiser && test ! -w "$SIMPATHS_VISUALISER_HOME" \
-    && test "$(node --version)" = v22.23.1 \
+    && test "$(node --version)" = v22.24.0 \
     && python3 -I -B -S -c 'import os,sys; sys.path.insert(0,os.environ["SIMPATHS_VISUALISER_HOME"]); import prepare,read; prepare.verify_calculator(prepare.HOME); from jasmine_web.batch import aggregate_sections,aggregate_limits,visualiser'

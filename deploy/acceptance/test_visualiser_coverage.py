@@ -12,9 +12,9 @@ import unittest
 from deploy.acceptance import visualiser_coverage as check
 
 
-def fixture():
+def fixture(expected=check.EXPECTED):
     rows = []
-    for variable, kind, breakdown in sorted(check.EXPECTED):
+    for variable, kind, breakdown in sorted(expected):
         category = variable in check.CATEGORICAL
         metric = ('share' if category else 'mean') if kind == 'levels' else kind
         categories = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'] if variable == 'Income Quintile' else ['Value']
@@ -51,15 +51,27 @@ class ReleaseChecks(unittest.TestCase):
         self.public = dict(format='simpaths.visualiser.v1', configurations=self.configs,
                            data=dict(rows=self.rows))
 
-    def audit(self, index=None):
+    def audit(self, index=None, *, december=False):
         index = index or catalogue(self.configs, self.rows)
         with redirect_stdout(StringIO()):
-            return check.audit(self.public, index, [self.path]*len(self.configs), 2021, 2022, self.columns, 20)
+            return check.audit(self.public, index, [self.path]*len(self.configs), 2021, 2022, self.columns, 20, december=december)
 
     def test_complete(self):
         self.assertEqual(len(check.EXPECTED), 209)
         self.assertEqual(len({v for v, _, _ in check.EXPECTED}), 25)
         self.assertEqual(self.audit(), ([], []))
+
+    def test_december_pension_breakdowns_and_usable_values(self):
+        self.assertEqual(len(check.UK_DECEMBER), 215)
+        errors, _ = self.audit(december=True)
+        self.assertEqual(sum('missing view' in e for e in errors), 6)
+        self.rows[:] = fixture(check.UK_DECEMBER)
+        self.assertEqual(self.audit(december=True), ([], []))
+        for row in self.rows:
+            if row['variable'] == check.PENSION:
+                row.update(min_sample=1, mean_value=None)
+        errors, _ = self.audit(december=True)
+        self.assertTrue(any('no usable December UK overall mean' in e for e in errors))
 
     def test_renamed_and_optional_columns(self):
         errors = []

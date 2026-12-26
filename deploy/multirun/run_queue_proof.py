@@ -25,6 +25,7 @@ from deploy.multirun.artifacts import (fingerprint, verify,
 from deploy.multirun.compare_native import proof_configuration
 from deploy.multirun.local_process import require_local_runtime
 from deploy.multirun.prepare_training import prepare
+from deploy.uk_training import TRAINING_YEAR
 from deploy.multirun.queue_adapter import SimPathsLocalAdapter, submission_arguments, read_prepared
 from deploy.multirun.prepared_dataset import FORMAT, allocation, verify_snapshot
 from deploy.multirun.configuration import normalise
@@ -33,7 +34,9 @@ from deploy.multirun.configuration import normalise
 def proof_execution(receipt, *, reused=False):
     """Freeze all three repetitions and the prepared release's resource policy."""
     from deploy.multirun.resource_policy import workload
-    configuration=proof_configuration().editable_configuration()
+    identity = receipt["identity"]
+    year = TRAINING_YEAR if identity["start_year"] == TRAINING_YEAR else 2019
+    configuration=proof_configuration(year).editable_configuration()
     if reused:
         configuration['dataset_revision']=receipt['revision']
         if 'release' in receipt['identity']:

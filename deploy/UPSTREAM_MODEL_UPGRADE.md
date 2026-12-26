@@ -313,7 +313,151 @@ only row order and the operational run identifier. Investigate any differences.
    2019 receipts and existing jobs. Test the 2021 profile independently,
    including the prepared workbook, receipt and effective simulation year.
 
-The isolated branch is for integration testing. The web tests compile
-against the web-enabled core. Full upstream testing, the six-year comparison,
-macro parameter handling (including inflation), MultiRun migration and
-end-to-end service checks remain release work.
+### Evidence from the first six-year comparison
+
+The unmodified desktop release and integration checkpoint
+`2d51598c1d9bb498d6192c044d0734c2e7e61b79` completed the reference case
+with two active processors and donor pool averaging enabled. The web run
+used the Java adapter directly. The prepared donor CSV matched byte for byte.
+All 17 exports matched in columns and counts. After matching rows as above,
+15 agreed throughout. All monetary fields agreed.
+
+The financial comparison passed for this case. Exact reproduction remains
+open. The two remaining files differed only in benefit receipt indicators
+from 2022 onward. Across 175,445 benefit unit observations, 11,514 UC and
+3,421 legacy indicators differed. Across 305,314 person observations,
+26,381 UC and 8,151 non-UC indicators differed. These counts overlap.
+Retain all four fields in future comparisons and check the impact on
+statistics based on receipt. The draft for SimPaths issue #530 describes
+the evaluation order experiment. Neither the ordering prototype nor the
+separate rate prototype belongs in this checkpoint.
+
+Two separate desktop runs using only the ordered labour loop produced
+byte-identical copies of all 17 CSV files, including the indicators. Both
+used seed 606 and two processors. They took 2,155.88 and 1,840.67 seconds
+including setup, compared with 1,676.90 seconds for the original run.
+The separate parallel prototype then matched all 17 ordered CSV hashes
+for seed 606 with two active processors and seed 607 with two and four.
+These desktop runs used fresh JVMs with employment alignment and
+intertemporal optimisation off. Background activity varied, so the timings
+are preliminary. Keep the change experimental pending broader testing
+and agreement on the intended draw behaviour.
+
+### Local MultiRun checks
+
+SingleRun packaging and the local MultiRun proof share the example file
+selection in [uk_training.py](uk_training.py). The 2021 proof writes a
+versioned preparation receipt. The existing 2019 proof remains readable.
+The two-year 2021 proof compares a separately written native baseline with
+generated settings for seeds 606–608. It then varies donor pool averaging
+and checks 2022 monthly disposable income for matched benefit units in each
+seed. This is a test scenario only. Do not infer a model default from it.
+Include the eight year-based wealth and inheritance exports, even when an
+event file contains only its header.
+
+The verified release file `config/default.yml` imports successfully. It
+specifies 2019–2022 and has an empty `wealth_args` section. Its dates are
+example run options. The bundled survey still starts in 2021. Reject
+populated wealth sections until settings can be validated, mapped to the
+wealth module and verified on export.
+
+Both JARs built offline from the isolated model and web core. The packaged
+MultiRun schedule validator accepted 2015, 2021 and 2022 and rejected a
+missing 2015 system year. The upload fixture presents the training survey
+under its logical name, `population_initial_UK_2021.csv`. The packaged
+labour and imputation classes match the integration checkpoint. Neither
+diagnostic patch is included. The hosted MultiRun dataset and upload migration,
+fresh input preparation and end-to-end checks for both services remain
+outstanding. Review the workbook reuse rules
+and full upstream tests separately. Keep the running service on its
+qualified version while these checks are open.
+
+### Check the packaged launcher's defaults before running simulations
+
+After building the candidate on Java 25, run this from the model repository
+with the comparison tools installed. The test uses the local multirun.jar.
+For an out-of-tree build set SIMPATHS_TEST_MULTIRUN_JAR to its full path.
+
+```bash
+SIMPATHS_TEST_MULTIRUN_JAR="$PWD/multirun.jar" python3 -B -m unittest -v deploy.multirun.test_native_settings
+```
+
+The test compiles a small Java probe against the selected package and starts
+three fresh JVMs. The UK 2021 reference YAML intentionally leaves many fields
+at their native defaults. Check that the launcher and collector agree with
+the explicit settings generated for the first run set. Check both generated
+run sets too, including the switch in donor pool averaging and the actual
+seed sequence from the launcher. A mismatch can signal a changed upstream
+default. Check the intended model behaviour before adjusting either file.
+
+The 26 December local check passed for the UK integration at `2d51598c1`.
+It stops before Build. Database selection, effective options after Build,
+the simulation outputs and hosted execution need separate checks. Keep the experimental benefit
+receipt change outside this comparison.
+
+### MultiRun export ownership, UK 2026.12.24
+
+Check all repetitions after each upgrade. With native `-P root`, repetitions
+can use the first run's database while writing to separate seed-specific
+output folders. Derive the ledger directory from the current experiment's
+`getOutputFolder()`, as for annual exports and saved settings.
+
+On 26 December the first local test produced 17, 9 and 9 CSVs for seeds
+606, 607 and 608. The eight wealth and inheritance CSVs were all written
+to seed 606's directory. The balance file there matched all 1,202 benefit
+unit and year pairs from seed 608. Against 606's own 1,203 observations
+it was missing 100 pairs and contained 99 others. All eight files were
+byte-identical to the corrected seed 608 exports. Two were header-only
+in all three runs. A successful exit or a count of files in the first
+directory would have missed this error.
+
+The integration changes only the destination for those eight exports.
+The local checker now pairs the balances with the benefit units for each
+seed, requires both years of all nine annual files and checks recorded
+options against the native reference. Use the [comparison command](multirun/README.md#local-preparation-and-native-execution-proof)
+with `--repeat-native` to measure independent native variation.
+
+This check used private copies of the prepared public UK database from
+the 2021 integration reference, the release workbooks and all 16 policy
+systems. It used two active processors, a 3,900 MiB Java heap and embedded
+H2 because the test environment cannot open local sockets. The test class
+files were checked against the package for byte equality apart from the
+`AUTO_SERVER` connection setting. The packaged JAR retains its normal H2
+settings. This exercise covers simulation after preparation. Keep the
+separate clean preparation and hosted checks in the upgrade plan.
+
+### Native comparison results, 26 December 2026
+
+**Exact agreement failed on four receipt indicators.** The corrected
+package completed 12 simulations and produced 204 CSVs. The 17 files for
+each seed passed the export checks, including a one-to-one match between
+annual benefit units and the inheritance balance records. All four JVMs
+started with 985 people in 630 units for target 2,000. The next two
+repetitions in each JVM loaded the processed population.
+
+The independent YAML, generated baseline and independent repeat gave
+identical saved settings for each seed (64 fields). All 2021 records
+agreed. In 2022 all monetary amounts, donor IDs and other fields agreed
+after matching rows, excluding the operational run column. The table
+counts differing indicator values across seeds 606, 607 and 608. One
+observation can contribute to multiple columns.
+
+| Comparison against the first native launch | Unit UC | Unit legacy | Person UC | Person non-UC |
+|---|---:|---:|---:|---:|
+| Generated baseline | 119 | 64 | 289 | 155 |
+| Same native YAML repeated | 115 | 68 | 268 | 160 |
+
+The native repeat demonstrates variation without configuration conversion.
+It does not establish the cause of each discrepancy. Retain the strict
+check and treat counts of benefit recipients as sensitive to this variation.
+The separate experimental draw and rate changes were excluded.
+
+The generated scenario changed only `donorPoolAveraging` from true to
+false. No matched 2021 monthly disposable incomes changed. In 2022 the
+numbers of changed benefit unit observations were 568 of 568 for seed
+606, 565 of 566 for 607 and 566 of 566 for 608. The matching unit IDs
+also had the same `statSeed`. This checks that the scenario setting reached
+the model. It makes no judgement about which setting to use for research.
+
+The packaged MultiRun JAR SHA-256 was
+`6ae439b4c006c1682b6f7bc14c3ee4eba5cc83c734aad8bdc7c55fbf62130f8e`.

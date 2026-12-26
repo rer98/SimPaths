@@ -13,9 +13,9 @@ import simpaths.model.enums.Country;
 
 public final class PrepareDatasetScheduleTest {
     private static void nativeSchedule(Path directory, List<List<String>> rows) throws Exception {
-        Parameters.EUROMODpolicyScheduleSystemYearMap.clear();
-        SimPathsUserDataStartup.writeSchedule(directory.resolve("EUROMODpolicySchedule.xlsx"), rows);
-        Parameters.calculateEUROMODpolicySchedule(Country.UK);
+        Parameters.UKMODpolicyScheduleSystemYearMap.clear();
+        SimPathsUserDataStartup.writeSchedule(directory.resolve("UKMOD/UKMODpolicySchedule.xlsx"), rows);
+        Parameters.calculateUKMODpolicySchedule(Country.UK);
     }
 
     private static void rejectedByPreflight(List<List<String>> rows) {
@@ -31,6 +31,7 @@ public final class PrepareDatasetScheduleTest {
     @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
         Path directory = Path.of(args[0]);
+        Files.createDirectories(directory.resolve("UKMOD"));
         Parameters.setTrainingFlag(false);
         Parameters.setInputDirectory(directory.toAbsolutePath().toString());
         var request = new ObjectMapper().readValue(Path.of(args[1]).toFile(), Map.class);

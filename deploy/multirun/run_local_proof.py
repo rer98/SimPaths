@@ -18,7 +18,7 @@ from .local_process import require_local_runtime
 from .prepare_training import ROOT, prepare
 
 
-def run(input_directory, jar, output, preparation_timeout=3600, run_timeout=1200):
+def run(input_directory, jar, output, preparation_timeout=3600, run_timeout=1200, *, repeat_native=False):
     require_local_runtime()
     if preparation_timeout <= 0 or run_timeout <= 0:
         raise ValueError("Positive preparation and run deadlines are required")
@@ -33,7 +33,7 @@ def run(input_directory, jar, output, preparation_timeout=3600, run_timeout=1200
                 receipt = prepare(input_directory, jar, prepared, preparation_timeout)
                 summary["prepared_sha256"] = receipt["sha256"]
                 summary["stage"] = "native comparison"
-                compare(prepared, output / "comparison", run_timeout)
+                compare(prepared, output / "comparison", run_timeout, repeat_native=repeat_native)
                 summary.update(passed=True, stage="complete")
             finally:
                 for name in ("receipt.json", "preparation.log"):
@@ -54,9 +54,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--preparation-timeout", type=int, default=3600)
     parser.add_argument("--run-timeout", type=int, default=1200)
+    parser.add_argument("--repeat-native", action="store_true",
+                        help="Repeat the independent native baseline in another fresh JVM")
     args = parser.parse_args()
     try:
-        run(args.input, args.jar, args.output, args.preparation_timeout, args.run_timeout)
+        run(args.input, args.jar, args.output, args.preparation_timeout, args.run_timeout,
+            repeat_native=args.repeat_native)
     except (ValueError, RuntimeError, OSError) as error:
         print(f"STOPPED: {str(error).rstrip('.')}. Evidence, if started: {args.output}", file=sys.stderr)
         return 1

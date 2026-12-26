@@ -11,31 +11,53 @@ from collections import Counter
 import csv
 from decimal import Decimal
 import hashlib
-import json
 import math
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 
-from .artifacts import ArtifactError, canonical, copy_verified, digest, fingerprint, verify, write_attribution, write_json
+from .artifacts import ArtifactError, canonical, copy_verified, fingerprint, verify, write_attribution, write_json
 from .configuration import normalise
 from .local_process import java_command, require_local_runtime, run_java
-from .prepare_training import RECEIPT_VERSION
+from deploy.uk_training import TRAINING_YEAR
+from .prepare_training import RECEIPT_VERSION, UK_RECEIPT_VERSION
+from .queue_adapter import read_prepared
 from .schema import OUTPUT_CONTRACT, SCHEMA_VERSION
 
 HERE = Path(__file__).resolve().parent
 
 
-def proof_configuration():
+YEAR_EXPORTS = frozenset({
+    "alignment_wealth_flows.csv", "inheritance_balances.csv", "inheritance_death_events.csv",
+    "inheritance_family_links.csv", "inheritance_orphan_exits.csv", "inheritance_orphan_reassignments.csv",
+    "inheritance_synthetic_matches.csv", "inheritance_transfers.csv",
+})
+
+
+ANNUAL_EXPORTS = frozenset({
+    "AlignmentStatistics.csv", "BenefitUnit.csv", "DemographicStatistics.csv",
+    "HealthStatistics.csv", "Household.csv", "LabourStatistics.csv", "Person.csv",
+    "WealthIncomeStatistics.csv", "WellbeingByGender.csv",
+})
+
+
+def proof_configuration(start_year=2019):
+    if start_year not in (2019, TRAINING_YEAR):
+        raise ArtifactError("Unsupported UK training survey")
+    # The new wealth projection can leave the previous saving-rate control inactive.
+    if start_year == TRAINING_YEAR:
+        prefix, parameter, values = "donors", "model_args.donorPoolAveraging", [True, False]
+    else:
+        prefix, parameter, values = "savings", "model_args.savingRate", [0.04, 0.06]
     return normalise({
         "schema_version": SCHEMA_VERSION, "model_release": "local-pinned-jar",
         "dataset_revision": "local-prepared-public-training",
         "experiment": {"name": "Native compatibility proof"},
-        "common": {"country": "UK", "start_year": 2019, "end_year": 2020, "population": 2000},
+        "common": {"country": "UK", "start_year": start_year, "end_year": start_year + 1, "population": 2000},
         "seed_plan": {"mode": "standard", "repetitions": 3},
-        "sweep": {"id_prefix": "savings", "combination": "all", "base": {},
-                  "parameters": {"model_args.savingRate": [0.04, 0.06]}},
+        "sweep": {"id_prefix": prefix, "combination": "all", "base": {},
+                  "parameters": {parameter: values}},
         "output_contract": OUTPUT_CONTRACT,
     })
 
@@ -46,24 +68,31 @@ def csv_summary(path):
     with path.open(newline="", encoding="utf-8") as source:
         reader = csv.reader(source)
         header = next(reader, None)
-        if not header or len(set(header)) != len(header) or not {"run", "time"} <= set(header):
+        year_only = path.name in YEAR_EXPORTS
+        if not header or len(set(header)) != len(header):
+            raise ArtifactError("Missing or invalid CSV header")
+        if year_only:
+            if header[0] != "year" or len(header) < 2 or {"run", "time"} & set(header):
+                raise ArtifactError("Unexpected event export header")
+        elif not {"run", "time"} <= set(header):
             raise ArtifactError("Missing or invalid CSV header")
         keep = [i for i, name in enumerate(header) if name != "run"]
         for row in reader:
             if len(row) != len(header):
                 raise ArtifactError("Incomplete CSV record")
-            time = Decimal(row[header.index("time")])
+            time = Decimal(row[header.index("year" if year_only else "time")])
             if not time.is_finite():
                 raise ArtifactError("Non-finite CSV time")
             years.add(format(time.normalize(), "f"))
-            runs.add(row[header.index("run")])
+            if not year_only:
+                runs.add(row[header.index("run")])
             row_hashes.append(hashlib.sha256(canonical([row[i] for i in keep]).encode()).digest())
             if "wealthTotValue" in header:
                 # Preserve pairing by time/entity, without the operational run ID.
                 indices = [i for i, name in enumerate(header)
                            if name in ("time", "wealthTotValue") or name.startswith("id_")]
                 wealth_hashes.append(hashlib.sha256(canonical([row[i] for i in indices]).encode()).digest())
-    if not row_hashes or len(runs) != 1:
+    if not year_only and (not row_hashes or len(runs) != 1):
         raise ArtifactError("CSV must contain records for exactly one native run")
     hasher = hashlib.sha256(canonical([header[i] for i in keep]).encode())
     for row_hash in sorted(row_hashes):
@@ -74,30 +103,81 @@ def csv_summary(path):
             "file": fingerprint(path)}
 
 
-def inspect_outputs(output, destination, expected_rate):
+def saved_options(option_file):
+    fields = {}
+    for line in option_file.read_text().splitlines():
+        if ": " in line:
+            key, value = line.split(": ", 1)
+            if key in fields:
+                raise ArtifactError("Duplicate native run metadata")
+            fields[key] = value
+    return fields
+
+
+def option_differences(evidence):
+    """Check what Build recorded for each paired seed. Report field names only."""
+    differences = {}
+    for seed in ("606", "607", "608"):
+        native, baseline, scenario = [
+            saved_options(Path(evidence) / label / seed / "options.txt")
+            for label in ("native-reference", "normalised-baseline", "normalised-scenario")
+        ]
+        for name, before, after in (("baseline", native, baseline), ("scenario", baseline, scenario)):
+            changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+            expected = {"donorPoolAveraging"} if name == "scenario" else set()
+            if changed != expected:
+                differences[f"{seed}/{name}"] = sorted(changed ^ expected)
+    return differences
+
+
+def check_balance_keys(folder):
+    """A shared input database must not cause one seed to receive another seed's ledger."""
+    def keys(name, year, identifier):
+        result = set()
+        with (folder / name).open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not {year, identifier} <= set(reader.fieldnames or []):
+                raise ArtifactError(f"Missing balance comparison fields in {name}")
+            for row in reader:
+                key = Decimal(row[year]), row[identifier]
+                if not key[1] or key in result:
+                    raise ArtifactError(f"Missing or duplicate benefit unit in {name}")
+                result.add(key)
+        return result
+
+    units = keys("BenefitUnit.csv", "time", "id_BenefitUnit")
+    balances = keys("inheritance_balances.csv", "year", "benefit_unit_id")
+    if units != balances:
+        raise ArtifactError("Inheritance balances do not match this run's benefit units and years")
+
+
+def inspect_outputs(output, destination, expected_setting, start_year=2019):
     options = sorted(output.glob("*/input/options.txt"))
     if len(options) != 3:
         raise ArtifactError("Expected exactly three native repetitions")
     runs = {}
     for option_file in options:
-        fields = {}
-        for line in option_file.read_text().splitlines():
-            if ": " in line:
-                key, value = line.split(": ", 1)
-                if key in fields:
-                    raise ArtifactError("Duplicate native run metadata")
-                fields[key] = value
+        fields = saved_options(option_file)
         seed = fields.get("randomSeedIfFixed")
         if seed not in {"606", "607", "608"} or seed in runs:
             raise ArtifactError("Unexpected/repeated native seed")
-        expected = {"country": "UK", "startYear": "2019", "endYear": "2020",
-                    "popSize": "2000", "savingRate": str(expected_rate)}
+        years = [str(start_year), str(start_year + 1)]
+        field = "donorPoolAveraging" if start_year == TRAINING_YEAR else "savingRate"
+        expected = {"country": "UK", "startYear": years[0], "endYear": years[1],
+                    "popSize": "2000", field: str(expected_setting).lower()}
         if any(fields.get(key) != value for key, value in expected.items()):
             raise ArtifactError("Native run metadata does not match the submitted settings")
         run = option_file.parent.parent
         csvs = {p.name: csv_summary(p) for p in sorted((run / "csv").glob("*.csv"))}
+        if start_year == TRAINING_YEAR:
+            if not ANNUAL_EXPORTS <= csvs.keys() or any(csvs[n]["years"] != years for n in ANNUAL_EXPORTS):
+                raise ArtifactError("Missing or incomplete UK annual export")
+            if not YEAR_EXPORTS <= csvs.keys() or any(set(csvs[n]["years"]) - set(years) for n in YEAR_EXPORTS):
+                missing = sorted(YEAR_EXPORTS - csvs.keys())
+                raise ArtifactError(f"Missing or out-of-range wealth or inheritance export for seed {seed}, missing {missing}")
+            check_balance_keys(run / "csv")
         for name in ("Person.csv", "BenefitUnit.csv"):
-            if name not in csvs or csvs[name]["years"] != ["2019", "2020"]:
+            if name not in csvs or csvs[name]["years"] != years:
                 raise ArtifactError("Required annual microdata missing or incomplete")
         run_evidence = destination / seed
         run_evidence.mkdir(mode=0o700)
@@ -159,77 +239,112 @@ def differing_columns(reference, candidate):
             "by_time": {key: dict(sorted(value.items())) for key, value in sorted(by_time.items())}}
 
 
-def scenario_income_changes(evidence):
-    # Wealth projection is disabled in this profile. Person.updateNonLabourIncome
-    # applies savingRate / SAVINGS_RATE to capital/pension income instead.
+def scenario_income_changes(evidence, start_year=2019):
+    if start_year == TRAINING_YEAR:
+        entity, field = "BenefitUnit", "yDispMonth"
+    else:
+        entity, field = "Person", "yMiscPersGrossMonth"
+    year = start_year + 1
     result = {}
     for seed in ("606", "607", "608"):
         tables = []
         for label in ("normalised-baseline", "normalised-scenario"):
-            header, rows = keyed_rows(Path(evidence) / label / seed / "csv/Person.csv")
-            if "yMiscPersGrossMonth" not in header:
-                raise ArtifactError("Missing non-labour income field for saving-rate check")
+            header, rows = keyed_rows(Path(evidence) / label / seed / f"csv/{entity}.csv")
+            if field not in header:
+                raise ArtifactError(f"Missing scenario field {field}")
             tables.append(rows)
         before, after = tables
         matched = changed = 0
         for key in before.keys() & after.keys():
-            if Decimal(key[0]) != 2020:
+            if Decimal(key[0]) != year:
                 continue
             try:
-                values = [float(table[key]["yMiscPersGrossMonth"]) for table in tables]
+                values = [float(table[key][field]) for table in tables]
             except ValueError:
                 continue  # Native missing values are not evidence of an income effect.
             if all(math.isfinite(value) for value in values):
                 matched += 1
                 changed += values[0] != values[1]
-        result[seed] = {"matched_finite_2020_records": matched, "changed_records": changed}
-    return {"field": "Person.yMiscPersGrossMonth", "by_seed": result,
+        result[seed] = {f"matched_finite_{year}_records": matched, "changed_records": changed}
+    return {"field": f"{entity}.{field}", "by_seed": result,
             "passed": all(item["changed_records"] > 0 for item in result.values())}
 
 
-def check_results(attempts, evidence, report):
-    # Record independent checks even when baseline equality fails; do not hide
-    # real scientific differences by excluding further fields from comparison.
-    report["scenario_effect"] = scenario_income_changes(evidence)
-    reference, candidate = attempts["native-reference"]["runs"], attempts["normalised-baseline"]["runs"]
-    report["csv_differences"] = {}
+def scientific_differences(reference, candidate, evidence, label):
+    """Count changed scientific fields by seed against the first native launch."""
+    differences = {}
     for seed in reference.keys() & candidate.keys():
         for name in reference[seed].keys() & candidate[seed].keys():
             if reference[seed][name]["scientific_sha256"] != candidate[seed][name]["scientific_sha256"]:
-                report["csv_differences"][f"{seed}/{name}"] = differing_columns(
+                if name in YEAR_EXPORTS:
+                    differences[f"{seed}/{name}"] = {"event_export_changed": True}
+                    continue
+                differences[f"{seed}/{name}"] = differing_columns(
                     Path(evidence) / "native-reference" / seed / "csv" / name,
-                    Path(evidence) / "normalised-baseline" / seed / "csv" / name)
+                    Path(evidence) / label / seed / "csv" / name)
+    return differences
+
+
+def check_results(attempts, evidence, report, start_year=2019):
+    # Record independent checks even when baseline equality fails; do not hide
+    # real scientific differences by excluding further fields from comparison.
+    if start_year == TRAINING_YEAR:
+        report["unexpected_option_differences"] = option_differences(evidence)
+    report["scenario_effect"] = scenario_income_changes(evidence, start_year)
+    reference, candidate = attempts["native-reference"]["runs"], attempts["normalised-baseline"]["runs"]
+    report["csv_differences"] = scientific_differences(reference, candidate, evidence, "normalised-baseline")
+    if "native-repeat" in attempts:
+        repeat = attempts["native-repeat"]["runs"]
+        report["native_repeat_differences"] = scientific_differences(reference, repeat, evidence, "native-repeat")
+        for seed in reference.keys() & repeat.keys():
+            before, after = [saved_options(Path(evidence) / label / seed / "options.txt")
+                             for label in ("native-reference", "native-repeat")]
+            if before != after:
+                raise ArtifactError(f"Native repeat changed saved options for seed {seed}")
+    if report.get("unexpected_option_differences"):
+        raise ArtifactError("Unexpected differences in saved UK options")
     same_scientific_outputs(reference, candidate)
+    if "native-repeat" in attempts:
+        same_scientific_outputs(reference, repeat)
     if not report["scenario_effect"]["passed"]:
+        if start_year == TRAINING_YEAR:
+            raise ArtifactError("Donor averaging scenario has no exported disposable income effect")
         raise ArtifactError("Saving-rate scenario has no exported non-labour income effect")
 
 
-def compare(prepared, output, timeout_seconds=1200):
+def compare(prepared, output, timeout_seconds=1200, *, repeat_native=False):
     require_local_runtime()
     if timeout_seconds <= 0:
         raise ValueError("A positive execution deadline is required")
     prepared, output = Path(prepared).absolute(), Path(output).absolute()
     output.mkdir(mode=0o700)
-    report = {"passed": False, "scope": "local public training, 2000 people, 2019-2020, three repetitions",
+    report = {"passed": False, "scope": "local public training, 2000 people, three repetitions",
               "persistence": "root", "ignored_csv_columns": ["run"], "attempts": {}}
     try:
         write_attribution(output)
-        receipt = json.loads((prepared / "receipt.json").read_text())
+        receipt = read_prepared(prepared)
         identity = receipt["identity"]
-        if identity["format"] != RECEIPT_VERSION or digest(identity) != receipt["sha256"]:
+        if identity["format"] not in (RECEIPT_VERSION, UK_RECEIPT_VERSION):
             raise ArtifactError("Invalid local preparation receipt")
         if fingerprint(prepared / "model.jar") != identity["model"]:
             raise ArtifactError("Prepared model JAR has changed")
         verify(prepared / "input", identity["prepared"])
         report["prepared_sha256"] = receipt["sha256"]
         report["model"] = identity["model"]
-        snapshot = proof_configuration()
+        year = identity["start_year"]
+        report["years"] = [year, year + 1]
+        snapshot = proof_configuration(year)
         write_json(output / "configuration.json", snapshot.as_dict())
         report["configuration_sha256"] = snapshot.configuration_sha256
-        configurations = [("native-reference", (HERE / "native_reference.yml").read_text(), 0.04),
-                          ("normalised-baseline", snapshot.native_yaml("savings-0001"), 0.04),
-                          ("normalised-scenario", snapshot.native_yaml("savings-0002"), 0.06)]
-        for label, configuration, rate in configurations:
+        reference = "native_reference_2021.yml" if year == TRAINING_YEAR else "native_reference.yml"
+        field = "donorPoolAveraging" if year == TRAINING_YEAR else "savingRate"
+        baseline, scenario = snapshot.as_dict()["run_sets"]
+        configurations = [("native-reference", (HERE / reference).read_text(), baseline["model_args"][field]),
+                          ("normalised-baseline", snapshot.native_yaml(baseline["id"]), baseline["model_args"][field]),
+                          ("normalised-scenario", snapshot.native_yaml(scenario["id"]), scenario["model_args"][field])]
+        if repeat_native:
+            configurations.append(("native-repeat", configurations[0][1], baseline["model_args"][field]))
+        for label, configuration, setting in configurations:
             print(f"Running {label}: seeds 606, 607, 608", flush=True)
             evidence = output / label
             evidence.mkdir(mode=0o700)
@@ -248,12 +363,12 @@ def compare(prepared, output, timeout_seconds=1200):
                 seconds = run_java(java_command(prepared / "model.jar",
                                    "simpaths.experiment.SimPathsMultiRun", "-config", "proof.yml", "-P", "root"),
                                    workspace, evidence / "native.log", timeout_seconds)
-                runs = inspect_outputs(workspace / "output", evidence, rate)
+                runs = inspect_outputs(workspace / "output", evidence, setting, year)
             report["attempts"][label] = {"seconds": seconds, "runs": runs}
-        check_results(report["attempts"], output, report)
         verify(prepared / "input", identity["prepared"])
         if fingerprint(prepared / "model.jar") != identity["model"]:
             raise ArtifactError("Model JAR changed during proof")
+        check_results(report["attempts"], output, report, year)
         report["passed"] = True
     except Exception as error:
         report["error"] = str(error)
@@ -268,9 +383,11 @@ def main():
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout-seconds", type=int, default=1200)
+    parser.add_argument("--repeat-native", action="store_true",
+                        help="Repeat the independent native baseline in another fresh JVM")
     args = parser.parse_args()
     try:
-        compare(args.prepared, args.output, args.timeout_seconds)
+        compare(args.prepared, args.output, args.timeout_seconds, repeat_native=args.repeat_native)
     except (ArtifactError, RuntimeError, OSError) as error:
         print(f"FAILED: {error}. Evidence: {args.output}", file=sys.stderr)
         return 1

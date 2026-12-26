@@ -291,6 +291,16 @@ class NativeCompatibilityTests(unittest.TestCase):
         text = snapshot.native_yaml("baseline")
         self.assertEqual(snapshot.native_configuration("baseline"), self.imported(text).native_configuration("imported"))
 
+    def test_native_wealth_section_accepts_only_unset_controls(self):
+        native = normalise(document()).native_configuration("baseline")
+        for value in (None, {}):
+            with self.subTest(value=value):
+                text = yaml.safe_dump(dict(native, wealth_args=value))
+                self.assertEqual(native, self.imported(text).native_configuration("imported"))
+        for value in (False, 0, "", [], {"capInitialHousingResiduals": False}):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigurationError, "native.wealth_args"):
+                self.imported(yaml.safe_dump(dict(native, wealth_args=value)))
+
     def test_native_overrides_paths_and_ignored_controls_rejected(self):
         native = normalise(document()).native_configuration("baseline")
         changes = (("model_args", "randomSeedIfFixed", 123), ("model_args", "fixRandomSeed", False),

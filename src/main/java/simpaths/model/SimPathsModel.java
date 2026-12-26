@@ -574,10 +574,10 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
         System.out.println("Time to load parameters: " + (elapsedTime1 - elapsedTime0)/1000. + " seconds.");
 
         RunDatabasePath = DatabaseUtils.databaseInputUrl;
-        // MultiRun uses a seed-suffixed run directory for CSV exports, while
-        // the engine experiment's runId points to its parent directory.
-        inheritanceOutputDirectory = Path.of(RunDatabasePath).toAbsolutePath().normalize()
-                .getParent().getParent().resolve("csv");
+        // MultiRun can keep the first run's database across seeds. Write the
+        // ledgers alongside this run's annual CSVs, which have a new folder.
+        inheritanceOutputDirectory = Path.of(getEngine().getCurrentExperiment().getOutputFolder(), "csv")
+                .toAbsolutePath().normalize();
 
         if (null == PersistDatabasePath) setPersistDatabasePath(RunDatabasePath);
 

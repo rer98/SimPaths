@@ -5,6 +5,7 @@ Create UK SingleRun Docker contexts for training and user-supplied data.
 @author ross richardson
 """
 import argparse
+import runpy
 from pathlib import Path
 import shutil
 import sys
@@ -60,19 +61,14 @@ def package(profile, repo, output, visualiser_bundle=None):
         manifest = verify(visualiser_bundle)
     # Use the release survey. DatabaseCountryYear describes an already prepared database.
     source = repo / 'input'
-    required_files = ['InitialPopulations/training/training_population_initial_UK_2021.csv',
-                      'UKMOD/UKMODpolicySchedule.xlsx', 'UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx',
-                      'model_parameters/economic_time_series.xlsx']
-    selected = [source / name for name in required_files if (source / name).is_file()]
-    for directory in ('model_parameters', 'alignment_files', 'projections', 'regression_files', 'scenario'):
-        selected.extend(p for p in sorted((source / directory).glob('*.xlsx'))
-                        if p not in selected and not p.name.startswith('~$'))
-    selected.extend(sorted((source / 'UKMOD/UKMODoutput/training').glob('uk_[0-9][0-9][0-9][0-9]_std.txt')))
+    profile_files = runpy.run_path(str(Path(__file__).resolve().parents[1] / "uk_training.py"))
+    _, examples = profile_files["training_files"](source)
+    active = source / profile_files["SCHEDULE"]
+    if not active.is_file():
+        raise ValueError(f"Missing supplied training file: {active.name}")
+    selected = [active, *examples.values()]
     if profile == 'user-data' and (source / 'FILE_DESCRIPTIONS.md').is_file():
         selected.append(source / 'FILE_DESCRIPTIONS.md')
-    for required in required_files:
-        if repo / 'input' / required not in selected:
-            raise ValueError(f'Missing supplied training file: {required}')
     deployment = repo / f'deploy/web-{profile}'
     copies = [(p, p.relative_to(repo)) for p in selected]
     copies += [(repo / name, Path(name)) for name in ['singlerun.jar', 'webserver.properties', 'license.txt', 'COPYRIGHT.md']]

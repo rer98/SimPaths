@@ -22,29 +22,31 @@ from deploy.multirun.dataset_service import prepare_owned, publish_provider
 from deploy.multirun.import_quickstart import UnconfirmedVerification
 from deploy.multirun.container_adapter import container_submission
 from deploy.multirun.compare_native import proof_configuration
+from deploy.uk_training import TRAINING_YEAR
 from deploy.multirun.run_queue_proof import execute_proof
 
 
 def public_example_inputs():
-    # Native tax-donor preparation also needs the model's 2015 base-price policy,
-    # although the proof only simulates 2019–2020. Keep files and schedule together.
-    policy_years = (2015, 2019, 2020)
-    files = [ROOT/'input/InitialPopulations/training/population_initial_UK_2019.csv',
-             *(ROOT/f'input/EUROMODoutput/training/uk_{year}_std.txt' for year in policy_years)]
-    request = dict(year=2019, schedule=[
+    # Include the base-price system even though the experiment starts later.
+    policy_years = (2015, TRAINING_YEAR, TRAINING_YEAR + 1)
+    files = [ROOT/f'input/InitialPopulations/training/training_population_initial_UK_{TRAINING_YEAR}.csv',
+             *(ROOT/f'input/UKMOD/UKMODoutput/training/uk_{year}_std.txt' for year in policy_years)]
+    request = dict(year=TRAINING_YEAR, schedule=[
         [f'uk_{year}_std.txt', str(year), str(year), 'Training example'] for year in policy_years])
     return files, request
 
 
 def receive_public_inputs(service,owner,files,*,output,**preparation):
     """Reject malformed content before replacing its required logical filename."""
+    # Simulate an ordinary upload. Only the distributed example has this prefix.
+    population_name = files[0].name.removeprefix("training_")
     policies=[]
     for path in files[1:]:
         with path.open('rb') as stream:
             policies.append(service.receive(owner,path.name,stream,expected_bytes=path.stat().st_size))
     print('Checking rejection of an invalid population upload',flush=True)
     body=b'invalid\n1\n'
-    invalid=service.receive(owner,files[0].name,io.BytesIO(body),expected_bytes=len(body))
+    invalid=service.receive(owner,population_name,io.BytesIO(body),expected_bytes=len(body))
     try:
         prepare_owned(service,owner,[invalid,*policies],output=output,**preparation)
     except ArtifactError as error:
@@ -62,7 +64,7 @@ def receive_public_inputs(service,owner,files,*,output,**preparation):
     if cleared!=dict(removed=[invalid],retained=[]):
         raise RuntimeError('Malformed proof upload was not removed')
     with files[0].open('rb') as stream:
-        population=service.receive(owner,files[0].name,stream,expected_bytes=files[0].stat().st_size)
+        population=service.receive(owner,population_name,stream,expected_bytes=files[0].stat().st_size)
     return [population,*policies]
 
 
@@ -134,7 +136,7 @@ def execute(output):
         receipt=result['receipt']
         report['prepared_fingerprint']=receipt['sha256']
         # Exercise the model/platform boundary using the actual prepared receipt.
-        config=proof_configuration().editable_configuration()
+        config=proof_configuration(request['year']).editable_configuration()
         if retained:config['model_release']=release_id
         config['dataset_revision']=result['dataset_id']
         args=container_submission(config,prepared,receipt['identity']['source_image'])

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 
+from deploy.uk_training import POLICY_YEARS, training_files
 from .artifacts import ArtifactError, digest, fingerprint, inventory, snapshot_files, write_attribution, write_json
 from .local_process import java_command, require_local_runtime, run_java
 
@@ -18,21 +19,12 @@ ROOT = Path(__file__).resolve().parents[2]
 RECEIPT_VERSION = "simpaths.multirun.prepared-training.v1-draft"
 
 
+UK_RECEIPT_VERSION = "simpaths.multirun.prepared-training.uk-2026.12.24"
+
+
 def training_sources(input_directory):
-    """Only bundled CSV/UKMOD examples and model parameter workbooks; never a DB."""
-    root = Path(input_directory)
-    sources = {p.name: p for p in root.glob("*.xlsx")
-               if p.name not in ("DatabaseCountryYear.xlsx", "EUROMODpolicySchedule.xlsx")}
-    training = root / "EUROMODoutput" / "training"
-    sources["EUROMODpolicySchedule.xlsx"] = training / "EUROMODpolicySchedule.xlsx"
-    sources["InitialPopulations/population_initial_UK_2019.csv"] = (
-        root / "InitialPopulations" / "training" / "population_initial_UK_2019.csv")
-    # The bundled schedule refers to every annual policy through 2026. Keep the
-    # native schedule unchanged, including policies before the simulation starts.
-    for year in range(2011, 2027):
-        name = f"uk_{year}_std.txt"
-        sources["EUROMODoutput/" + name] = training / name
-    return sources
+    """Build the same model paths as SingleRun when activating public examples."""
+    return training_files(input_directory)[1]
 
 
 def prepare(input_directory, jar, output, timeout_seconds=3600):
@@ -43,7 +35,7 @@ def prepare(input_directory, jar, output, timeout_seconds=3600):
     output.mkdir(mode=0o700)  # Refuse reuse of any existing destination.
     try:
         write_attribution(output)
-        sources = training_sources(input_directory)
+        year, sources = training_files(input_directory)
         required = sum(p.stat().st_size for p in sources.values()) + 3 * 1024**3
         if shutil.disk_usage(output).free < required:
             raise ArtifactError("Insufficient space for a source copy, prepared database and 2 GiB headroom")
@@ -54,7 +46,7 @@ def prepare(input_directory, jar, output, timeout_seconds=3600):
         source_files = snapshot_files(sources, working / "input")
         print("Preparing population and donor database in a separate JVM", flush=True)
         seconds = run_java(java_command(output / "model.jar",
-                           "simpaths.experiment.SimPathsUserDataPreparation", "2019", heap="3g"),
+                           "simpaths.experiment.SimPathsUserDataPreparation", str(year), heap="3g"),
                            working, output / "preparation.log", timeout_seconds)
         if "WEB_PREP:Preparation complete" not in (output / "preparation.log").read_text():
             raise ArtifactError("Preparation completion marker missing")
@@ -65,8 +57,8 @@ def prepare(input_directory, jar, output, timeout_seconds=3600):
         # The worker must not rewrite the selected source data or schedule.
         if any(prepared.get(name) != value for name, value in source_files.items()):
             raise ArtifactError("Preparation changed a selected source file")
-        identity = {"format": RECEIPT_VERSION, "source": "bundled-public-training",
-                    "country": "UK", "start_year": 2019, "policy_years": [2011, 2026],
+        identity = {"format": UK_RECEIPT_VERSION, "source": "bundled-public-training",
+                    "country": "UK", "start_year": year, "policy_years": [POLICY_YEARS[0], POLICY_YEARS[-1]],
                     "model": model, "sources": source_files, "prepared": prepared}
         receipt = {"identity": identity, "sha256": digest(identity),
                    "preparation_seconds": seconds}

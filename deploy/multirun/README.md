@@ -238,7 +238,7 @@ The combined command automatically removes large preparation/run copies on both
 success and failure, retaining the evidence:
 
 ```bash
-python -m deploy.multirun.run_local_proof --output /path/to/new/proof-directory
+python -m deploy.multirun.run_local_proof --output /path/to/new/proof-directory --repeat-native
 ```
 
 For repeated comparisons against one retained prepared snapshot, use these
@@ -251,34 +251,49 @@ python -m deploy.multirun.compare_native \
   --output /path/to/new/comparison-directory
 ```
 
-Preparation copies the bundled UK 2019 population, bundled 2011–2026 policy
-schedule/donor files and current model parameter workbooks. It **does not read the
-checkout's active input database or the two generated selection workbooks**. It
-invokes the existing `SimPathsUserDataPreparation` worker and records SHA-256
-hashes of the source files, prepared files and the copied model JAR. A successful
-receipt is written only after normal worker completion and output checks. Partial
-preparation files are removed on failure; the private diagnostic log is retained.
+The current UK profile copies the 2021 training population, all 16 UKMOD
+outputs for 2011–2026, the training schedule and the release workbooks. It
+ignores the checkout's active database and generated year selections.
+The preparation worker writes the selected year into the top-level
+`DatabaseCountryYear.xlsx`. The preparation receipt records SHA-256
+hashes of the sources, prepared files and model JAR. A failed attempt
+retains diagnostics and removes partial preparation files.
 
-The comparison runs an independently written native reference, a generated
-baseline and a generated saving-rate scenario, sequentially. Each uses 2,000
-people, 2019–2020 and seeds 606, 607, 608. `-P root` is explicit: the native model
-may reuse its processed population within a Run Set. Each Run Set starts with a
-separate fresh copy of the same prepared inputs. No hard links or shared writable
-databases are used. Hashes are checked again when copying and after execution.
+The comparison launches a fresh JVM and private copy of the prepared
+data for each of three configurations. In each JVM the model runs 2021–2022
+with target population 2,000 and seeds 606, 607 and 608. Native `-P root`
+allows reuse of the processed population across repetitions within that
+configuration. No working database is shared across configurations.
 
-Checks require normal process exit, three distinct expected seeds in native
-options files, matching population/years/saving rates, and annual Person and
-BenefitUnit records for both years. All exported scientific CSV fields and IDs
-are compared exactly as multisets, excluding only the operational `run` column.
-The saving-rate scenario must change finite 2020 person non-labour income
-(`yMiscPersGrossMonth`) for each seed. This profile disables explicit wealth
-projection, so unchanged benefit-unit wealth is not a scenario failure.
-Evidence retains configurations, options, CSV files, private logs and a JSON
-report; large temporary run directories are removed, including on failure.
-If exact baseline comparison fails, the report includes differing-column counts
-by year, without publishing row contents. The saving-rate check is recorded
-independently. Receipt flags remain scientific fields and are not excluded to
-make a non-reproducible run pass.
+| Configuration | Source | Donor pool averaging |
+|---|---|---|
+| Native reference | [Independent YAML](native_reference_2021.yml) | On |
+| Generated baseline | Normalised settings from the adapter | On |
+| Generated scenario | Same settings with one option changed | Off |
+
+Compare saved Build options by seed. The two baselines must agree and
+only `donorPoolAveraging` may change for the scenario. Require all nine
+annual exports for both years and all eight wealth and inheritance event
+exports. Events such as orphan reassignments may have a header only.
+Every benefit unit and year must have exactly one corresponding row in
+`inheritance_balances.csv`. Compare the baselines
+as exact multisets of CSV rows with all IDs, monetary fields, receipt
+flags and duplicate rows retained. Exclude only the operational `run`
+column. A change to a receipt flag still fails exact agreement.
+
+Report the effect of the scenario independently. At least one matched
+benefit unit per seed must change its finite monthly disposable income
+(`yDispMonth`) in 2022. The comparison retains options, configurations,
+CSVs, logs and a JSON report. Review differences by seed and year
+before attributing them to the adapter. The optional `--repeat-native`
+flag shown above adds three simulations with the same native YAML in a
+fresh JVM. Both commands that run the comparison support the flag. The
+report lists repeat discrepancies separately under
+`native_repeat_differences`. Either comparison can fail the check.
+
+The separate 2019 receipt format still uses the 2019–2020 saving-rate
+comparison and 2020 non-labour income (`yMiscPersGrossMonth`). Keep
+that test for those prepared datasets.
 
 The tools need several GiB of free disk space and run one JVM at a time (3 GiB
 preparation heap, 2 GiB simulation heap, two active Java processors). They check

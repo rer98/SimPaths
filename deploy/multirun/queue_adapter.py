@@ -19,7 +19,8 @@ from .artifacts import (ArtifactError, copy_verified, digest, fingerprint, inven
                         verify, write_json)
 from .configuration import normalise
 from .local_process import java_command, require_local_runtime
-from .prepare_training import RECEIPT_VERSION, ROOT
+from .prepare_training import RECEIPT_VERSION, UK_RECEIPT_VERSION, ROOT
+from deploy.uk_training import TRAINING_YEAR, SCHEDULE, ECONOMIC, POLICY_YEARS
 from . import prepared_dataset
 
 # These supported model fields are absent from the native options.txt writer.
@@ -60,8 +61,28 @@ def read_prepared(prepared):
         return prepared_dataset.check_receipt(receipt)
     if identity["format"] == prepared_dataset.INPUT_FORMAT:
         return prepared_dataset.check_input_receipt(receipt)
-    if (identity["format"] != RECEIPT_VERSION or identity["source"] != "bundled-public-training"
-            or identity["country"] != "UK" or identity["start_year"] != 2019
+    if identity["format"] == UK_RECEIPT_VERSION:
+        year = TRAINING_YEAR
+        required = {SCHEDULE, ECONOMIC, f"InitialPopulations/population_initial_UK_{year}.csv"}
+        required.update(f"UKMOD/UKMODoutput/uk_{y}_std.txt" for y in POLICY_YEARS)
+        sources = identity.get("sources")
+        prepared_files = identity.get("prepared")
+        prepared_dataset.check_manifest(sources)
+        prepared_dataset.check_manifest(prepared_files)
+        prepared_dataset.check_manifest({"model.jar": identity.get("model")})
+        generated = {"input.mv.db", "DatabaseCountryYear.xlsx", "tax_donor_population_UK.csv"}
+        if (not required <= sources.keys() or generated & sources.keys()
+                or any(not prepared_files.get(name, {}).get("bytes") for name in generated)
+                or not identity["model"]["bytes"] or any(not item["bytes"] for item in sources.values())
+                or any(identity["prepared"].get(name) != item for name, item in sources.items())
+                or identity.get("policy_years") != [POLICY_YEARS[0], POLICY_YEARS[-1]]):
+            raise ArtifactError("Incomplete UK training release")
+    elif identity["format"] == RECEIPT_VERSION:
+        year = 2019
+    else:
+        raise ArtifactError("Unsupported training release")
+    if (identity["source"] != "bundled-public-training"
+            or identity["country"] != "UK" or identity["start_year"] != year
             or digest(identity) != receipt["sha256"]):
         raise ArtifactError("Unsupported or invalid prepared public-data receipt")
     return receipt
@@ -77,9 +98,9 @@ def submission_arguments(configuration, prepared):
         prepared_dataset.validate_selection(frozen, receipt)
     elif receipt['identity']['format'] == prepared_dataset.INPUT_FORMAT:
         prepared_dataset.validate_input_selection(frozen, receipt)
-    elif (common["start_year"] != 2019 or common["end_year"] != 2020
+    elif (common["start_year"] != receipt["identity"]["start_year"] or common["end_year"] != common["start_year"] + 1
             or common["population"] > 2000 or len(frozen["seed_plan"]["seeds"]) > 3):
-        raise ArtifactError("Local queue proof supports 2019–2020, at most 2000 people and three repetitions")
+        raise ArtifactError("Local queue proof supports two years from the survey year, at most 2000 people and three repetitions")
     for run in frozen['run_sets']:
         if (run.get('dataset_revision', frozen['dataset_revision']) != frozen['dataset_revision']
                 or run.get('common', common) != common):

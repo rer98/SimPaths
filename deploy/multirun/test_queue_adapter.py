@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from deploy.multirun.artifacts import ArtifactError, digest, fingerprint, write_json
 from deploy.multirun.compare_native import proof_configuration
-from deploy.multirun.prepare_training import RECEIPT_VERSION
+from deploy.multirun.prepare_training import RECEIPT_VERSION, UK_RECEIPT_VERSION
 from deploy.multirun.queue_adapter import (OPTIONS_NOT_EXPORTED, SimPathsLocalAdapter,
     execute, read_prepared, require_workspace_space, submission_arguments, validate_outputs,
     result_catalogue, result_name, result_settings)
@@ -36,6 +36,37 @@ class QueueAdapterTests(unittest.TestCase):
         self.lease = SimpleNamespace(specification=self.spec, configuration_id="savings-0001")
         self.work = self.root / "work"
         self.work.mkdir()
+
+    def test_uk_training_receipt_requires_matching_survey_schedule_and_generated_data(self):
+        from deploy.multirun.run_queue_proof import proof_execution
+        item = {"sha256": "b"*64, "bytes": 123}
+        schedule = "UKMOD/UKMODpolicySchedule.xlsx"
+        names = [schedule, "InitialPopulations/population_initial_UK_2021.csv",
+                 "model_parameters/economic_time_series.xlsx"]
+        names.extend(f"UKMOD/UKMODoutput/uk_{year}_std.txt" for year in range(2011, 2027))
+        sources = dict.fromkeys(names, item)
+        prepared = sources | dict.fromkeys(["input.mv.db", "DatabaseCountryYear.xlsx", "tax_donor_population_UK.csv"], item)
+        identity = dict(format=UK_RECEIPT_VERSION, source="bundled-public-training", country="UK",
+                        start_year=2021, policy_years=[2011, 2026], model=item, sources=sources, prepared=prepared)
+
+        def save(data):
+            (self.prepared / "receipt.json").write_text(json.dumps({"identity": data, "sha256": digest(data)}))
+
+        save(identity)
+        configuration, _ = proof_execution(read_prepared(self.prepared))
+        self.assertEqual(configuration["common"]["start_year"], 2021)
+        self.assertEqual(configuration["common"]["end_year"], 2022)
+        submission = submission_arguments(configuration, self.prepared)
+        self.assertEqual([run["parameters"]["run_sets"][0]["model_args"]["donorPoolAveraging"]
+                          for run in submission["run_sets"]], [True, False])
+        with self.assertRaises(ArtifactError):
+            submission_arguments(self.configuration.editable_configuration(), self.prepared)
+        for changes in ({"start_year": 2019}, {"prepared": prepared | {schedule: item | {"bytes": 1}}},
+                        {"sources": {name: item for name in names if "2024" not in name}},
+                        {"prepared": sources}, {"prepared": prepared | {"input.mv.db": item | {"bytes": 0}}}):
+            save(identity | changes)
+            with self.assertRaises(ArtifactError):
+                read_prepared(self.prepared)
 
     def outputs(self):
         native = self.configuration.native_configuration("savings-0001")

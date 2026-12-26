@@ -114,11 +114,13 @@ class ReleaseRefreshTests(unittest.TestCase):
     def test_invalid_content_reaches_preparation_and_clears_its_name_before_valid_upload(self):
         service,files,request,uploads=self.public_upload_fixture()
         output=self.root/'invalid'
+        logical = ['population_initial_UK_2021.csv', 'uk_2015_std.txt', 'uk_2021_std.txt', 'uk_2022_std.txt']
+        self.assertEqual(files[0].name, 'training_' + logical[0])
         def reject(staged,selection,image,directory,frontend,timeout):
-            self.assertEqual(selection['year'],2019)
+            self.assertEqual(selection['year'],2021)
             selected=staged/'uploads'
-            self.assertEqual({p.name for p in selected.iterdir()},{p.name for p in files})
-            self.assertEqual((selected/files[0].name).read_bytes(),b'invalid\n1\n')
+            self.assertEqual({p.name for p in selected.iterdir()},set(logical))
+            self.assertEqual((selected/logical[0]).read_bytes(),b'invalid\n1\n')
             (directory/'preparation.log').write_text('Preparation failed while validating selected files.\n')
             raise ArtifactError('Input preparation failed; see preparation.log')
         with patch('deploy.multirun.prepare_inputs.docker',return_value=json.dumps([dict(Id=IMAGE,Config={})])), \
@@ -130,7 +132,7 @@ class ReleaseRefreshTests(unittest.TestCase):
         service.publish.assert_not_called()
         service.clear_uploads.assert_called_once_with('owner',['upload-4'])
         self.assertNotIn('upload-4',uploads)
-        self.assertEqual([uploads[key]['name'] for key in ids],[p.name for p in files])
+        self.assertEqual([uploads[key]['name'] for key in ids],logical)
         self.assertEqual(uploads[ids[0]]['path'].read_bytes(),files[0].read_bytes())
         self.assertFalse((output/'receipt.json').exists())
 

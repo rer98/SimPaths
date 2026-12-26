@@ -373,7 +373,13 @@ def import_native_yaml(text, *, model_release, dataset_revision, name, limits=Li
     native = load_yaml(text, limits)
     required = {"maxNumberOfRuns", "randomSeed", "startYear", "endYear", "popSize"}
     _mapping(native, "native", required | {"countryString", "executeWithGui", "integrationTest",
-                                          "model_args", "collector_args", "innovation_args", "parameter_args"}, required)
+                                          "model_args", "collector_args", "innovation_args", "parameter_args",
+                                          "wealth_args"}, required)
+    # The 2026.12.24 example has an empty wealth section. Until these controls
+    # round-trip through the web schema, never silently drop a supplied value.
+    wealth = native.get("wealth_args")
+    if wealth is not None and (type(wealth) is not dict or wealth):
+        raise ConfigurationError("native.wealth_args", "only an empty wealth section is supported")
     if native.get("countryString", "United Kingdom") != "United Kingdom":
         raise ConfigurationError("native.countryString", "only United Kingdom is supported")
     for key in ("executeWithGui", "integrationTest"):

@@ -1,0 +1,20 @@
+# (C) Copyright 2026, by Ross Richardson
+# Independently specified native baseline for the local MultiRun comparison.
+# @author ross richardson
+maxNumberOfRuns: 3
+executeWithGui: false
+randomSeed: 606
+startYear: 2021
+endYear: 2022
+popSize: 2000
+model_args:
+  donorPoolAveraging: true
+collector_args:
+  exportToCSV: true
+  exportToDatabase: false
+  persistPersons: true
+  persistBenefitUnits: true
+parameter_args:
+  trainingFlag: false
+innovation_args:
+  randomSeedInnov: true

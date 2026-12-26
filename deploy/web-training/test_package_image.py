@@ -30,6 +30,8 @@ class PackagingTests(unittest.TestCase):
                         'input/InitialPopulations/private.csv', 'input/model_parameters/economic_time_series.xlsx',
                         'webserver.properties', 'license.txt', 'COPYRIGHT.md',
                         'deploy/web-training/Dockerfile', 'deploy/web-training/README.md']
+            fixtures += [f'input/UKMOD/UKMODoutput/training/uk_{year}_std.txt'
+                         for year in range(2011, 2027) if year != 2019]
             for relative in fixtures:
                 path = repo / relative
                 path.parent.mkdir(parents=True, exist_ok=True)

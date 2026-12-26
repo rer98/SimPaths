@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from deploy.multirun.artifacts import ArtifactError, copy_verified, digest, inventory, snapshot_files, verify
 from deploy.multirun.compare_native import (
-    check_results, csv_summary, differing_columns, inspect_outputs, keyed_rows,
+    ANNUAL_EXPORTS, YEAR_EXPORTS, option_differences, check_results, csv_summary, differing_columns, inspect_outputs, keyed_rows,
     same_scientific_outputs, scenario_income_changes,
 )
 from deploy.multirun.local_process import java_command, require_local_runtime, run_java
@@ -84,14 +84,28 @@ class ArtifactTests(unittest.TestCase):
             inventory(self.root)
 
     def test_training_selection_excludes_active_database_and_generated_workbooks(self):
-        for name in ("DatabaseCountryYear.xlsx", "EUROMODpolicySchedule.xlsx", "input.mv.db", "reg_wages.xlsx"):
+        from deploy.uk_training import ECONOMIC, SCHEDULE
+        for name in ("DatabaseCountryYear.xlsx", SCHEDULE, "input.mv.db", "regression_files/reg_wages.xlsx",
+                     "InitialPopulations/training/training_population_initial_UK_2021.csv", ECONOMIC,
+                     "UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx",
+                     "UKMOD/UKMODoutput/training/DatabaseCountryYear.xlsx",
+                     *(f"UKMOD/UKMODoutput/training/uk_{year}_std.txt" for year in range(2011, 2027))):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).touch()
         sources = training_sources(self.root)
-        self.assertNotIn("input.mv.db", sources)
-        self.assertNotIn("DatabaseCountryYear.xlsx", sources)
-        self.assertEqual(self.root / "EUROMODoutput/training/EUROMODpolicySchedule.xlsx",
-                         sources["EUROMODpolicySchedule.xlsx"])
-        self.assertIn("reg_wages.xlsx", sources)
+        self.assertFalse(any(name.endswith(("input.mv.db","DatabaseCountryYear.xlsx")) for name in sources))
+        self.assertEqual(self.root / "UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx", sources[SCHEDULE])
+        self.assertIn("regression_files/reg_wages.xlsx", sources)
+        self.assertIn("InitialPopulations/population_initial_UK_2021.csv", sources)
+        self.assertEqual(16, sum(k.endswith(".txt") for k in sources))
+        other = self.root / "InitialPopulations/training/training_population_initial_UK_2019.csv"
+        other.touch()
+        with self.assertRaisesRegex(ValueError, "one UK training survey"):
+            training_sources(self.root)
+        other.unlink()
+        (self.root / "UKMOD/UKMODoutput/training/uk_2024_std.txt").unlink()
+        with self.assertRaisesRegex(ValueError, "uk_2024_std"):
+            training_sources(self.root)
 
     def test_scientific_comparison_ignores_only_run_column_and_row_order(self):
         csv = self.root / "a.csv"
@@ -105,6 +119,78 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaises(ArtifactError):
             same_scientific_outputs({"606": {"Person.csv": before}},
                                     {"606": {"Person.csv": csv_summary(csv)}})
+
+    def test_event_exports_preserve_duplicate_rows_and_allow_zero_events(self):
+        events = self.root / "inheritance_transfers.csv"
+        events.write_text("year,value\n")
+        self.assertEqual(csv_summary(events)["records"], 0)
+        events.write_text("year,value\n2021,2\n2022,3\n")
+        first = csv_summary(events)["scientific_sha256"]
+        events.write_text("year,value\n2022,3\n2021,2\n")
+        self.assertEqual(csv_summary(events)["scientific_sha256"], first)
+        events.write_text("year,value\n2021,2\n2022,3\n2021,2\n")
+        self.assertNotEqual(csv_summary(events)["scientific_sha256"], first)
+        self.source.write_text(events.read_text())
+        with self.assertRaises(ArtifactError):
+            csv_summary(self.source)
+
+    def test_current_proof_years_exports_and_donor_scenario(self):
+        for label, averaging, amount in (("normalised-baseline", "true", 40), ("normalised-scenario", "false", 50)):
+            directory = self.root / label
+            directory.mkdir()
+            for seed in (606, 607, 608):
+                run = self.root / label / str(seed)
+                (run / "csv").mkdir(parents=True)
+                (run / "input").mkdir()
+                (run / "input/options.txt").write_text(
+                    f"country: UK\nstartYear: 2021\nendYear: 2022\npopSize: 2000\n"
+                    f"randomSeedIfFixed: {seed}\ndonorPoolAveraging: {averaging}\n")
+                for export in ANNUAL_EXPORTS:
+                    entity = Path(export).stem
+                    (run / "csv" / export).write_text(
+                        f"run,time,id_{entity},yDispMonth\n1,2021,5,40\n1,2022,5,{amount}\n")
+                for name in YEAR_EXPORTS:
+                    (run / "csv" / name).write_text("year,event\n")
+                (run / "csv/inheritance_balances.csv").write_text("year,benefit_unit_id\n2022,5\n2021,5\n")
+            evidence = directory / "evidence"
+            evidence.mkdir()
+            self.assertEqual(len(inspect_outputs(directory, evidence, averaging == "true", 2021)), 3)
+        self.assertTrue(scenario_income_changes(self.root, 2021)["passed"])
+        annual = directory / "606/csv/Household.csv"
+        valid = annual.read_text()
+        annual.write_text("run,time,id_Household\n1,2022,5\n")
+        with self.assertRaisesRegex(ArtifactError, "annual export"):
+            inspect_outputs(directory, self.root, False, 2021)
+        annual.write_text(valid)
+        balances = directory / "606/csv/inheritance_balances.csv"
+        valid = balances.read_text()
+        for bad in ("2021,5\n2022,9\n", "2022,5\n2022,5\n", ""):
+            balances.write_text("year,benefit_unit_id\n" + bad)
+            with self.assertRaisesRegex(ArtifactError, "benefit unit"):
+                inspect_outputs(directory, self.root, False, 2021)
+        balances.write_text(valid)
+        first = directory / "606/csv/inheritance_transfers.csv"
+        for example in ("year,event\n2019,test\n", None):
+            if example:
+                first.write_text(example)
+            else:
+                first.unlink()
+            with self.assertRaises(ArtifactError):
+                inspect_outputs(directory, self.root, False, 2021)
+
+    def test_all_saved_uk_options_are_paired_by_seed(self):
+        for label in ("native-reference", "normalised-baseline", "normalised-scenario"):
+            for seed in ("606", "607", "608"):
+                path = self.root / label / seed / "options.txt"
+                path.parent.mkdir(parents=True)
+                averaging = "false" if label == "normalised-scenario" else "true"
+                path.write_text(f"donorPoolAveraging: {averaging}\nrandomSeedIfFixed: {seed}\n")
+        self.assertEqual({}, option_differences(self.root))
+        path.write_text(path.read_text() + "projectSocialCare: false\n")
+        self.assertEqual({"608/scenario": ["projectSocialCare"]}, option_differences(self.root))
+        path.write_text(path.read_text() + "randomSeedIfFixed: 607\n")
+        with self.assertRaisesRegex(ArtifactError, "Duplicate"):
+            option_differences(self.root)
 
     def test_empty_truncated_and_missing_repetitions_fail(self):
         for content in ("", "run,time,value\n", "run,time,value\nx,2019\n",
@@ -142,13 +228,14 @@ class ArtifactTests(unittest.TestCase):
 
     def test_receipt_only_written_after_complete_valid_preparation(self):
         def worker(command, workspace, log, timeout):
+            self.assertEqual(command[-1], "2021")
             for name in ("input.mv.db", "tax_donor_population_UK.csv", "DatabaseCountryYear.xlsx"):
                 (workspace / "input" / name).write_text("prepared")
             log.write_text("WEB_PREP:Preparation complete\n")
             return 1.0
 
         with patch("deploy.multirun.prepare_training.require_local_runtime"), \
-             patch("deploy.multirun.prepare_training.training_sources", return_value={"test.csv": self.source}), \
+             patch("deploy.multirun.prepare_training.training_files", return_value=(2021, {"test.csv": self.source})), \
              patch("deploy.multirun.prepare_training.shutil.disk_usage") as disk, \
              patch("deploy.multirun.prepare_training.run_java", side_effect=worker):
             disk.return_value.free = 10 * 1024**3
@@ -166,7 +253,7 @@ class ArtifactTests(unittest.TestCase):
             raise RuntimeError("failed")
 
         with patch("deploy.multirun.prepare_training.require_local_runtime"), \
-             patch("deploy.multirun.prepare_training.training_sources", return_value={"test.csv": self.source}), \
+             patch("deploy.multirun.prepare_training.training_files", return_value=(2021, {"test.csv": self.source})), \
              patch("deploy.multirun.prepare_training.shutil.disk_usage") as disk, \
              patch("deploy.multirun.prepare_training.run_java", side_effect=worker):
             disk.return_value.free = 10 * 1024**3
@@ -235,6 +322,30 @@ class ArtifactTests(unittest.TestCase):
         before.write_text("run,time,id_BenefitUnit,value\na,2020,1,1\na,2020,1,2\n")
         with self.assertRaisesRegex(ArtifactError, "Duplicate entity/time"):
             keyed_rows(before)
+
+    def test_native_repeat_differences_are_independent_and_fail_strict_comparison(self):
+        attempts = {}
+        for label in ("native-reference", "normalised-baseline", "normalised-scenario", "native-repeat"):
+            attempts[label] = {"runs": {}}
+            for seed in ("606", "607", "608"):
+                folder = self.root / label / seed
+                (folder / "csv").mkdir(parents=True)
+                (folder / "options.txt").write_text(f"randomSeedIfFixed: {seed}\n")
+                income = 2 if label == "normalised-scenario" else 1
+                flag = int(label == "native-repeat")
+                data = folder / "csv/Person.csv"
+                data.write_text("run,time,id_Person,yMiscPersGrossMonth,yBenUCReceivedFlag\n"
+                                f"1,2020,5,{income},{flag}\n")
+                attempts[label]["runs"][seed] = {data.name: csv_summary(data)}
+        report = {}
+        with self.assertRaisesRegex(ArtifactError, "Scientific CSV differences"):
+            check_results(attempts, self.root, report)
+        self.assertEqual({}, report["csv_differences"])
+        self.assertEqual({"yBenUCReceivedFlag": 1},
+                         report["native_repeat_differences"]["607/Person.csv"]["columns"])
+        (self.root / "native-repeat/606/options.txt").write_text("randomSeedIfFixed: 5\n")
+        with self.assertRaisesRegex(ArtifactError, "Native repeat changed saved options"):
+            check_results(attempts, self.root, {})
 
     def test_scenario_income_effect_requires_each_seed_and_survives_baseline_failure(self):
         attempts = {}

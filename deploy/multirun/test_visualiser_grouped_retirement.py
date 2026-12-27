@@ -26,6 +26,8 @@ class Cleanup(TestCase):
         self.h.setUp()
         self.addCleanup(self.h.doCleanups)
         b=f.backend
+        from .visualiser_summary_cache import SummaryPruneBusy
+        b.prune_busy_errors=(SummaryPruneBusy,)
         b.summary_cache=self.h.cache
         for method in ('prune_source_summaries','prune_deleted_sources'):
             setattr(b,method,getattr(VisualiserBackend,method).__get__(b))
@@ -135,12 +137,13 @@ class Cleanup(TestCase):
         self.h.publish('alt')
         v._requested_pending=keys.copy()
         original=self.h.cache.prune_deleted_sources
-        def during(sources):
+        def during(sources, *, blocking):
+            self.assertFalse(blocking)
             self.assertEqual(len(sources),3)
             for k in keys:
                 with self.assertRaises(BlockingIOError):
                     with lock(v._path(k)/'job.lock',shared=True):pass
-            original(sources)
+            original(sources,blocking=blocking)
         with patch.object(self.h.cache,'prune_deleted_sources',side_effect=during) as called:
             v.retire()
             called.assert_called_once()

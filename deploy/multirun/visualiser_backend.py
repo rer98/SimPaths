@@ -86,7 +86,8 @@ class VisualiserBackend:
         if summary_cache_root is not None:
             if not self.supports_summary_cache:
                 raise ValueError('Summary reuse requires a reviewed build with role-independent metrics')
-            from .visualiser_summary_cache import SummaryCache
+            from .visualiser_summary_cache import SummaryCache, SummaryPruneBusy
+            self.prune_busy_errors=(SummaryPruneBusy,)
             self.summary_cache=SummaryCache(summary_cache_root, maximum_bytes=summary_cache_bytes,
                                             maximum_entries=summary_cache_entries,compression=True)
         from .visualiser_summary_holds import SummaryCapacityError
@@ -171,14 +172,16 @@ class VisualiserBackend:
     def prune_deleted_sources(self, sources):
         """The caller holds the corresponding publication locks through retirement."""
         if self.summary_cache is not None:
-            return self.summary_cache.prune_deleted_sources(sources)
+            # A backup can hold this lock throughout summary capture. Yield
+            # before mutation so unrelated publications can use maintenance.
+            return self.summary_cache.prune_deleted_sources(sources, blocking=False)
 
     def prune_source_summaries(self, *, owner, configuration, job, attempt, unless_held=False):
         """Retire one source without discarding another experiment's baseline."""
         if self.summary_cache is None:
             return dict(entries=0,bytes=0)
         return self.summary_cache.prune(owner=owner,configuration=configuration,job=job,
-                                       attempt=attempt,unless_held=unless_held)
+                                       attempt=attempt,unless_held=unless_held,blocking=False)
 
     def retain_summaries(self, owner, experiment, comparisons, *, owner_entries,check=None,wait_seconds=5):
         """Retain authorised dependency plans, independently of worker resources."""

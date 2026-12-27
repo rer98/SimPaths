@@ -5,7 +5,7 @@ Callers verify source authority; raw descriptors are checked before reuse unless
 recorded routine expiry explicitly permits retained-summary-only processing.
 @author ross richardson
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import gzip
 import hashlib
@@ -128,6 +128,10 @@ class _WithdrawalScan:
                 self.next[key] = (self.now + HINT_SECONDS, stamp, self.cache.entry_bytes,
                                   _source(small), from_name, size, dict(identity=small))
         return receipt, total, used
+
+
+class SummaryPruneBusy(Exception):
+    """The cache lock was unavailable before any retirement changes."""
 
 
 class SummaryCache:
@@ -385,7 +389,20 @@ class SummaryCache:
                 markers=[(key, receipt['identity'], 'evicted') for _, key, _, receipt in evicted])
         return dict(entries=len(retained), bytes=sum(entry[2] for entry in retained))
 
-    def prune_deleted_sources(self, sources):
+    @contextmanager
+    def _prune_lock(self, blocking):
+        # Only contention on entry is safe to report as a deferred scan.
+        # Never turn a write error after acquiring the lock into a busy signal.
+        with ExitStack() as locks:
+            try:
+                locks.enter_context(self._lock('.cache.lock', blocking=blocking))
+            except BlockingIOError as error:
+                if blocking:
+                    raise
+                raise SummaryPruneBusy from error
+            yield
+
+    def prune_deleted_sources(self, sources, *, blocking=True):
         """Remove exact, independently withdrawn sources in a single locked scan."""
         targets=set()
         for owner, configuration, job, attempt in sources:
@@ -395,7 +412,7 @@ class SummaryCache:
         if not targets:
             return
         started = time.perf_counter_ns()
-        with self._lock('.cache.lock'):
+        with self._prune_lock(blocking):
             locked = time.perf_counter_ns()
             scan = _WithdrawalScan(self, targets)
             entries = self._entries(withdrawal=scan)
@@ -444,7 +461,7 @@ class SummaryCache:
                     summary_reads=scan.reads, summary_reuses=scan.hits,
                     summary_removed=len(invalidated), summary_rechecked=rechecked)
 
-    def prune(self, *, owner=None, configuration=None, job=None, attempt=None, unless_held=False):
+    def prune(self, *, owner=None, configuration=None, job=None, attempt=None, unless_held=False, blocking=True):
         """Enforce budgets, or explicitly invalidate an owner's/config's entries."""
         if configuration is not None and owner is None:
             raise ValueError('Configuration invalidation requires an owner')
@@ -452,7 +469,7 @@ class SummaryCache:
         if scoped and (not owner or not configuration or not isinstance(job,str) or not job
                        or not isinstance(attempt,str) or not attempt):
             raise ValueError('Source invalidation requires owner, configuration, job and attempt')
-        with self._lock('.cache.lock'):
+        with self._prune_lock(blocking):
             entries = self._entries()
             holds = self.holds.load()
             if owner is not None:

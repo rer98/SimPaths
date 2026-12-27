@@ -24,7 +24,8 @@ async def serve_private(bundle, socket_path, web_uid):
     for signum in (signal.SIGTERM,signal.SIGINT):
         loop.add_signal_handler(signum,stopped.set)
     server=RPCServer(bundle.service,socket_path,web_uid=web_uid,health=bundle.ready,
-                     worker_status=bundle.worker_status)
+                     worker_status=bundle.worker_status,
+                     read_connections=bundle.service.queue.browser_read_connections)
     try:
         async with bundle.lifespan(None):
             server.start()

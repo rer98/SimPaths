@@ -29,6 +29,7 @@ class ExecutorStatus(unittest.IsolatedAsyncioTestCase):
         async def lifespan(app):
             yield
         bundle=SimpleNamespace(service=Service(),lifespan=lifespan,ready=Mock(),worker_status=Mock())
+        bundle.service.queue=SimpleNamespace(browser_read_connections=Mock())
         loop=asyncio.get_running_loop()
         def stop_on_start(sig,callback):
             callback()
@@ -38,6 +39,7 @@ class ExecutorStatus(unittest.IsolatedAsyncioTestCase):
             await vm_executor.serve_private(bundle,'/unused/socket',os.getuid()+1)
         self.assertIs(server.call_args.kwargs['health'],bundle.ready)
         self.assertIs(server.call_args.kwargs['worker_status'],bundle.worker_status)
+        self.assertIs(server.call_args.kwargs['read_connections'],bundle.service.queue.browser_read_connections)
         server.return_value.close.assert_called_once()
 
 

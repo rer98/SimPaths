@@ -272,7 +272,8 @@ class PrivateDownloadShutdownTests(unittest.IsolatedAsyncioTestCase):
             if not release.wait(5):
                 raise AssertionError('RPC drain gate was not released')
         server = SimpleNamespace(start=lambda: None, close=close)
-        bundle = SimpleNamespace(service=object(), lifespan=lifespan, ready=lambda: dict(ready=True))
+        bundle = SimpleNamespace(service=SimpleNamespace(queue=Mock()), lifespan=lifespan,
+                                 ready=lambda: dict(ready=True), worker_status=lambda: '')
         task = None
         try:
             with patch('jasmine_web.batch.service_rpc.RPCServer', return_value=server), \

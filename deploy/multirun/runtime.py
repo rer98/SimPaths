@@ -485,7 +485,7 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
                     timing = AdmissionTiming()
                     delay = 1
                     try:
-                        with q.dispatcher_connections(stop, timing.counts):
+                        with q.dispatcher_connections(stop, timing.counts, reuse=True):
                             with timing.stage('poll_running'):
                                 completed = worker.tick(claim_new=False)
                             health.polled()

@@ -5,6 +5,7 @@ Configuration supplies only origin, listener, installed public code and peer ide
 @author ross richardson
 """
 import argparse
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import sys
@@ -63,8 +64,13 @@ def create_public_application(remote,origin):
                    site=SITE,footer_links=FOOTER)
     async def healthz(request):
         try:
-            result=await run_in_threadpool(remote.health)
-            ready=type(result) is dict and result.get('ready') is True
+            # Include waiting for a frontend worker. A late success cannot
+            # serve as the answer to this or a subsequent request.
+            deadline = asyncio.get_running_loop().time() + PROBE_TIMEOUT_SECONDS
+            async with asyncio.timeout_at(deadline):
+                result = await run_in_threadpool(remote.health)
+            ready = (asyncio.get_running_loop().time() < deadline and
+                     type(result) is dict and result.get('ready') is True)
         except Exception:
             ready=False
         return JSONResponse({'ready':ready},status_code=200 if ready else 503)

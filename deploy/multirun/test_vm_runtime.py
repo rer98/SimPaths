@@ -418,7 +418,7 @@ class VMRuntimeTests(unittest.TestCase):
                 super().__init__('/unused/socket', os.getuid()+1, timeout=15)
                 self.server, self.workers = server, []
 
-            def _connect(self, operation, values):
+            def _connect(self, operation, values, *, deadline=None):
                 public, private = socket.socketpair()
                 def handle():
                     with private:

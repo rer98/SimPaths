@@ -96,7 +96,7 @@ class FixtureBatchClient(rpc.RPCClient):
     def __init__(self, path, timeout=60):
         super().__init__(path,os.getuid()+1,timeout=timeout)
 
-    def _connect(self, operation, values):
+    def _connect(self, operation, values, *, deadline=None):
         path=fixture_path(self.path,existing=True)
         connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         try:

@@ -49,6 +49,8 @@ class DispatcherHealth:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.web = (False, 'Dispatcher is starting.')
+        self._probe_log = {}
+        self._probe_lock = threading.Lock()
         self._resume_on_poll = False
         self._resumed = False
         self.lock = threading.Lock()
@@ -90,15 +92,53 @@ class DispatcherHealth:
         else:
             self.web = (False, 'The service is recovering. Your submitted jobs remain recorded.')
 
+    def _probe_event(self, outcome, elapsed):
+        # Only fixed categories and durations reach the private journal.
+        # Limit repeated failures without taking the dispatcher's progress lock.
+        try:
+            now = self.clock()
+            with self._probe_lock:
+                previous, repeats = self._probe_log.get(outcome, (None, 0))
+                if previous is not None and now - previous < 60:
+                    self._probe_log[outcome] = previous, repeats + 1
+                    return
+                self._probe_log[outcome] = now, 0
+            event = dict(outcome=outcome, suppressed=repeats,
+                         elapsed_ms={key:round(value*1000, 2) for key,value in elapsed.items()})
+            print('multirun_readiness ' + json.dumps(event, separators=(',', ':')), flush=True)
+        except Exception:
+            # Diagnostics must not change a readiness decision.
+            pass
+
     def readiness(self, queue, stop):
         can_serve, message = self.web
         if can_serve and not stop.is_set():
+            elapsed = {}
+            phase = 'open_and_setup'
+            start = self.clock()
             try:
-                with queue._connection() as connection:
-                    connection.execute('SELECT 1')
+                with queue._connection(readiness=True) as connection:
+                    now = self.clock()
+                    elapsed[phase] = now - start
+                    phase, start = 'query', now
+                    try:
+                        connection.execute('SELECT 1')
+                    finally:
+                        now = self.clock()
+                        elapsed[phase] = now - start
+                        start = now
+                    phase = 'finish'
             except Exception:
+                # A failed SELECT also closes the probe connection before we get here.
+                elapsed['finish' if phase == 'query' else phase] = self.clock() - start
+                self._probe_event(phase + '_failed', elapsed)
                 return dict(ready=False, worker_status='The service is recovering. Your submitted jobs remain recorded.')
+            elapsed['finish'] = self.clock() - start
             can_serve, message = self.web
+            if can_serve and sum(elapsed.values()) >= 0.5:
+                self._probe_event('slow_database_probe', elapsed)
+        if not can_serve and not stop.is_set():
+            self._probe_event('dispatcher_unready', {})
         return dict(ready=can_serve and not stop.is_set(), worker_status=message)
 
     def observe(self, queue):

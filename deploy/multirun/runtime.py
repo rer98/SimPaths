@@ -252,18 +252,23 @@ def maintenance_guard(operation):
 async def private_processors(service, stop):
     """Keep private cache and source guards until every background worker stops."""
     ready=getattr(getattr(service,'visualiser',None),'retirement_ready',None)
+    phase = getattr(ready, 'maintenance_phase', None)
     def maintain():
         while not stop.is_set():
             started=time.monotonic()
             pending=False
             progress=False
             try:
+                if phase:phase('download')
                 service.results.downloads.retire()
                 if hasattr(service,'visualiser'):
+                    if phase:phase('visualiser')
                     pending=bool(service.visualiser.retire())
                     progress=getattr(service.visualiser,'retirement_progress',False) is True
             except Exception as error:
                 print('Private cache cleanup waiting: '+type(error).__name__,flush=True)
+            finally:
+                if phase:phase('idle')
             if stop.is_set():break
             if pending:
                 # Release all cache and maintenance locks before yielding.

@@ -81,6 +81,10 @@ def _fingerprint(path):
     if (not stat.S_ISREG(receipt.st_mode) or receipt.st_uid != os.getuid()
             or receipt.st_nlink != 1 or receipt.st_mode & 0o077):
         return None
+    return _stamp(info, receipt)
+
+
+def _stamp(info, receipt):
     return (info.st_dev, info.st_ino, info.st_ctime_ns, receipt.st_dev, receipt.st_ino,
             receipt.st_ctime_ns, receipt.st_size, receipt.st_mtime_ns)
 
@@ -99,15 +103,15 @@ class _WithdrawalScan:
     def receipt(self, path):
         key = path.name
         directory = str(path)
-        try:
-            stamp = _fingerprint(directory)
-        except OSError:
-            stamp = None  # Consult the normal validator on any uncertainty.
         old = self.old.get(key)
-        if (old and old[0] > self.now and old[1] == stamp
-                and old[2] == self.cache.entry_bytes and len(self.next) < MAX_HINTS):
-            _, _, _, target, name, size, receipt = old
-            if target not in self.targets:
+        if (old and old[0] > self.now and old[2] == self.cache.entry_bytes
+                and old[3] not in self.targets and len(self.next) < MAX_HINTS):
+            try:
+                stamp = _fingerprint(directory)
+            except OSError:
+                stamp = None
+            if stamp is not None and old[1] == stamp:
+                _, _, _, _, name, size, receipt = old
                 try:
                     data = os.stat(directory + '/' + name, follow_symlinks=False)
                 except OSError:
@@ -119,8 +123,12 @@ class _WithdrawalScan:
                         self.hits += 1
                         return receipt, size + stamp[-2], stamp[-1]
         self.reads += 1
-        receipt, total, used = self.cache._receipt(path)
-        if stamp is not None and len(self.next) < MAX_HINTS:
+        if len(self.next) >= MAX_HINTS:
+            return self.cache._receipt(path)
+        # Cold and targeted reads already validate the directory and open
+        # receipt. Use that descriptor's identity instead of two more lookups.
+        receipt, total, used, stamp = self.cache._receipt(path, with_stamp=True)
+        if stamp is not None:
             small = _projection(receipt['identity'])
             if small is not None:
                 from_name = payload(receipt)
@@ -306,13 +314,15 @@ class SummaryCache:
             os.close(fd)
             raise
 
-    def _receipt(self, directory):
+    def _receipt(self, directory, *, with_stamp=False):
         info = directory.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
                 or stat.S_IMODE(info.st_mode) & 0o077):
             raise ValueError('Unsafe private summary directory')
         with self._open(directory / 'receipt.json') as source:
             encoded = source.read(64 * 1024 + 1)
+            if with_stamp:
+                receipt_info = os.fstat(source.fileno())
         if len(encoded) > 64 * 1024:
             raise ValueError('Summary receipt exceeds bound')
         receipt = json.loads(encoded)
@@ -328,7 +338,11 @@ class SummaryCache:
         with self._open(directory / payload(receipt)) as source:
             if os.fstat(source.fileno()).st_size != stored(receipt)[0]:
                 raise ValueError('Private summary size changed')
-        return receipt, stored(receipt)[0] + len(encoded), (directory / 'receipt.json').stat().st_mtime_ns
+        total = stored(receipt)[0] + len(encoded)
+        if with_stamp:
+            stamp = _stamp(info, receipt_info) if len(encoded) == receipt_info.st_size else None
+            return receipt, total, receipt_info.st_mtime_ns, stamp
+        return receipt, total, (directory / 'receipt.json').stat().st_mtime_ns
 
     @staticmethod
     def _remove(path):

@@ -24,6 +24,7 @@ import time
 
 class VisualiserBackend:
     supports_bounded_summary_retention=True
+    supports_background_retention=True
     supports_parallel_seeds=True
     supports_source_ready=True
     # One <=64-MiB seed output, one atomic cache copy, <=64-MiB diagnostics
@@ -193,10 +194,18 @@ class VisualiserBackend:
                 for key in ('runner.cjs','calculation.cjs')},node=self.identity['node'])),
             owner_entries=min(owner_entries,self.summary_cache.maximum_entries),check=check,wait_seconds=wait_seconds)
 
-    def summary_retention_experiments(self):
+    def summary_retention_experiments(self, *, background=False):
         if self.summary_cache is None:
             return []
-        with self.summary_cache._lock('.cache.lock'):
+        # Only entry contention can postpone background work. A failed
+        # ledger read must never look like a successful empty inventory.
+        with ExitStack() as guard:
+            try:
+                guard.enter_context(self.summary_cache._lock('.cache.lock', blocking=not background))
+            except BlockingIOError:
+                if background:
+                    return None
+                raise
             records=self.summary_cache.holds.load()
         return sorted({(r['owner'],r['experiment']) for r in records.values()})
 

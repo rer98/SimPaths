@@ -112,6 +112,10 @@ CSV_PATHS = frozenset(('JAS-mine-web/jasmine_web/policy_transfer.py', 'JAS-mine-
 CSV_PLANS = frozenset(('af840999c1b0b5b5e311b94a73a9a8577a46ff17e73cf97d71c217d193cf6c62', '297e8d293c61515a9048d448cf2643c7f1f3a94ff978d55ea2763c13cb87866b'))
 
 
+# R12 changes only the browser helper among the two upload dependencies.
+R12_PLANS = frozenset(('d5e33f2a72cab9041810e8266715f87659f0dce0a5b8a80847ddf45d5773bb36', '31cafd9452bb5a2aa7f2a66c6d3e909f5f99eaa2f6ff98e8d44446202d3bb8cd'))
+
+
 def check_split():
     """Check the promotion from 27 December, including the actual running directories."""
     import re
@@ -195,8 +199,10 @@ def validate_package(source, candidate, queue, *, allow_recovery=False):
             or not 1<=len(plan['targets'])<=128):
         raise ValueError('Require a bounded, qualified application update')
     if CSV_PATHS.intersection(plan['targets']):
-        if (candidate not in CSV_PLANS or plan['mode'] != 'drain'
-                or not CSV_PATHS.issubset(plan['targets'])):
+        shared = CSV_PATHS.intersection(plan['targets'])
+        approved = ((candidate in CSV_PLANS and shared == CSV_PATHS)
+                    or (candidate in R12_PLANS and shared == {'JAS-mine-web/static/policy_upload.js'}))
+        if plan['mode'] != 'drain' or not approved:
             raise ValueError('Require the exact approved population CSV drain package')
     expected = [dict(version=v,checksum=h) for v,h,_ in queue.migrations()]
     if plan['schema']!=expected:

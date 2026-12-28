@@ -107,6 +107,66 @@ def settings_snapshot(options):
     return result
 
 
+# Permit only the reviewed upload transition and its exact inverse.
+CSV_PATHS = frozenset(('JAS-mine-web/jasmine_web/policy_transfer.py', 'JAS-mine-web/static/policy_upload.js'))
+CSV_PLANS = frozenset(('af840999c1b0b5b5e311b94a73a9a8577a46ff17e73cf97d71c217d193cf6c62', '297e8d293c61515a9048d448cf2643c7f1f3a94ff978d55ea2763c13cb87866b'))
+
+
+def check_split():
+    """Check the promotion from 27 December, including the actual running directories."""
+    import re
+    import subprocess
+    from pathlib import Path
+
+    root = Path('/opt/simpaths-online')
+    expected = root / 'singlerun-967e5372da71' / 'web'
+
+    def location(value):
+        if value == str(root / 'JAS-mine-web'):
+            return 'shared MultiRun directory'
+        if re.fullmatch(r'/opt/simpaths-online/singlerun-[a-f0-9]{12}/web', value):
+            return Path(value).parent.name
+        return 'unrecognised directory' if value else 'missing directory'
+
+    issues = []
+    for unit in ('simpaths-singlerun-executor.service', 'simpaths-singlerun.service'):
+        try:
+            result = subprocess.run(['systemctl', 'show', unit,
+                '--property=WorkingDirectory,ActiveState,MainPID,NeedDaemonReload'],
+                capture_output=True, timeout=10, text=True, check=True)
+            data = dict(line.split('=', 1) for line in result.stdout.splitlines())
+            failed = []
+            if data.get('ActiveState') != 'active':
+                failed.append('ActiveState is not active')
+            if data.get('NeedDaemonReload') != 'no':
+                failed.append('NeedDaemonReload is not no')
+            work = data.get('WorkingDirectory', '')
+            if work != str(expected):
+                failed.append('WorkingDirectory is ' + location(work))
+            pid = data.get('MainPID', '')
+            if not pid.isascii() or not pid.isdecimal() or int(pid) < 2:
+                failed.append('missing or invalid MainPID')
+            else:
+                try:
+                    cwd = Path('/proc', pid, 'cwd').resolve(strict=True)
+                    if cwd != expected:
+                        failed.append('process cwd is ' + location(str(cwd)))
+                except (OSError, RuntimeError):
+                    failed.append('process cwd unavailable')
+            if failed:
+                issues.append(unit + ' — ' + ', '.join(failed))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            issues.append(unit + ' — systemctl inspection failed (' + type(exc).__name__ + ')')
+    if issues:
+        raise ValueError('Expected ' + expected.parent.name + '. ' + ' / '.join(issues))
+    for relative in ('jasmine_web/policy_transfer.py', 'static/policy_upload.js'):
+        private = expected / relative
+        shared = root / 'JAS-mine-web' / relative
+        if not private.is_file() or private.resolve(strict=True) != private or private.samefile(shared):
+            raise ValueError('Check the independent SingleRun copy of ' + relative)
+    return expected
+
+
 def relative(name):
     if not isinstance(name, str): raise ValueError('Require an application source path')
     path = Path(name)
@@ -114,7 +174,7 @@ def relative(name):
             or path.suffix not in ('.py', '.js', '.css', '.html')):
         raise ValueError('Only application source files may be replaced')
     prefix = 'jasmine_web/batch/' if path.parts[0]=='JAS-mine-web' else 'deploy/multirun/'
-    if not str(Path(*path.parts[1:])).startswith(prefix):
+    if name not in CSV_PATHS and not str(Path(*path.parts[1:])).startswith(prefix):
         raise ValueError('The update path is outside the application')
     return path
 
@@ -134,6 +194,10 @@ def validate_package(source, candidate, queue, *, allow_recovery=False):
             or plan['mode'] not in ('live','drain') or not isinstance(plan['targets'],dict)
             or not 1<=len(plan['targets'])<=128):
         raise ValueError('Require a bounded, qualified application update')
+    if CSV_PATHS.intersection(plan['targets']):
+        if (candidate not in CSV_PLANS or plan['mode'] != 'drain'
+                or not CSV_PATHS.issubset(plan['targets'])):
+            raise ValueError('Require the exact approved population CSV drain package')
     expected = [dict(version=v,checksum=h) for v,h,_ in queue.migrations()]
     if plan['schema']!=expected:
         raise ValueError('Schema-changing releases require a separate reviewed maintenance procedure')
@@ -415,6 +479,8 @@ raise SystemExit(main(['preflight','--config','/etc/simpaths-online/public.toml'
                 "its summaries before replacing it.")
 
     def install(self):
+        if CSV_PATHS.intersection(self.plan['targets']):
+            check_split()
         self.backup_idle()
         self.check_visualiser_calculation()
         for unit in (PRIVATE,PUBLIC):
@@ -445,6 +511,8 @@ raise SystemExit(main(['preflight','--config','/etc/simpaths-online/public.toml'
         self.service_ready()
 
     def publish_programs(self):
+        if CSV_PATHS.intersection(self.plan['targets']):
+            check_split()
         for name,row in self.plan['targets'].items():
             path=ROOT/name;before=trusted(path).read_bytes()
             if digest(before)!=row['before']:raise ValueError('The installed preimage changed during drain')

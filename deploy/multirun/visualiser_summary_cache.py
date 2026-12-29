@@ -5,6 +5,7 @@ Callers verify source authority; raw descriptors are checked before reuse unless
 recorded routine expiry explicitly permits retained-summary-only processing.
 @author ross richardson
 """
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 import fcntl
 import gzip
@@ -43,6 +44,7 @@ def canonical(value):
 # Keys digest the whole immutable identity. Every scan checks the live tree.
 MAX_HINTS = 8192
 HINT_SECONDS = 60
+STAGGER_MINIMUM = 128
 
 
 def _source(identity):
@@ -100,17 +102,55 @@ class _MaintenanceScan:
         self.next = {}
         self.hits = self.reads = 0
 
+        self.reasons = Counter()
+        self.requests_changed = False
+        self.scan_check = None
+
+    def checkpoint(self):
+        # Only opportunistic reviews can supply this callback. On interruption
+        # before any mutation, keep the previous complete set, never a partial
+        # scan. Every retry still validates the live tree and original expiry.
+        if self.scan_check is not None:
+            try:
+                self.scan_check()
+            except Exception:
+                self.cache._withdrawal_hints = self.old
+                raise
+
+    def publish(self):
+        # A cold scan would otherwise set the same expiry on thousands of
+        # receipts. Spread the first deadlines by key, then allow full
+        # lifetimes on subsequent individual reads. A hit never renews a hint.
+        if not self.hits and len(self.next) >= STAGGER_MINIMUM:
+            for key, hint in self.next.items():
+                advance = int(key[:2], 16) * (HINT_SECONDS / 2) / 255
+                self.next[key] = (hint[0] - advance, *hint[1:])
+        self.cache._withdrawal_hints = self.next
+
     def receipt(self, path):
         key = path.name
         directory = str(path)
         old = self.old.get(key)
-        if (old and old[0] > self.now and old[2] == self.cache.entry_bytes
-                and old[3] not in self.targets and len(self.next) < MAX_HINTS):
+        if self.requests_changed:
+            reason = 'changed_plan'
+        elif len(self.next) >= MAX_HINTS:
+            reason = 'limit'
+        elif old is None:
+            reason = 'absent'
+        elif old[3] in self.targets:
+            reason = 'target'
+        elif old[0] <= self.now:
+            reason = 'expired'
+        elif old[2] != self.cache.entry_bytes:
+            reason = 'entry_limit'
+        else:
+            reason = 'metadata'
             try:
                 stamp = _fingerprint(directory)
             except OSError:
                 stamp = None
             if stamp is not None and old[1] == stamp:
+                reason = 'payload'
                 _, _, _, _, name, size, receipt = old
                 try:
                     data = os.stat(directory + '/' + name, follow_symlinks=False)
@@ -122,6 +162,7 @@ class _MaintenanceScan:
                         self.next[key] = old
                         self.hits += 1
                         return receipt, size + stamp[-2], stamp[-1]
+        self.reasons[reason] += 1
         self.reads += 1
         if len(self.next) >= MAX_HINTS:
             return self.cache._receipt(path)
@@ -358,12 +399,15 @@ class SummaryCache:
     def _entries(self, *, read_only=False, scan=None):
         entries = []
         rejected = []
-        for path in self.root.iterdir():
+        for index, path in enumerate(self.root.iterdir()):
+            if scan is not None and scan.scan_check is not None and index % 16 == 0:
+                scan.checkpoint()
             if path.name.startswith(('.pending-', '.holds-')):
                 # Publication holds the global lock while creating pending files,
                 # so any pending directory found under this lock is abandoned.
                 if read_only:
                     raise ValueError('Private summary observation requires writer cleanup')
+                if scan is not None: scan.scan_check = None
                 self._remove(path)
             elif KEY.fullmatch(path.name):
                 try:
@@ -372,8 +416,10 @@ class SummaryCache:
                 except (OSError, ValueError, KeyError, TypeError):
                     if read_only:
                         raise ValueError('Private summary observation could not verify an entry') from None
+                    if scan is not None: scan.scan_check = None
                     self._remove(path)
                     rejected.append((path.name, None, 'rejected'))
+        if scan is not None: scan.checkpoint()
         if rejected:
             self.usage.update(dict(rejections=len(rejected)), markers=rejected)
         return sorted(entries)
@@ -469,7 +515,7 @@ class SummaryCache:
                     scan.next.clear()
             else:
                 self._evict(retained, holds=holds)
-            self._withdrawal_hints = scan.next
+            scan.publish()
             finished = time.perf_counter_ns()
         return dict(summary_lock_us=(locked-started)//1000,
                     summary_scan_us=(scanned-locked)//1000,
@@ -477,7 +523,8 @@ class SummaryCache:
                     summary_remove_us=(removed-planned)//1000,
                     summary_budget_us=(finished-removed)//1000,
                     summary_reads=scan.reads, summary_reuses=scan.hits,
-                    summary_removed=len(invalidated), summary_rechecked=rechecked)
+                    summary_removed=len(invalidated), summary_rechecked=rechecked,
+                    **{'summary_read_'+k:v for k,v in scan.reasons.items()})
 
     def prune(self, *, owner=None, configuration=None, job=None, attempt=None, unless_held=False, blocking=True):
         """Enforce budgets, or explicitly invalidate an owner's/config's entries."""

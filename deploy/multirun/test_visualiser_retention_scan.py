@@ -25,15 +25,67 @@ class RetentionScanTests(unittest.TestCase):
         self.entry = self.c.root/self.key
         self.ledger = self.c.root/STATE
 
-    def review(self, plans=None, *, background=True, check=None, owner_entries=None):
+    def review(self, plans=None, *, background=True, check=None, owner_entries=None, scan_check=None):
         self.detail = {}
         trace = _RotationTrace(self.detail)
         self.result = self.c.holds.replace('alice', 'experiment',
             [self.f.pair()] if plans is None else plans, calculation=scope(self.f.calculation),
             owner_entries=owner_entries or self.c.maximum_entries, background=background,
-            check=check, trace=trace, wait_seconds=.1)
+            check=check, trace=trace, wait_seconds=.1, scan_check=scan_check)
         trace.stage(None)
         return self.detail
+
+    def test_large_cold_scan_spreads_deadlines_and_no_hit_renews_them(self):
+        scan = self.c._retention_scan()
+        for i in range(256):
+            scan.next[format(i, '02x')+'0'*62] = (scan.now+60, 'stamp')
+        scan.publish()
+        deadlines = [hint[0]-scan.now for hint in self.c._withdrawal_hints.values()]
+        self.assertEqual((min(deadlines),max(deadlines),len(set(deadlines))), (30,60,256))
+        warm = self.c._retention_scan()
+        warm.next = dict(warm.old)
+        warm.hits = 256
+        warm.publish()
+        self.assertEqual(warm.old,self.c._withdrawal_hints)
+
+    def test_reason_counts_distinguish_absence_metadata_expiry_and_changed_plan(self):
+        self.assertEqual(self.review()['retention_read_absent'],1)
+        before = self.c._withdrawal_hints[self.key][0]
+        self.assertEqual(self.review()['retention_reuses'],1)
+        self.assertEqual(self.c._withdrawal_hints[self.key][0],before)
+        path = self.entry/'receipt.json'
+        os.utime(path,(10,10))
+        self.assertEqual(self.review()['retention_read_metadata'],1)
+        with patch.object(cache.time,'monotonic',return_value=self.c._withdrawal_hints[self.key][0]):
+            self.assertEqual(self.review()['retention_read_expired'],1)
+        self.assertEqual(self.review([])['retention_read_changed_plan'],1)
+
+    def test_interrupted_changed_plan_preserves_original_ledger_and_complete_hints(self):
+        self.review()
+        old = dict(self.c._withdrawal_hints)
+        before = self.ledger.read_bytes()
+        def stop():
+            raise InterruptedError()
+        with self.assertRaises(InterruptedError):
+            self.review([],scan_check=stop)
+        self.assertEqual(self.ledger.read_bytes(),before)
+        self.assertEqual(self.c._withdrawal_hints,old)
+        self.assertEqual(self.review([])['retention_read_changed_plan'],1)
+
+    def test_required_checks_never_yield_to_scan_signal(self):
+        def stop():
+            self.fail('required review interrupted')
+        self.review(background=False,scan_check=stop)
+        self.review(check=lambda:None,scan_check=stop)
+
+    def test_cannot_yield_after_first_abandoned_directory_cleanup(self):
+        pending = self.c.root/'.pending-fixture'
+        pending.mkdir(mode=0o700)
+        def stop_after_mutation():
+            self.assertTrue(pending.exists())
+        self.review(scan_check=stop_after_mutation)
+        self.assertFalse(pending.exists())
+        self.assertTrue(self.ledger.exists())
 
     def test_same_ledger_no_rename_and_required_review_still_reads_and_writes(self):
         first = self.review()

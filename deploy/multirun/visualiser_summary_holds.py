@@ -238,7 +238,7 @@ class SummaryHolds:
         size, count, _ = self.occupancy(records, retained)
         return size <= self.cache.maximum_bytes and count <= self.cache.maximum_entries
 
-    def replace(self, owner, experiment, comparisons, *, calculation, owner_entries,check=None,wait_seconds=None,trace=None,background=False):
+    def replace(self, owner, experiment, comparisons, *, calculation, owner_entries,check=None,wait_seconds=None,trace=None,background=False,scan_check=None):
         if (not text(owner) or not text(experiment) or not text(calculation)
                 or type(owner_entries) is not int or not 1 <= owner_entries <= self.cache.maximum_entries
                 or not isinstance(comparisons, list) or len(comparisons) > MAX_HOLDS):
@@ -266,7 +266,9 @@ class SummaryHolds:
             if scan and scan.old and not self._same_requests(records, owner, experiment, comparisons, calculation):
                 # Known plan changes must read all receipts. Avoid paying for
                 # an initial hinted pass, but keep the fresh stamps for later.
-                scan.old = {}
+                scan.requests_changed = True
+            if scan is not None:
+                scan.scan_check = scan_check
             while True:
                 if trace is not None: trace.stage('entries')
                 entries = self.cache._entries(scan=scan) if scan else self.cache._entries()
@@ -278,6 +280,8 @@ class SummaryHolds:
                     if scan:
                         trace.count('reads', scan.reads)
                         trace.count('reuses', scan.hits)
+                        for reason, count in scan.reasons.items():
+                            trace.count('read_' + reason, count)
                     trace.stage('allocation')
                 hinted = scan is not None and scan.hits > 0
                 try:
@@ -314,7 +318,7 @@ class SummaryHolds:
             if not hinted:  # A hinted scan already proved zero eviction above.
                 self.cache._evict(entries, holds=retained)
             if scan is not None:
-                self.cache._withdrawal_hints = scan.next
+                scan.publish()
             return dict(admitted=sum(retained[key]['admitted'] for key in requested),
                         deferred=sum(not retained[key]['admitted'] for key in requested))
 

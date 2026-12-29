@@ -27,6 +27,7 @@ class VisualiserBackend:
     supports_background_retention=True
     supports_retention_trace=True
     supports_retention_reuse=True
+    supports_retention_scan_yield=True
     supports_parallel_seeds=True
     supports_source_ready=True
     # One <=64-MiB seed output, one atomic cache copy, <=64-MiB diagnostics
@@ -186,7 +187,7 @@ class VisualiserBackend:
         return self.summary_cache.prune(owner=owner,configuration=configuration,job=job,
                                        attempt=attempt,unless_held=unless_held,blocking=False)
 
-    def retain_summaries(self, owner, experiment, comparisons, *, owner_entries,check=None,wait_seconds=5,trace=None,background=False):
+    def retain_summaries(self, owner, experiment, comparisons, *, owner_entries,check=None,wait_seconds=5,trace=None,background=False,scan_check=None):
         """Retain authorised dependency plans, independently of worker resources."""
         from .visualiser_summary_holds import scope
         if self.summary_cache is None:
@@ -194,6 +195,8 @@ class VisualiserBackend:
         options = {} if trace is None else {'trace': trace}
         if background:
             options['background'] = True
+            if scan_check is not None:
+                options['scan_check'] = scan_check
         return self.summary_cache.holds.replace(owner,experiment,comparisons, **options,
             calculation=scope(dict(calculation={key:self.manifest['files'][key]
                 for key in ('runner.cjs','calculation.cjs')},node=self.identity['node'])),

@@ -294,6 +294,39 @@ class BackgroundPlanning(unittest.TestCase):
         self.assertNotIn('trace',options)
         self.assertTrue(self.case.plans)
 
+    def test_signal_during_scan_yields_before_write_and_due_retry_completes(self):
+        f = seeds.SummaryHoldTests()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        f.cache.maximum_entries = 10
+        f.cache.maximum_bytes *= 10
+        backend = VisualiserBackend.__new__(VisualiserBackend)
+        backend.summary_cache = f.cache
+        backend.identity = {'node':'fixture'}
+        backend.manifest = {'files':{'runner.cjs':'a'*64,'calculation.cjs':'b'*64}}
+        self.backend.supports_retention_trace = True
+        self.backend.supports_retention_reuse = True
+        self.backend.retain_summaries = backend.retain_summaries
+        self.backend.supports_retention_scan_yield = True
+        f.publish()
+        read = f.cache._receipt
+        def notify(*args, **kwargs):
+            result = read(*args, **kwargs)
+            self.v.retirement_ready.set()
+            return result
+        with patch.object(f.cache,'_receipt',side_effect=notify):
+            d = self.v._refresh_summary_retention()
+        self.assertEqual(d['retention_scan_yield'],1)
+        self.assertNotIn('retention_plan_yield',d)
+        self.assertNotIn('retention_writes',d)
+        self.assertEqual(getattr(self.v,'_summary_retention_offset',0),0)
+        self.assertFalse(f.cache.holds.load())
+        self.assertTrue(self.v.retirement_ready.is_set())
+        self.v._withdrawal_review_by = 0
+        d = self.v._refresh_summary_retention()
+        self.assertEqual(d['retention_writes'],1)
+        self.assertTrue(f.cache.holds.load())
+
     def test_signal_after_entry_finishes_real_ledger_and_counts_unchanged_repeat(self):
         f = seeds.SummaryHoldTests()
         self.addCleanup(f.doCleanups)

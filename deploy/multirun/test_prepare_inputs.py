@@ -19,7 +19,7 @@ from deploy.multirun.artifacts import ArtifactError, copy_verified, digest, fing
 from deploy.multirun.compare_native import proof_configuration
 from deploy.multirun.container_adapter import SimPathsContainerAdapter, container_submission
 from deploy.multirun.dataset_service import prepare_owned
-from deploy.multirun.import_quickstart import UnconfirmedVerification
+from deploy.multirun.docker_verification import UnconfirmedVerification
 from deploy.multirun.prepare_inputs import prepare, selected_sources, selection
 from deploy.multirun.prepared_dataset import check_input_receipt, verify_snapshot
 from deploy.multirun.queue_adapter import SimPathsLocalAdapter, result_inputs

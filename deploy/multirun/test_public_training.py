@@ -17,7 +17,7 @@ from .artifacts import ArtifactError, digest, fingerprint
 from .browser_model import BrowserModel
 from .local_web import register_training
 from .prepared_dataset import verify_snapshot
-from .public_training import (FORMAT, NAME, SCHEDULE, _copy_member, certify,
+from .public_training import (FORMAT, NAME, SCHEDULE, _copy_member, certify, copy_sources,
                               is_public_receipt, prepare_example, source_manifest)
 from .releases import CONTRACT
 from .resource_policy import DEFAULT_POLICY
@@ -53,6 +53,17 @@ class PublicTrainingTests(unittest.TestCase):
             resource_policy=self.release['resource_policy'],runner=fingerprint(self.runner))
         receipt['sha256']=digest(receipt['identity']);receipt['revision']='inputs-'+receipt['sha256']
         return receipt
+
+    def test_copy_error_removes_the_stopped_source_container(self):
+        with patch("deploy.multirun.docker_verification.docker") as docker, \
+             patch("deploy.multirun.public_training.subprocess.Popen", side_effect=OSError("copy failed")) as copy:
+            with self.assertRaisesRegex(OSError, "copy failed"):
+                copy_sources(self.release["image"], self.f.root / "sources")
+        create, remove = docker.call_args_list
+        self.assertEqual(create.args[:2], ("create", "--name"))
+        self.assertEqual(create.args[-1], self.release["image"])
+        self.assertEqual(copy.call_args.args[0][:4], ["docker", "--host", "unix:///var/run/docker.sock", "cp"])
+        self.assertEqual(remove.args, ("rm", create.args[2]))
 
     def test_certificate_requires_all_four_unchanged_public_sources_and_exact_schedule(self):
         original=self.prepared()

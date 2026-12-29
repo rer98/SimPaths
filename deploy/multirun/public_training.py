@@ -85,7 +85,7 @@ def _copy_member(stream,target,expected):
 
 def copy_sources(image, destination):
     """Read a stopped qualified image; no container entrypoint is executed."""
-    from .import_quickstart import DOCKER,docker
+    from .docker_verification import DOCKER, docker
     manifest=source_manifest();destination=Path(destination)
     destination.mkdir(mode=0o700)
     container='simpaths-public-sources-'+uuid4().hex

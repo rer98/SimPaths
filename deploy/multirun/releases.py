@@ -351,7 +351,7 @@ class ReleaseRegistry:
 
 
 def installed_image(image):
-    from .import_quickstart import docker
+    from .docker_verification import docker
     metadata = json.loads(docker('image', 'inspect', image))[0]
     if metadata['Id'] != image or metadata['Config'].get('Volumes'):
         raise ArtifactError('Install the approved pinned runtime without implicit volumes')

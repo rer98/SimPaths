@@ -9,7 +9,7 @@ import shutil
 import time
 
 from .artifacts import ArtifactError, write_json
-from .import_quickstart import UnconfirmedVerification
+from .docker_verification import UnconfirmedVerification
 from .queue_adapter import read_prepared
 from .submission_adapter import SubmissionModel, PreparationAdapter, DispatchAdapter
 

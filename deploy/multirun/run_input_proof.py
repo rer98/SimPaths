@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from deploy.multirun.artifacts import ArtifactError, fingerprint, write_attribution, write_json
 from deploy.multirun.dataset_service import prepare_owned, publish_provider
-from deploy.multirun.import_quickstart import UnconfirmedVerification
+from deploy.multirun.docker_verification import UnconfirmedVerification
 from deploy.multirun.container_adapter import container_submission
 from deploy.multirun.compare_native import proof_configuration
 from deploy.uk_training import TRAINING_YEAR

@@ -22,18 +22,10 @@ from uuid import uuid4
 
 from deploy._workflow import frontend_path, quickstart_image
 from .artifacts import ArtifactError, digest, fingerprint, inventory, relative_name, write_attribution, write_json
+from .docker_verification import DOCKER, UnconfirmedVerification, docker
 from .prepared_dataset import FORMAT, SOURCE, check_receipt, profile_population, revision, verify_snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
-
-
-class UnconfirmedVerification(RuntimeError):
-    pass
-
-
-def docker(*args):
-    return subprocess.check_output([*DOCKER, *args], text=True, timeout=60).strip()
 
 
 def extract_inputs(stream, destination, *, prefix="input", maximum_bytes=8 * 1024**3):

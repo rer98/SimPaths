@@ -20,7 +20,7 @@ from deploy.multirun.artifacts import ArtifactError, copy_verified, digest, fing
 from deploy.multirun.compare_native import proof_configuration
 from deploy.multirun.configuration import normalise
 from deploy.multirun.container_adapter import SimPathsContainerAdapter, container_submission
-from deploy.multirun.import_quickstart import extract_inputs, import_dataset, UnconfirmedVerification
+from deploy.multirun.docker_verification import UnconfirmedVerification
 from deploy.multirun.prepared_dataset import (FORMAT, SOURCE, allocation, check_receipt,
     read_quickstart, revision, verify_snapshot)
 from deploy.multirun.queue_adapter import read_prepared, submission_arguments
@@ -218,6 +218,15 @@ class PreparedDatasetTests(unittest.TestCase):
         with self.assertRaises(ArtifactError):
             check_receipt(receipt)
 
+
+class QuickStartImportTests(unittest.TestCase):
+    def setUp(self):
+        from deploy.multirun import import_quickstart
+        self.importer = import_quickstart
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
     def archive(self, entries):
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode="w") as archive:
@@ -232,8 +241,9 @@ class PreparedDatasetTests(unittest.TestCase):
 
     def test_stream_import_copies_only_ordinary_known_inputs(self):
         output = self.root / "input"
-        extract_inputs(self.archive([("input", tarfile.DIRTYPE), ("input/input.mv.db", tarfile.REGTYPE),
-                                    ("input/nested/parameters.xlsx", tarfile.REGTYPE)]), output)
+        stream = self.archive([("input", tarfile.DIRTYPE), ("input/input.mv.db", tarfile.REGTYPE),
+                               ("input/nested/parameters.xlsx", tarfile.REGTYPE)])
+        self.importer.extract_inputs(stream, output)
         self.assertEqual((output / "input.mv.db").read_bytes(), b"abc")
         self.assertEqual((output / "nested/parameters.xlsx").read_bytes(), b"abc")
 
@@ -244,16 +254,16 @@ class PreparedDatasetTests(unittest.TestCase):
                  [("input/x.xlsx", tarfile.REGTYPE), ("input/x.xlsx", tarfile.REGTYPE)]]
         for index, entries in enumerate(cases):
             with self.subTest(entries=entries), self.assertRaises(ArtifactError):
-                extract_inputs(self.archive(entries), self.root / str(index))
+                self.importer.extract_inputs(self.archive(entries), self.root / str(index))
 
     def test_stream_import_enforces_total_size_and_disk_reserve(self):
         entries = [("input/input.mv.db", tarfile.REGTYPE)]
         with self.assertRaises(ArtifactError):
-            extract_inputs(self.archive(entries), self.root / "limit", maximum_bytes=2)
+            self.importer.extract_inputs(self.archive(entries), self.root / "limit", maximum_bytes=2)
         with patch("deploy.multirun.import_quickstart.shutil.disk_usage") as disk:
             disk.return_value.free = 1024**3
             with self.assertRaises(ArtifactError):
-                extract_inputs(self.archive(entries), self.root / "disk")
+                self.importer.extract_inputs(self.archive(entries), self.root / "disk")
 
     def test_import_publishes_only_after_verification_and_keeps_immutable_image(self):
         jar = self.root / "model.jar"
@@ -267,7 +277,7 @@ class PreparedDatasetTests(unittest.TestCase):
              patch("deploy.multirun.import_quickstart.copy_image_inputs", side_effect=lambda c, p: inputs(p)), \
              patch("deploy.multirun.import_quickstart.verify_in_container", side_effect=check):
             docker.side_effect = [json.dumps([{"Id": IMAGE, "Config": {}}]), "container-id", "container-id"]
-            receipt = import_dataset("mutable-tag", 20000, jar, output, self.root)
+            receipt = self.importer.import_dataset("mutable-tag", 20000, jar, output, self.root)
         self.assertEqual(read_quickstart(output), receipt)
         self.assertEqual(receipt["identity"]["source_image"], IMAGE)
         self.assertEqual((output / "input/input.mv.db").stat().st_mode & 0o777, 0o400)
@@ -283,7 +293,7 @@ class PreparedDatasetTests(unittest.TestCase):
              patch("deploy.multirun.import_quickstart.verify_in_container", side_effect=ArtifactError("incompatible")):
             docker.side_effect = [json.dumps([{"Id": IMAGE, "Config": {}}]), "container-id", "container-id"]
             with self.assertRaises(ArtifactError):
-                import_dataset("tag", 20000, jar, output, self.root)
+                self.importer.import_dataset("tag", 20000, jar, output, self.root)
         self.assertFalse((output / "receipt.json").exists())
         self.assertFalse((output / "input").exists())
         self.assertFalse((output / "model.jar").exists())
@@ -298,7 +308,7 @@ class PreparedDatasetTests(unittest.TestCase):
              patch("deploy.multirun.import_quickstart.verify_in_container", side_effect=UnconfirmedVerification()):
             docker.side_effect = [json.dumps([{"Id": IMAGE, "Config": {}}]), "container-id", "container-id"]
             with self.assertRaises(UnconfirmedVerification):
-                import_dataset("tag", 20000, jar, output, self.root)
+                self.importer.import_dataset("tag", 20000, jar, output, self.root)
         self.assertFalse((output / "receipt.json").exists())
         self.assertTrue((output / "input").is_dir())
 

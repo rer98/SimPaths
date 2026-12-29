@@ -78,6 +78,16 @@ class ReleaseTests(unittest.TestCase):
             self.registry.register(image=IMAGE_A,name='Renamed',jar=self.jar,defaults=self.defaults)
         self.assertEqual(len(self.registry.load()),1)
 
+    def test_installed_image_inspects_the_pinned_local_image(self):
+        metadata = json.dumps([{"Id": IMAGE_A, "Config": {}}])
+        with patch("deploy.multirun.docker_verification.subprocess.check_output", return_value=metadata) as inspect:
+            releases.installed_image(IMAGE_A)
+            inspect.assert_called_once_with(
+                ["docker", "--host", "unix:///var/run/docker.sock", "image", "inspect", IMAGE_A],
+                text=True, timeout=60)
+            with self.assertRaises(ArtifactError):
+                releases.installed_image(IMAGE_B)
+
     def test_default_selection_and_image_check_do_not_replace_bundles(self):
         first=self.register()
         second=self.registry.register(image=IMAGE_B,name='Version B',jar=self.jar,defaults=self.defaults)

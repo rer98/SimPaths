@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from deploy._workflow import frontend_path
 from .artifacts import ArtifactError, digest, fingerprint, inventory, snapshot_files, verify, write_attribution, write_json
-from .import_quickstart import docker, UnconfirmedVerification
+from .docker_verification import UnconfirmedVerification, docker
 from .prepared_dataset import INPUT_FORMAT, check_input_receipt
 
 ROOT = Path(__file__).resolve().parents[2]

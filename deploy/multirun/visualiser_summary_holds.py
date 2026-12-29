@@ -12,6 +12,7 @@ from pathlib import Path
 import stat
 import tempfile
 import time
+from typing import NamedTuple
 
 
 FORMAT = 'simpaths.visualiser.summary-holds.v1'
@@ -85,9 +86,19 @@ def statistics(root):
         return dict(available=False, recorded=True)
 
 
+class _StorageCounts(NamedTuple):
+    signature: tuple
+    checked_at: float
+    expires_at: float
+    promised_bytes: int
+    promised_entries: int
+    deferred: int
+
+
 class SummaryHolds:
     def __init__(self, cache):
         self.cache = cache
+        self._last_storage = None
 
     @staticmethod
     def _validate(key, record):
@@ -120,17 +131,21 @@ class SummaryHolds:
     def load(self):
         return self._read_ledger()[0]
 
-    def _read_ledger(self):
-        """Keep exact bytes for same-lock comparison, including any expired rows."""
+    def _ledger_body(self):
         try:
             with self.cache._open(self.cache.root / STATE) as source:
                 body = source.read(MAX_BYTES + 1)
         except FileNotFoundError:
-            return {}, None
+            return None
         except (OSError, ValueError) as error:
             raise SummaryCapacityError('Summary dependency metadata requires operator review') from error
         if len(body) > MAX_BYTES:
             raise SummaryCapacityError('Summary dependency metadata exceeds its bound')
+        return body
+
+    def _live_records(self, body):
+        if body is None:
+            return {}, time.time()
         try:
             value = json.loads(body)
             if (not isinstance(value, dict) or set(value) != {'format', 'holds'}
@@ -142,7 +157,45 @@ class SummaryHolds:
         except (ValueError, TypeError, KeyError, RecursionError) as error:
             raise SummaryCapacityError('Summary dependency metadata requires operator review') from error
         now = time.time()
-        return {key: record for key, record in value['holds'].items() if record['expires_at'] > now}, body
+        return {key: record for key, record in value['holds'].items() if record['expires_at'] > now}, now
+
+    def _read_ledger(self):
+        """Keep exact bytes for same-lock comparison, including any expired rows."""
+        body = self._ledger_body()
+        records, _ = self._live_records(body)
+        return records, body
+
+    def storage_occupancy(self, *, read_only):
+        """Numeric reporting only, under the caller's summary cache lock.
+
+        Always verify live paths and sizes and read the complete ledger. Reuse
+        only the promised and deferred totals while all receipt digests match
+        and the clock remains inside the same set of unexpired commitments.
+        Writers, eviction and source checks always load their own records.
+        """
+        entries = self.cache._storage_entries(read_only=read_only)
+        body = self._ledger_body()
+        receipts = self.cache._snapshot_receipts
+        size = sum(entry[2] for entry in entries)
+        signature = None
+        # Oversized inventories and complex identities lack full coverage.
+        if len(receipts) == len(entries):
+            signature = (self.cache.entry_bytes, size,
+                         hashlib.sha256(body).digest() if body is not None else None,
+                         {key: item[0] for key, item in receipts.items()})
+        previous = self._last_storage
+        if (previous is not None and signature == previous.signature
+                and previous.checked_at <= time.time() < previous.expires_at):
+            return size, len(entries), previous.promised_bytes, previous.promised_entries, previous.deferred
+
+        records, now = self._live_records(body)
+        promised, count, _ = self.occupancy(records, entries)
+        deferred = sum(not record['admitted'] for record in records.values())
+        self._last_storage = None
+        if signature is not None:
+            expiry = min((r['expires_at'] for r in records.values()), default=math.inf)
+            self._last_storage = _StorageCounts(signature, now, expiry, promised, count, deferred)
+        return size, len(entries), promised, count, deferred
 
     def save(self, records):
         self._save(records)

@@ -224,12 +224,10 @@ class VisualiserBackend:
             return dict(bytes=0,entries=0,maximum_bytes=0,maximum_entries=1,
                         promised_bytes=0,promised_entries=0,deferred=0)
         with (cache.running_snapshot_lock() if running else cache._lock('.cache.lock')):
-            entries=cache._storage_entries(read_only=read_only);holds=cache.holds.load()
-            promised,count,_=cache.holds.occupancy(holds,entries)
-            return dict(bytes=sum(e[2] for e in entries),entries=len(entries),
+            size,entries,promised,count,deferred=cache.holds.storage_occupancy(read_only=read_only)
+            return dict(bytes=size,entries=entries,
                 maximum_bytes=cache.maximum_bytes,maximum_entries=cache.maximum_entries,
-                promised_bytes=promised,promised_entries=count,
-                deferred=sum(not record['admitted'] for record in holds.values()))
+                promised_bytes=promised,promised_entries=count,deferred=deferred)
 
     def storage_readonly_snapshot(self):
         """Alert observations never remove interrupted files or update history."""

@@ -103,6 +103,85 @@ class ReceiptReuseTests(unittest.TestCase):
     def snapshot(self):
         return VisualiserBackend.storage_readonly_snapshot(self.backend)
 
+    def test_burst_rechecks_every_file_and_ledger_but_matches_once(self):
+        self.f.retain()
+        holds = self.c.holds
+        with patch.object(holds, 'occupancy', wraps=holds.occupancy) as match, \
+             patch.object(holds, '_ledger_body', wraps=holds._ledger_body) as read, \
+             patch.object(self.c, '_receipt', wraps=self.c._receipt) as receipt:
+            expected = self.snapshot()
+            self.assertEqual(VisualiserBackend.storage_snapshot(self.backend), expected)
+            self.assertEqual(VisualiserBackend.running_storage_snapshot(self.backend), expected)
+            self.assertEqual(self.snapshot(), expected)
+            self.assertEqual((receipt.call_count, read.call_count, match.call_count), (4, 4, 1))
+
+    def test_same_length_hold_edit_and_disappearance(self):
+        self.f.retain()
+        path = self.c.root/STATE
+        self.assertEqual(self.snapshot()['promised_entries'], 2)
+        stat = path.stat()
+        before = path.read_bytes()
+        path.write_bytes(before.replace(b'attempt-1', b'attempt-2'))
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertEqual(self.snapshot()['promised_entries'], 3)
+        path.unlink()
+        self.assertEqual(self.snapshot(), self.initial)
+        path.write_bytes(b'')
+        path.chmod(0o600)
+        with self.assertRaises(SummaryCapacityError):
+            self.snapshot()
+
+    def test_deferred_expiry_and_clock_reversal(self):
+        end = time.time()+60
+        self.f.retain([self.f.pair(expires=end)])
+        records = self.c.holds.load()
+        next(iter(records.values()))['admitted'] = False
+        self.c.holds.save(records)
+        with patch.object(time, 'time', return_value=end-1) as now:
+            self.assertEqual(self.snapshot()['deferred'], 1)
+            now.return_value = end
+            self.assertEqual(self.snapshot()['deferred'], 0)
+            now.return_value = end-0.1
+            self.assertEqual(self.snapshot()['deferred'], 1)
+
+    def test_same_count_same_size_different_summary(self):
+        self.f.retain()
+        expected = self.snapshot()
+        self.c._remove(self.directory)
+        self.f.publish('scenario')
+        current = self.snapshot()
+        self.assertEqual(current['bytes'], expected['bytes'])
+        self.assertEqual(current['promised_bytes'], expected['promised_bytes']+self.promise)
+
+    def test_changing_entry_allowance_updates_the_missing_promise(self):
+        self.f.retain()
+        expected = self.snapshot()
+        self.c.entry_bytes += 1
+        self.assertEqual(self.snapshot(), dict(expected, promised_bytes=expected['promised_bytes']+1))
+
+    def test_incomplete_receipt_set_never_reuses_counts(self):
+        self.f.retain()
+        holds = self.c.holds
+        expected = self.snapshot()
+        with patch.object(summaries, 'MAX_HINTS', 0), patch.object(holds, 'occupancy', wraps=holds.occupancy) as match:
+            self.assertEqual(self.snapshot(), expected)
+            self.assertEqual(self.snapshot(), expected)
+            self.assertEqual(match.call_count, 2)
+
+    def test_warm_ledger_still_checks_permissions_and_writer_reads(self):
+        self.f.retain()
+        self.snapshot()
+        path = self.c.root/STATE
+        path.chmod(0o640)
+        with self.assertRaises(SummaryCapacityError):
+            self.snapshot()
+        path.chmod(0o600)
+        holds = self.c.holds
+        with patch.object(holds, '_validate', wraps=holds._validate) as validate:
+            with self.c._lock('.cache.lock'):
+                self.assertEqual(len(holds.load()), 1)
+            validate.assert_called_once()
+
     def test_only_numeric_snapshots_reuse_decoding(self):
         with patch.object(self.c,'_decode_receipt',wraps=self.c._decode_receipt) as decode:
             self.assertEqual(VisualiserBackend.storage_snapshot(self.backend), self.initial)

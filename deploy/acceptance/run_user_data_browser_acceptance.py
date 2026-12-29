@@ -27,8 +27,7 @@ workflow = load_tool('_workflow.py')
 
 GIB = 1024**3
 TRIAL_MODEL = re.compile(r'simpaths-acceptance-[a-f0-9]{16}-user-data\Z')
-TRIAL_PROFILE = dict(popSize=50000, startYear=2019, endYear=2026,
-                     randomSeedIfFixed=606, fixRandomSeed=True)
+TRIAL_PROFILE = dict(popSize=50000, startYear=2019, endYear=2026, randomSeedIfFixed=606)
 
 
 @contextmanager
@@ -116,22 +115,18 @@ def java_processes(container, preparation_heap_mib):
 
 
 def verify_trial_profile(values):
+    if 'fixRandomSeed' in values:
+        raise AssertionError('SingleRun should not expose fixRandomSeed')
     for key, expected in TRIAL_PROFILE.items():
-        actual = values.get(key)
-        if key == 'fixRandomSeed':
-            valid = actual is True or str(actual).lower() == 'true'
-        else:
-            valid = str(actual) == str(expected)
-        if not valid:
+        if str(values.get(key)) != str(expected):
             raise AssertionError(f'Trial parameter {key} differs from the fixed workload')
 
 
 def set_trial_profile(page):
+    expect(page.locator('[name="fixRandomSeed"]')).to_have_count(0)
     for key, value in TRIAL_PROFILE.items():
         field = page.locator(f'[name="{key}"]')
-        if key == 'fixRandomSeed':
-            field.check()
-        elif field.is_enabled():
+        if field.is_enabled():
             field.fill(str(value))
         else:
             expect(field).to_have_value(str(value))

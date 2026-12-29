@@ -234,10 +234,10 @@ class MemoryTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'heap differs'):
             subject.java_processes(container, 4096)
 
-    def test_profile_rejects_nonfixed_seed_and_changed_workloads(self):
+    def test_profile_rejects_seed_toggle_and_changed_workloads(self):
         subject.verify_trial_profile(subject.TRIAL_PROFILE)
         for field, value in [('popSize', 20000), ('endYear', 2070), ('randomSeedIfFixed', 607),
-                             ('fixRandomSeed', False), ('startYear', 2020)]:
+                             ('fixRandomSeed', False), ('fixRandomSeed', True), ('startYear', 2020)]:
             with self.subTest(field=field), self.assertRaisesRegex(AssertionError, field):
                 subject.verify_trial_profile(dict(subject.TRIAL_PROFILE, **{field:value}))
 

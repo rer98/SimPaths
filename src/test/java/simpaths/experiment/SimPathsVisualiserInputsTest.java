@@ -30,7 +30,6 @@ class SimPathsVisualiserInputsTest {
 
     @BeforeEach void exports() throws Exception {
         model.setEndYear(2021);
-        model.setFixRandomSeed(true);
         model.setRandomSeedIfFixed(606L);
         Path csv = Files.createDirectory(directory.resolve("csv"));
         people = Files.writeString(csv.resolve("Person.csv"), PERSON +
@@ -43,8 +42,14 @@ class SimPathsVisualiserInputsTest {
                 GUIParameterHistory.capture(model, collector));
     }
 
+    private SimPathsVisualiserInputs open(CompletedRun run) {
+        var inputs = SimPathsVisualiserInputs.reserve(run, collector);
+        inputs.validate();
+        return inputs;
+    }
+
     private void expect(SimPathsVisualiserInputs.Status status) throws Exception {
-        try (var inputs = SimPathsVisualiserInputs.open(snapshot())) {
+        try (var inputs = open(snapshot())) {
             assertEquals(status, inputs.status());
             assertThrows(IllegalStateException.class, inputs::csvDirectory);
             assertTrue(StorageProtection.reasons(people).isEmpty());
@@ -52,14 +57,37 @@ class SimPathsVisualiserInputsTest {
         }
     }
 
+    @Test void singleRunRecordsOnlyTheSelectedSeedAndKeepsItAcrossBuilds() throws Exception {
+        assertEquals(Boolean.TRUE, model.getFixRandomSeed());
+        var earlier = snapshot();
+        assertFalse(earlier.buildParameters().stream().anyMatch(p -> p.parameter().equals("fixRandomSeed")));
+        assertEquals(123L, earlier.engineSeed());
+        model.setRandomSeedIfFixed(Long.MAX_VALUE);
+        try (var first = open(earlier);
+             var second = open(snapshot())) {
+            assertEquals(AVAILABLE, first.status());
+            assertEquals(AVAILABLE, second.status());
+            assertEquals(606L, first.seed);
+            assertEquals(Long.MAX_VALUE, second.seed);
+        }
+    }
+
+    @Test void missingModelSeedDoesNotFallBackToEngineSeed() throws Exception {
+        var run = snapshot();
+        var withoutSeed = new CompletedRun(run.id(), run.runNumber(), run.engineSeed(), run.completedAt(),
+                run.directory(), run.buildParameters().stream()
+                        .filter(p -> !p.parameter().equals("randomSeedIfFixed")).toList());
+        try (var inputs = open(withoutSeed)) {
+            assertEquals(SETTINGS_UNAVAILABLE, inputs.status());
+        }
+    }
+
     @Test void earlierRunKeepsItsOwnSettingsAndClaimsDuringLaterBuilds() throws Exception {
         var earlier = snapshot();
-        collector.setExportToCSV(false);
-        model.setFixRandomSeed(false);
-        assertEquals(606L, SimPathsVisualiserInputs.seed(earlier));
-        assertEquals(123L, SimPathsVisualiserInputs.seed(snapshot()));
-        expect(CSV_DISABLED);
-        try (var inputs = SimPathsVisualiserInputs.open(earlier)) {
+        try (var inputs = SimPathsVisualiserInputs.reserve(earlier, collector)) {
+            assertEquals(PENDING, inputs.status());
+            collector.setExportToCSV(false);
+            inputs.validate();
             assertEquals(AVAILABLE, inputs.status());
             assertEquals(directory.resolve("csv"), inputs.csvDirectory());
             assertFalse(StorageProtection.reasons(people).isEmpty());
@@ -67,15 +95,28 @@ class SimPathsVisualiserInputsTest {
         }
         assertTrue(StorageProtection.reasons(people).isEmpty());
         assertTrue(StorageProtection.reasons(units).isEmpty());
+        expect(CSV_DISABLED);
+        collector.setExportToCSV(true);
         Files.delete(people);
-        try (var inputs = SimPathsVisualiserInputs.open(earlier)) {
+        try (var inputs = open(earlier)) {
             assertEquals(PERSON_FILE_UNAVAILABLE, inputs.status());
+        }
+    }
+
+    @Test void collectorSettingsAreIndependentOfGuiParameters() throws Exception {
+        assertTrue(GUIParameterHistory.capture(collector).isEmpty());
+        var run = snapshot();
+        try (var absent = SimPathsVisualiserInputs.reserve(run, null)) {
+            assertEquals(SETTINGS_UNAVAILABLE, absent.status());
+        }
+        try (var inputs = open(run)) {
+            assertEquals(AVAILABLE, inputs.status());
         }
     }
 
     @Test void missingSettingsDoNotImplyDefaultExports() {
         var run = new CompletedRun(UUID.randomUUID(), 2, 123, Instant.now(), directory, List.of());
-        try (var inputs = SimPathsVisualiserInputs.open(run)) {
+        try (var inputs = open(run)) {
             assertEquals(SETTINGS_UNAVAILABLE, inputs.status());
         }
     }

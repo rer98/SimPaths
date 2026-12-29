@@ -32,13 +32,15 @@ public final class SimPathsVisualiserInputs implements AutoCloseable {
     private final Path csvDirectory;
 
     private final int number;
+    final long seed;
     final int startYear;
     final int endYear;
 
-    private SimPathsVisualiserInputs(Status status, Path csvDirectory, int number, int start, int end) {
+    private SimPathsVisualiserInputs(Status status, Path csvDirectory, int number, long seed, int start, int end) {
         this.status = status;
         this.csvDirectory = csvDirectory;
         this.number = number;
+        this.seed = seed;
         this.startYear = start;
         this.endYear = end;
         this.claim = csvDirectory == null ? null : StorageProtection.protectFiles(
@@ -46,7 +48,7 @@ public final class SimPathsVisualiserInputs implements AutoCloseable {
     }
 
     private static SimPathsVisualiserInputs unavailable(Status status) {
-        return new SimPathsVisualiserInputs(status, null, 0, 0, 0);
+        return new SimPathsVisualiserInputs(status, null, 0, 0L, 0, 0);
     }
 
     public Status status() { return status; }
@@ -60,56 +62,44 @@ public final class SimPathsVisualiserInputs implements AutoCloseable {
         if (claim != null) claim.close();
     }
 
-    private static Map<String, String> settings(CompletedRun run, Class<?> component) {
+    private static Map<String, String> modelSettings(CompletedRun run) {
         Map<String, String> values = new HashMap<>();
         for (var parameter : run.buildParameters()) {
-            if (component.getName().equals(parameter.component()))
+            if (SimPathsModel.class.getName().equals(parameter.component()))
                 values.put(parameter.parameter(), parameter.value());
         }
         return values;
     }
 
-    // SimPaths can seed the random generator directly without changing the engine seed.
-    public static long seed(CompletedRun run) {
-        var model = settings(run, SimPathsModel.class);
-        return "true".equals(model.get("fixRandomSeed"))
-                ? Long.parseLong(model.get("randomSeedIfFixed")) : run.engineSeed();
-    }
+    // Read the finishing run's collector before Reset. The queued job retains no model or collector.
+    static SimPathsVisualiserInputs reserve(CompletedRun run, SimPathsCollector collector) {
+        if (collector == null) return unavailable(Status.SETTINGS_UNAVAILABLE);
+        if (!collector.isExportToCSV()) return unavailable(Status.CSV_DISABLED);
+        if (!collector.isPersistPersons()) return unavailable(Status.PERSON_EXPORT_DISABLED);
+        if (!collector.isPersistBenefitUnits()) return unavailable(Status.BENEFIT_UNIT_EXPORT_DISABLED);
+        Long offset = collector.getDataDumpStartTime();
+        Double interval = collector.getDataDumpTimePeriod();
+        if (offset == null || interval == null) return unavailable(Status.SETTINGS_UNAVAILABLE);
 
-    /** Use a snapshot from SimulationServer.completedRuns(), never a client-supplied path. */
-    public static SimPathsVisualiserInputs open(CompletedRun run) {
-        var inputs = reserve(run);
-        inputs.validate();
-        return inputs;
-    }
-
-    // In-memory only. Reserve before Reset can retire the run for cleanup.
-    static SimPathsVisualiserInputs reserve(CompletedRun run) {
-        var collector = settings(run, SimPathsCollector.class);
-        if ("false".equals(collector.get("exportToCSV"))) return unavailable(Status.CSV_DISABLED);
-        if ("false".equals(collector.get("persistPersons"))) return unavailable(Status.PERSON_EXPORT_DISABLED);
-        if ("false".equals(collector.get("persistBenefitUnits"))) return unavailable(Status.BENEFIT_UNIT_EXPORT_DISABLED);
-        if (!"true".equals(collector.get("exportToCSV")) || !"true".equals(collector.get("persistPersons"))
-                || !"true".equals(collector.get("persistBenefitUnits"))) return unavailable(Status.SETTINGS_UNAVAILABLE);
-
-        var model = settings(run, SimPathsModel.class);
+        var model = modelSettings(run);
+        long seed;
         int start, end;
         try {
+            // SingleRun seeds the generator directly with the model's value at Build.
+            seed = Long.parseLong(model.get("randomSeedIfFixed"));
             start = Integer.parseInt(model.get("startYear"));
             end = Integer.parseInt(model.get("endYear"));
             // The calculator drops the first exported year as the initial population.
             if (end <= start) return unavailable(Status.NO_YEAR_AFTER_START);
-            if (Long.parseLong(collector.get("dataDumpStartTime")) != 0)
-                return unavailable(Status.INITIAL_YEAR_NOT_EXPORTED);
-            if (Double.parseDouble(collector.getOrDefault("dataDumpTimePeriod", "")) != 1.0)
-                return unavailable(Status.NON_ANNUAL_EXPORT);
+            if (offset != 0) return unavailable(Status.INITIAL_YEAR_NOT_EXPORTED);
+            if (interval != 1.0) return unavailable(Status.NON_ANNUAL_EXPORT);
         } catch (NumberFormatException e) {
             return unavailable(Status.SETTINGS_UNAVAILABLE);
         }
 
         if (run.directory() == null) return unavailable(Status.PERSON_FILE_UNAVAILABLE);
         return new SimPathsVisualiserInputs(Status.PENDING, run.directory().resolve("csv"),
-                run.runNumber(), start, end);
+                run.runNumber(), seed, start, end);
     }
 
     // Only the owning worker scans the files, outside engine and storage locks.

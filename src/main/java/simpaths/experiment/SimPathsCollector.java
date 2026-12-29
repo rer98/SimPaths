@@ -1,8 +1,6 @@
 // define package
 package simpaths.experiment;
 
-import microsim.annotation.GUIparameter;
-
 // import Java packages
 import java.io.IOException;
 import java.util.ArrayList;
@@ -59,50 +57,37 @@ public class SimPathsCollector extends AbstractSimulationCollectorManager implem
     // default simulation parameters
     private static Logger log = LogManager.getLogger(SimPathsCollector.class);
 
-    @GUIparameter(description="Calculate the Gini coefficients of income (also displayed in charts)", runtimeModifiable=false)
     private boolean calculateGiniCoefficients = false;
 
-    @GUIparameter(description="Calculate extended set of population characteristics (useful for validation)", runtimeModifiable=false)
     private boolean persistDemographicStatistics = true;
 
-    @GUIparameter(description="Report alignment adjustment factors (AlignmentStatistics.csv)", runtimeModifiable=false)
     private boolean persistAlignmentStatistics = true;
 
     private boolean persistLabourStatistics = true;
 
-    @GUIparameter(description="Report population health statistics by age band (HealthStatistics.csv)", runtimeModifiable=false)
     private boolean persistHealthStatistics = true;
 
     private boolean persistHealthSpendingStatistics = false;
     private String healthCostProfileFilename = Parameters.AGE_HEALTH_COST_PROFILE_FILENAME;
 
-    @GUIparameter(description="Report wellbeing statistics by gender (WellbeingByGender.csv)", runtimeModifiable=false)
     private boolean persistWellbeingByGender = true;
 
-    @GUIparameter(description="Toggle to turn database persistence on/off", runtimeModifiable=false)
     private boolean exportToDatabase = false;
 
-    @GUIparameter(description="Toggle to turn export to .csv files on/off", runtimeModifiable=false)
     private boolean exportToCSV = true;
 
     private boolean persistWealthValidationStatistics = false;
 
-    @GUIparameter(description="Toggle to turn persistence of statistics on/off", runtimeModifiable=false)
     private boolean persistWealthIncomeStatistics = true;
 
-    @GUIparameter(description="Toggle to turn persistence of persons on/off", runtimeModifiable=false)
     private boolean persistPersons = true;
 
-    @GUIparameter(description="Toggle to turn persistence of benefit units on/off", runtimeModifiable=false)
     private boolean persistBenefitUnits = true;
 
-    @GUIparameter(description = "Toggle to turn persistence of households on/off", runtimeModifiable=false)
     private boolean persistHouseholds = true;
 
-    @GUIparameter(description="First time-step to dump data to database", runtimeModifiable=false)
     private Long dataDumpStartTime = 0L;
 
-    @GUIparameter(description="Number of time-steps in between database dumps", runtimeModifiable=false)
     private Double dataDumpTimePeriod = 1.;
 
     // Schedule at the same time as the model and observer events, but with an order

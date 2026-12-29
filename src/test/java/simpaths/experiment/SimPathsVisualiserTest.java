@@ -31,11 +31,11 @@ import static simpaths.experiment.SimPathsVisualiser.Phase.*;
 class SimPathsVisualiserTest {
     @TempDir Path directory;
 
-    private CompletedRun run(int number, boolean export) throws Exception {
-        var model = new SimPathsModel(Country.UK, 2019);
+    private final SimPathsModel model = new SimPathsModel(Country.UK, 2019);
+    private final SimPathsCollector collector = new SimPathsCollector(model);
+
+    private CompletedRun run(int number) throws Exception {
         model.setEndYear(2020);
-        var collector = new SimPathsCollector(model);
-        collector.setExportToCSV(export);
         var path = directory.resolve("output/" + number);
         var csv = Files.createDirectories(path.resolve("csv"));
         Files.writeString(csv.resolve("Person.csv"), "run,time,id_Person,idBu,wgt\n"
@@ -73,9 +73,9 @@ class SimPathsVisualiserTest {
     }
 
     @Test void serialPreparationProtectsQueuedInputsAndIsolatesAFailedRun() throws Exception {
-        var first = run(1, true);
-        var second = run(2, true);
-        var third = run(3, true);
+        var first = run(1);
+        var second = run(2);
+        var third = run(3);
         var calls = new AtomicInteger();
         var started = new CountDownLatch(1);
         var finish = new CountDownLatch(1);
@@ -91,13 +91,13 @@ class SimPathsVisualiserTest {
             }
             writeResult(run, work);
         })) {
-            worker.submit(first);
+            worker.submit(first, collector);
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            worker.submit(first);
+            worker.submit(first, collector);
             assertTrue(worker.preparation(false).active());
             assertFalse(worker.preparation(false).canOverlap());
             assertTrue(worker.preparation(true).canOverlap());
-            worker.submit(second);
+            worker.submit(second, collector);
             assertFalse(worker.preparation(true).canOverlap());
             assertEquals(QUEUED, worker.result(second.id()).phase());
             assertFalse(Files.exists(result(first)));
@@ -111,7 +111,7 @@ class SimPathsVisualiserTest {
             waitFor(worker, second, FAILED);
             assertFalse(worker.preparation(true).active());
             assertTrue(worker.preparation(true).failed());
-            worker.submit(third);
+            worker.submit(third, collector);
             waitFor(worker, third, READY);
             assertEquals(3, calls.get());
             assertTrue(Files.exists(result(first).resolve("sections/index.json")));
@@ -127,15 +127,17 @@ class SimPathsVisualiserTest {
     }
 
     @Test void disabledIncompleteAndLowStorageSkipCalculation() throws Exception {
-        var disabled = run(1, false);
-        var incomplete = run(2, true);
+        var disabled = run(1);
+        var incomplete = run(2);
         Files.delete(incomplete.directory().resolve("csv/Person.csv"));
-        var valid = run(3, true);
+        var valid = run(3);
         try (var worker = new SimPathsVisualiser(root(), new SessionStorage(directory, 100000, 10, 5),
                 (run, inputs, work) -> fail("Unexpected calculation"))) {
-            worker.submit(disabled);
-            worker.submit(incomplete);
-            worker.submit(valid);
+            collector.setExportToCSV(false);
+            worker.submit(disabled, collector);
+            collector.setExportToCSV(true);
+            worker.submit(incomplete, collector);
+            worker.submit(valid, collector);
             waitFor(worker, disabled, UNAVAILABLE);
             assertEquals(SimPathsVisualiserInputs.Status.CSV_DISABLED, worker.result(disabled.id()).inputs());
             waitFor(worker, incomplete, UNAVAILABLE);
@@ -159,13 +161,13 @@ class SimPathsVisualiserTest {
         when(session.status())
                 .thenReturn(Map.of("buildBlocked", true, "remainingBytes", minimum))
                 .thenReturn(Map.of("buildBlocked", true, "remainingBytes", minimum - 1));
-        var first = run(1, true);
-        var second = run(2, true);
+        var first = run(1);
+        var second = run(2);
         try (var worker = new SimPathsVisualiser(root(), session,
                 (run, inputs, work) -> writeResult(run, work))) {
-            worker.submit(first);
+            worker.submit(first, collector);
             waitFor(worker, first, READY);
-            worker.submit(second);
+            worker.submit(second, collector);
             waitFor(worker, second, LOW_STORAGE);
             assertTrue(Files.exists(result(first).resolve("receipt.json")));
             assertFalse(Files.exists(result(second)));
@@ -173,28 +175,28 @@ class SimPathsVisualiserTest {
     }
 
     @Test void changedIndexCannotBecomeReady() throws Exception {
-        var run = run(1, true);
+        var run = run(1);
         try (var worker = new SimPathsVisualiser(root(), storage(), (r, inputs, work) -> {
             writeResult(r, work);
             Files.writeString(work.resolve("result/sections/index.json"), "changed");
         })) {
-            worker.submit(run);
+            worker.submit(run, collector);
             waitFor(worker, run, FAILED);
             assertFalse(Files.exists(result(run)));
         }
     }
 
     @Test void shutdownReleasesQueuedAndActiveClaims() throws Exception {
-        var active = run(1, true);
-        var queued = run(2, true);
+        var active = run(1);
+        var queued = run(2);
         var started = new CountDownLatch(1);
         try (var worker = new SimPathsVisualiser(root(), storage(), (run, inputs, work) -> {
             started.countDown();
             new CountDownLatch(1).await();
         })) {
-            worker.submit(active);
+            worker.submit(active, collector);
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            worker.submit(queued);
+            worker.submit(queued, collector);
         }
         assertTrue(StorageProtection.reasons(active.directory().resolve("csv/Person.csv")).isEmpty());
         assertTrue(StorageProtection.reasons(queued.directory().resolve("csv/Person.csv")).isEmpty());

@@ -22,8 +22,8 @@ assumptions.
 2. Click **Review selected actions**, check the inputs, then click **Continue**.
     When the simulation page is ready, set the run parameters. For a short
     example, set `popSize` to **5000** and `endYear` to **2022**.
-3. Leave the annual CSV settings unchanged if you want to use the Visualiser.
-    Click **Build** and then **Start** when it becomes available.
+3. Click **Build** and then **Start** when it becomes available. SimPaths
+    saves the annual records needed by the Visualiser automatically.
 4. Let the simulation finish. When results are ready, click **Visualiser ↗**
     to open them in a separate tab. Use **Reset** on the simulation page
     to set up a second run.
@@ -220,11 +220,11 @@ and launch a new session to change those inputs.
 | `inflation` | The inflation index in the starting year. It is read-only when the year falls within the donor matching period. To change it, supply the workbook at startup. |
 | Other macro parameters | Set starting values such as wage growth and saving returns. Use the startup workbook to supply a series of annual values. |
 | `endYear` | Last simulation year. It defaults to 2026 and must be at least the start year. |
-| `fixRandomSeed`, `randomSeedIfFixed` | Control random variation. Fixed seeding is on and the seed is 606 by default. |
-| `exportToCSV`, `exportToDatabase` | Choose output formats before Build. CSV export is on and database export is off by default. |
-| `persistPersons`, `persistBenefitUnits`, `persistHouseholds` | Select detailed individual, benefit-unit and household outputs. |
-| Other `persist…` settings | Select the statistical summaries to save. |
-| `dataDumpStartTime`, `dataDumpTimePeriod` | Output start offset from the start year, and the interval between recordings. The defaults are 0 and 1. |
+| `randomSeedIfFixed` | SingleRun uses the selected seed (default 606). Change it before Build to explore variation in simulated events. |
+
+SimPaths writes annual CSV files from the starting year, including records for
+people, benefit units and households. Database export is off. The model
+determines these settings automatically.
 
 There is no fixed upper limit on the end year. Longer projections and
 larger populations can take more time and storage. Check that projections,
@@ -245,11 +245,9 @@ When enabled, the Visualiser prepares charts from the simulation output
 after a run finishes. Pausing a run does not start preparation. Live charts
 remain available on the simulation page.
 
-Before Build, enable `exportToCSV`, `persistPersons` and `persistBenefitUnits`.
-Keep `dataDumpStartTime` at **0** and `dataDumpTimePeriod` at **1**. Choose
-an end year later than the start year. The Visualiser needs annual records
-from the starting year onwards. It treats the first year as the starting
-population and displays results from the following year.
+Choose an end year later than the start year. The Visualiser reads the annual
+person and benefit-unit files automatically. It treats the first year as the
+starting population and displays results from the following year.
 
 **Visualiser ↗** appears beside **Output** once the first set of results
 is ready. If a later run is still running or its results are unavailable,

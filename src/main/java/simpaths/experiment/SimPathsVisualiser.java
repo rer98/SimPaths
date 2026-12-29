@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import microsim.engine.SimulationEngine;
 import microsim.web.SimulationServer;
 import microsim.web.server.CompletedRun;
 import microsim.web.server.SessionStorage;
@@ -66,7 +67,10 @@ final class SimPathsVisualiser implements AutoCloseable {
             session = new SimPathsVisualiser(Path.of(".simpaths-visualiser"),
                     SessionStorage.fromEnvironment(), process(runtime));
             Runtime.getRuntime().addShutdownHook(new Thread(session::close, "singlerun-visualiser-close"));
-            SimulationServer.setCompletedRunHandler(session::submit);
+            SimulationServer.setCompletedRunHandler(run -> {
+                var manager = SimulationEngine.getInstance().getManager(SimPathsCollector.class.getCanonicalName());
+                session.submit(run, manager instanceof SimPathsCollector collector ? collector : null);
+            });
             if (Files.isRegularFile(runtime.resolve("read.py"), LinkOption.NOFOLLOW_LINKS))
                 SimulationServer.setRunResults(session.new Charts(runtime));
             boolean overlap = "true".equalsIgnoreCase(System.getenv("SIMPATHS_VISUALISER_CONCURRENT_BUILD"))
@@ -99,10 +103,10 @@ final class SimPathsVisualiser implements AutoCloseable {
     }
 
     // Called inside End. Reserve before returning, but leave all I/O to the worker.
-    void submit(CompletedRun run) {
+    void submit(CompletedRun run, SimPathsCollector collector) {
         UUID id = run.id();
         if (results.putIfAbsent(id, new Result(Phase.QUEUED, PENDING)) != null) return;
-        var inputs = SimPathsVisualiserInputs.reserve(run);
+        var inputs = SimPathsVisualiserInputs.reserve(run, collector);
         shortRun = inputs.status() == PENDING && (long) inputs.endYear - inputs.startYear < 8;
         latest = id;
         if (inputs.status() != PENDING) {
@@ -249,7 +253,7 @@ final class SimPathsVisualiser implements AutoCloseable {
         return (run, inputs, work) -> {
             var command = new ProcessBuilder("python3", "-I", "-B", "-S", runtime.resolve("prepare.py").toString(),
                     inputs.csvDirectory().toString(), run.id().toString(), Integer.toString(run.runNumber()),
-                    Long.toString(SimPathsVisualiserInputs.seed(run)), Integer.toString(inputs.startYear),
+                    Long.toString(inputs.seed), Integer.toString(inputs.startYear),
                     Integer.toString(inputs.endYear));
             command.environment().keySet().retainAll(java.util.Set.of("PATH"));
             command.directory(work.toFile()).redirectOutput(ProcessBuilder.Redirect.DISCARD)

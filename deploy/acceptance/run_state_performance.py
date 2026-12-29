@@ -476,10 +476,10 @@ async def exercise(trial, target):
             browser_tools.verify_deployment_settings(50000, container.attrs, logs.decode(errors='replace'), storage)
             await page.locator('[name="endYear"]').fill('2026')
             await page.locator('[name="randomSeedIfFixed"]').fill('606')
-            await page.locator('[name="fixRandomSeed"]').check()
             params = await page.evaluate("() => parseFormParams(document.getElementById('param-form'))")
             require(int(params['popSize']) == 50000 and int(params['startYear']) == 2019
-                           and int(params['endYear']) == 2026 and int(params['randomSeedIfFixed']) == 606,
+                           and int(params['endYear']) == 2026 and int(params['randomSeedIfFixed']) == 606
+                           and 'fixRandomSeed' not in params,
                            'Benchmark must use the fixed 50k / 2019–2026 / seed 606 profile')
             trial.report['parameter_sha256'] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
             measurements.phase = trial.sampler.phase = 'build'

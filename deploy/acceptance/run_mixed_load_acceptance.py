@@ -443,10 +443,10 @@ async def exercise(trial, passed):
 
             await page.locator('[name="endYear"]').fill('2026')
             await page.locator('[name="randomSeedIfFixed"]').fill('606')
-            await page.locator('[name="fixRandomSeed"]').check()
             params = await page.evaluate('() => parseFormParams(document.getElementById("param-form"))')
             require(int(params['popSize']) == 20000 and int(params['startYear']) == 2019
-                    and int(params['endYear']) == 2026, 'Interactive training profile differs')
+                    and int(params['endYear']) == 2026 and int(params['randomSeedIfFixed']) == 606
+                    and 'fixRandomSeed' not in params, 'Interactive training profile differs')
             await request('POST', '/build-json/'+sid, params)
             deadline = time.monotonic()+900
             while True:

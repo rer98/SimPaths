@@ -114,13 +114,13 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 
     private boolean flagUpdateCountry = false;  // set to true if switch between countries
 
-    @GUIparameter(section = "Model Parameters", name = "Pop Size", description = "Simulated population size (base year)", runtimeModifiable = false)
+    @GUIparameter(section = "Model Parameters", name = "Pop Size", description = "Simulated population size (base year)")
     private Integer popSize = 50000;
 
-    @GUIparameter(section = "Model Parameters", name = "Start Year", description = "Simulation first year", runtimeModifiable = false)
+    @GUIparameter(section = "Model Parameters", name = "Start Year", description = "Simulation first year")
     private Integer startYear = 2011;
 
-    @GUIparameter(section = "Model Parameters", name = "End Year", description = "Simulation ends at year", runtimeModifiable = false)
+    @GUIparameter(section = "Model Parameters", name = "End Year", description = "Simulation ends at year")
     private Integer endYear = 2026;
 
     private Integer maxAge = 130;
@@ -141,11 +141,9 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 //
 //	private Integer maxRetireAgeFemales = 75;
 
-    // CompletedRun uses this setting to distinguish the model seed from the engine seed.
-    @GUIparameter(section = "Model Parameters", name = "Fix random seed", description = "Use the selected random seed", runtimeModifiable = false)
     private Boolean fixRandomSeed = true;
 
-    @GUIparameter(section = "Model Parameters", name = "Random Seed", description = "Seed used for reproducible simulation draws", runtimeModifiable = false)
+    @GUIparameter(section = "Model Parameters", name = "Random Seed", description = "Seed used for reproducible simulation draws")
     private Long randomSeedIfFixed = 606L;
 
     //The data comes from here: https://data.oecd.org/hha/household-savings.htm
@@ -170,10 +168,10 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
     private boolean printSBAMMatchingMatrix = false;
     private boolean projectMortality = true;
 
-    @GUIparameter(section = "Alignments", name = "Align Population", description = "Align the population to official projections", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Align Population", description = "Align the population to official projections")
     private boolean alignPopulation = true; //TODO: routine fails to replicate results for minor variations between simulations
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which population alignment runs", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which population alignment runs")
     // The current population projection workbook runs through 2120.  Keep the
     // GUI default as a practical, user-visible year rather than a sentinel.
     private Integer POPULATION_ALIGNMENT_END_YEAR = 2120;
@@ -189,74 +187,74 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
     private record PendingParentLink(Person child, long sourceChildId, Long sourceMotherId,
                                      Long sourceFatherId, SampleEntry entry) { }
 
-    @GUIparameter(section = "Alignments", name = "Align Fertility", description = "Align fertility to projected fertility rates", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Align Fertility", description = "Align fertility to projected fertility rates")
     private boolean alignFertility = false;
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which fertility alignment runs", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which fertility alignment runs")
     private Integer FERTILITY_ALIGNMENT_END_YEAR = 2040;
     private Double lastFertilityAdjustment = null;
 
-    @GUIparameter(section = "Alignments", name = "Align In School", description = "Align the share of students aged 16–29", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Align In School", description = "Align the share of students aged 16–29")
     private boolean alignInSchool = false; //Set to true to align share of students among 16-29 age group
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which in-school alignment runs", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which in-school alignment runs")
     private Integer IN_SCHOOL_ALIGNMENT_END_YEAR = 2023;
     private Double lastInSchoolAdjustment = null;
 
-    @GUIparameter(section = "Alignments", name = "Align Cohabitation", description = "Align the share of cohabiting individuals", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Align Cohabitation", description = "Align the share of cohabiting individuals")
     private boolean alignCohabitation = true; //Set to true to align share of couples (cohabiting individuals)
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which cohabitation alignment runs", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which cohabitation alignment runs")
     private Integer PARTNERSHIP_ALIGNMENT_END_YEAR = 2023;
     private Double lastPartnershipAdjustment = null;
 
     // Set to true to align the share of retired persons among those aged Parameters.MIN_AGE_TO_RETIRE or older.
     // The search runs up to RETIREMENT_ALIGNMENT_END_YEAR and later years keep the adjustment of its last search: in a
     // run starting in that year, this is the one-year catch-up from the starting population to that year's target.
-    @GUIparameter(section = "Alignments", name = "Align Retirement", description = "Align the share of retired people aged 50 and over", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Align Retirement", description = "Align the share of retired people aged 50 and over")
     private boolean alignRetirement = false;
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which retirement alignment runs", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which retirement alignment runs")
     private Integer RETIREMENT_ALIGNMENT_END_YEAR = 2023;
     private Double lastRetirementAdjustment = null;
 
-    @GUIparameter(section = "Alignments", name = "Align Employment", description = "Align employment shares by benefit-unit type", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Align Employment", description = "Align employment shares by benefit-unit type")
     private boolean alignEmployment = false; //Set to true to align employment share
 
-    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which employment alignment runs", runtimeModifiable = false)
+    @GUIparameter(section = "Alignments", name = "Alignment Ends In", description = "Last year in which employment alignment runs")
     private Integer EMPLOYMENT_ALIGNMENT_END_YEAR = Parameters.EMPLOYMENT_ALIGNMENT_END_YEAR;
 
     // Macro-parameter values for the selected start year.  These defaults are
     // Refreshed from economic_time_series.xlsx in the constructors and when
     // Start Year changes through the GUI.
-    @GUIparameter(section = "Macro Parameters", name = "GDP", description = "GDP index at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "GDP", description = "GDP index at the simulation start year")
     private Double gdp = 100.0;
 
-    @GUIparameter(section = "Macro Parameters", name = "Inflation", description = "Inflation index at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Inflation", description = "Inflation index at the simulation start year")
     private Double inflation = 107.8;
 
-    @GUIparameter(section = "Macro Parameters", name = "Wage Growth", description = "Wage-growth index at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Wage Growth", description = "Wage-growth index at the simulation start year")
     private Double wageGrowth = 160.03142759740257;
 
-    @GUIparameter(section = "Macro Parameters", name = "Saving Returns", description = "Real saving return at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Saving Returns", description = "Real saving return at the simulation start year")
     private Double savingReturns = 0.00637147302054708;
 
-    @GUIparameter(section = "Macro Parameters", name = "Debt Cost Low", description = "Low-cost debt rate at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Debt Cost Low", description = "Low-cost debt rate at the simulation start year")
     private Double debtCostLow = 0.018231447124304356;
 
-    @GUIparameter(section = "Macro Parameters", name = "Debt Cost High", description = "High-cost debt rate at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Debt Cost High", description = "High-cost debt rate at the simulation start year")
     private Double debtCostHigh = 0.17796558441558474;
 
-    @GUIparameter(section = "Macro Parameters", name = "Carer Hourly Wage", description = "Carer hourly wage at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Carer Hourly Wage", description = "Carer hourly wage at the simulation start year")
     private Double carerHourlyWage = 9.61038961038961;
 
-    @GUIparameter(section = "Macro Parameters", name = "Pension Returns", description = "Real pension return at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Pension Returns", description = "Real pension return at the simulation start year")
     private Double pensionReturns = 0.22949545454545453;
 
-    @GUIparameter(section = "Macro Parameters", name = "Housing Returns", description = "Real housing return at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Housing Returns", description = "Real housing return at the simulation start year")
     private Double housingReturns = -0.007899721706864371;
 
-    @GUIparameter(section = "Macro Parameters", name = "Mortgage Rates", description = "Real mortgage rate at the simulation start year", runtimeModifiable = false)
+    @GUIparameter(section = "Macro Parameters", name = "Mortgage Rates", description = "Real mortgage rate at the simulation start year")
     private Double mortgageRates = 0.00634471243042678;
 
     public boolean addRegressionStochasticComponent = true; //If set to true, and regression contains ResStanDev variable, will evaluate the regression score including stochastic part, and omits the stochastic component otherwise.

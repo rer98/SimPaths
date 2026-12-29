@@ -163,6 +163,14 @@ approved revision requires reviewing and updating the pins in `prepare.py`.
 
 ## Lifecycle
 
+At End, SingleRun reads the current collector's CSV, person and benefit-unit
+export flags, recording offset and interval. These settings are independent
+of the GUI annotations. The selected seed and simulation years come from
+the run's Build snapshot. The worker never needs the live collector after
+Reset. When upgrading SimPaths, compare the exposed fields and annotations
+against the upstream release and verify that the collector still produces
+the annual records required by the Visualiser.
+
 The server reserves the two source CSVs at End. One background thread
 checks the files and runs the calculator and aggregator in sequence.
 At most eight additional runs can wait. Duplicate completion events do

@@ -268,9 +268,9 @@ MultiRun sign-in. **Quick Start — 20,000 people** is the easiest first choice;
 `startYear` fixed at **2019** and `endYear` defaulting to **2026**, with a maximum
 of **2026**. Choose **README** inside a session for that profile's instructions.
 
-1. Check the **Parameters** sidebar and output options. For a shorter test, set
-   `endYear` to **2020**. Check the seed settings (`fixRandomSeed` and
-   `randomSeedIfFixed`) and choose export settings before Build.
+1. Check the **Parameters** sidebar. For a shorter test, choose an `endYear`
+   one year after `startYear`. Choose the random seed (`randomSeedIfFixed`,
+   default **606**) before Build.
 2. Click **Build** and wait for **Start**. Build sets up the population, model and
    charts; it can take a while.
 3. Click **Start** to run, **Pause** to inspect progress, or **Step** to advance
@@ -283,12 +283,12 @@ of **2026**. Choose **README** inside a session for that profile's instructions.
 
 | Control | Purpose |
 |:-----------------------|:----------------------------------------------------------------------------|
-| **Parameters / Update Params** | Set up a run. During a simulation, Update Params offers only settings permitted to change at runtime. Locked settings require Reset and another Build. |
+| **Parameters / Update Params** | Set up a run before Build. **Update Params** pauses the simulation for edits. Some settings, including the random seed, take effect at Build. Use **Reset** and **Build** again to apply those changes. |
 | **Input Files** | Browse/download accessible inputs; edit permitted workbooks in the spreadsheet editor or upload replacements before Build. Read-only files stay protected. Workbook edits do not automatically repeat input preparation. |
 | **Reset** | Reset for another Build. The selected dataset is kept; earlier run folders may remain in Output. |
 | **Speed / Charts** | Speed adjusts execution delay without changing the server CPU allocation. The button beside **Charts** shows the current layout. Click it to switch between **Grid** and **Stack**. |
-| **DB** | Inspect permitted input/output tables with read-only queries. Output tables require `exportToDatabase` to have been enabled before Build. |
-| **Output** | Download individual files or **Download Complete Run**. Set CSV/database and `persist…` output options before Build. |
+| **DB** | Inspect permitted tables with read-only queries. The UK model leaves database export off. |
+| **Output** | Download individual files or **Download Complete Run**. The UK model writes annual CSV files automatically. |
 | **Console** | Read progress and diagnostics; expand the pane or download the received log. |
 
 Public training sessions permit detailed-data inspection and downloads. Restricted

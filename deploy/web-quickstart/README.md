@@ -45,17 +45,13 @@ number.
 | `popSize` | Fixed at the population requested by this Quick Start entry. |
 | `startYear` | Fixed at 2019. |
 | `endYear` | Last simulation year; choose 2019–2026. Default: 2026. |
-| `fixRandomSeed` | Checked by default, so the simulation uses a specified random seed. |
-| `randomSeedIfFixed` | Default: 606. Change it before Build to explore variation in simulated events. |
-| `exportToCSV` | Enables CSV exports; on by default. |
-| `exportToDatabase` | Enables database exports of the selected outputs; off by default. |
-| `persistPersons`, `persistBenefitUnits`, `persistHouseholds` | Select detailed individual, benefit-unit and household outputs. A benefit unit is the family grouping used for tax and benefit calculations. |
-| Other `persist…` settings | Select the statistical summaries to save, such as demographic, health and income statistics. |
-| `dataDumpStartTime`, `dataDumpTimePeriod` | Control when output recording starts, relative to the start year, and the interval between recordings. Defaults: 0 and 1. |
+| `randomSeedIfFixed` | SingleRun uses the selected seed (default 606). Change it before Build to explore variation in simulated events. |
 
-Export settings must be selected before Build. A file or database can be empty
-until the simulation reaches its first recording point. Recording detailed data
-for more years uses more session storage.
+SimPaths writes annual CSV files from the starting year, including records for
+people, benefit units and households. Database export is off. The model
+determines these settings automatically.
+
+Files may be empty until the first recording point. Longer runs use more storage.
 
 The sidebar descriptions explain the other exposed model settings. For their
 scientific meaning, use the [parameterisation guide](https://simpaths.org/overview/parameterisation/).

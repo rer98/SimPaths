@@ -129,3 +129,131 @@ class Maintenance(unittest.IsolatedAsyncioTestCase):
                     if stop.is_set():break
                     await asyncio.sleep(.01)
         self.assertEqual(waits,[.25,1])
+
+
+class OrdinarySweep(unittest.TestCase):
+    def setUp(self):
+        f=fixtures.Groups()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        v=self.v=f.v
+        v._requested_pending=[]
+        v._requested_refresh=float('inf')
+        v._retirement_pending=['one','two','three']
+        v._retirement_offset=0
+        self.ready=v.retirement_ready
+
+    def test_new_signal_yields_after_current_entry_and_replays_do_not_starve_expiry(self):
+        v=self.v
+        visited=[]
+        def visit(path):
+            visited.append(path.name)
+            for _ in range(10):self.ready.set()
+        with patch.object(v,'_retire_entry_locked',side_effect=visit), \
+                patch.object(v,'_requested_publications',return_value=[]) as lookup, \
+                patch.object(v,'_refresh_summary_retention'):
+            for n in (1,2,3):
+                self.assertEqual(v.retire(), n<3)
+                self.assertEqual(visited,['one','two','three'][:n])
+                self.assertEqual(lookup.call_count,n-1)
+                self.assertTrue(self.ready.is_set())
+                self.assertEqual(v.retirement_interruptible,n<3)
+            self.assertIsNone(v._retirement_pending)
+            self.assertEqual(v._retirement_offset,0)
+
+    def test_admission_is_independent(self):
+        v=self.v
+        self.ready.set()
+        with patch.object(v,'_retire_entry_locked') as visit:
+            self.assertFalse(v._retire_locked())
+        self.assertEqual(visit.call_count,3)
+        self.assertTrue(self.ready.is_set())
+
+    def test_busy_keeps_cursor_and_backoff_even_after_a_previous_yield(self):
+        v=self.v
+        v.retirement_interruptible=True
+        v.backend.prune_busy_errors=(BlockingIOError,)
+        def busy(path):
+            self.ready.set()
+            raise BlockingIOError()
+        with patch.object(v,'_retire_entry_locked',side_effect=busy),patch.object(v,'_refresh_summary_retention'):
+            self.assertTrue(v.retire())
+        self.assertEqual(v._retirement_offset,0)
+        self.assertFalse(v.retirement_interruptible)
+        self.assertTrue(self.ready.is_set())
+
+    def test_priority_keeps_fairness_and_pending_signal(self):
+        v=self.v
+        v._requested_pending=['next']
+        v._requested_streak=3
+        self.ready.set()
+        calls=[]
+        def group(requested,*args):
+            calls.append(requested.pop())
+        with patch.object(v,'_retire_entry_locked',side_effect=lambda p:calls.append(p.name)), \
+                patch.object(v,'_retire_requested_locked',side_effect=group), \
+                patch.object(v,'_refresh_summary_retention'),redirect_stdout(StringIO()):
+            v.retire()
+        self.assertEqual(calls,['one','next','two','three'])
+        self.assertTrue(self.ready.is_set())
+        self.assertFalse(v.retirement_interruptible)
+
+    def test_signal_during_entry_reports_ordinary_work_at_next_discovery(self):
+        v=self.v
+        def visit(path):
+            self.ready.set()
+        with patch.object(v,'_retire_entry_locked',side_effect=visit), \
+                patch.object(v,'_refresh_summary_retention'), \
+                patch.object(v,'_requested_publications',return_value=['one']), \
+                redirect_stdout(StringIO()) as out:
+            self.assertTrue(v.retire())
+            self.ready.maintenance_phase('idle')
+            with patch.object(v,'_retire_locked',return_value=True):
+                v.retire()
+        self.assertIn('"signal_ordinary_us"',out.getvalue())
+        self.assertFalse(self.ready.is_set())
+
+
+class NotificationPause(unittest.TestCase):
+    def pause(self,elapsed,pending=True,progress=False,interruptible=True,notified=True):
+        from . import runtime
+        stop,ready=Mock(),Mock()
+        stop.is_set.return_value=False
+        ready.wait.return_value=notified
+        with patch.object(runtime.time,'monotonic',return_value=elapsed):
+            runtime._maintenance_pause(stop,ready,0,pending,progress,interruptible)
+        return stop.wait,ready.wait
+
+    def test_long_ordinary_sweep_skips_remaining_sleep(self):
+        wait,event=self.pause(4.477)
+        event.assert_called_once_with(1)
+        wait.assert_not_called()
+
+    def test_replay_rate_bound(self):
+        wait,event=self.pause(.25)
+        event.assert_called_once_with(1)
+        wait.assert_called_once_with(.75)
+
+    def test_no_signal_keeps_one_second_pause(self):
+        wait,event=self.pause(.25,notified=False)
+        event.assert_called_once_with(1)
+        wait.assert_not_called()
+
+    def test_busy_and_group_cadence(self):
+        for progress,delay in ((True,.25),(False,1)):
+            wait,event=self.pause(2,progress=progress,interruptible=False)
+            wait.assert_called_once_with(delay)
+            event.assert_not_called()
+
+    def test_nested_intervals_are_part_of_visualiser_total(self):
+        signal=visualiser._RetirementSignal()
+        with patch.object(visualiser.time,'perf_counter_ns',side_effect=range(0,100000,1000)):
+            signal.set()
+            for part in ('lookup','retention','pressure','locks','ordinary','priority'):
+                signal.maintenance_phase('visualiser_'+part)
+            signal.maintenance_phase('idle')
+            data=signal.consume()
+        self.assertEqual(data['signal_us'],8)
+        self.assertEqual(data['signal_visualiser_us'],6)
+        for part in ('lookup','retention','pressure','locks','ordinary','priority'):
+            self.assertEqual(data['signal_'+part+'_us'],1)

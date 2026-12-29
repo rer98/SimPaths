@@ -248,6 +248,20 @@ def maintenance_guard(operation):
     return guarded
 
 
+def _maintenance_pause(stop, ready, started, pending, progress, interruptible):
+    """Wait outside cache locks. Shorten only ordinary pauses on notification."""
+    if pending and (progress or not interruptible or ready is None):
+        # Keep the existing busy/failure backoff and grouped removal cadence.
+        stop.wait(.25 if progress else 1)
+    elif ready is None:
+        stop.wait(30)
+    elif ready.wait(1 if pending else 30) and not stop.is_set():
+        # Bound repeated wakeups, including replayed reviews. The next
+        # discovery consumes the notification after downloads are checked.
+        remaining=1-(time.monotonic()-started)
+        if remaining>0:stop.wait(remaining)
+
+
 @asynccontextmanager
 async def private_processors(service, stop):
     """Keep private cache and source guards until every background worker stops."""
@@ -258,6 +272,7 @@ async def private_processors(service, stop):
             started=time.monotonic()
             pending=False
             progress=False
+            interruptible=False
             try:
                 if phase:phase('download')
                 service.results.downloads.retire()
@@ -265,20 +280,13 @@ async def private_processors(service, stop):
                     if phase:phase('visualiser')
                     pending=bool(service.visualiser.retire())
                     progress=getattr(service.visualiser,'retirement_progress',False) is True
+                    interruptible=getattr(service.visualiser,'retirement_interruptible',False) is True
             except Exception as error:
                 print('Private cache cleanup waiting: '+type(error).__name__,flush=True)
             finally:
                 if phase:phase('idle')
             if stop.is_set():break
-            if pending:
-                # Release all cache and maintenance locks before yielding.
-                stop.wait(.25 if progress else 1)
-            elif ready is None:
-                stop.wait(30)
-            elif ready.wait(30) and not stop.is_set():
-                # Bound repeated wakeups (including replayed reviews). A full
-                # ordinary sweep can already have lasted more than a second.
-                stop.wait(max(0,1-(time.monotonic()-started)))
+            _maintenance_pause(stop,ready,started,pending,progress,interruptible)
     def process(slot):
         while not service.visualiser.stop.is_set():
             try:

@@ -23,8 +23,10 @@ HISTORICAL_FRONTEND = 'e6db2a8f84b80f76f355c9b9ff15d1c69fb1507e'
 HISTORICAL_HOST = 'bc7e7c465'
 SEPARATED_FRONTEND = '82aad9a0c33440aed2f7f7a0c27dcd65bcc64afa'
 SEPARATED_HOST = '47dc95a9b8788a308ef3514693b8efe0c62c85ee'
-PREVIOUS_FRONTEND = 'e19212bd659e410894530d54ad53cfb5158a34be'
-PREVIOUS_HOST = '86b91cb1f87429c15fc579e121020b3ee34ead60'
+# Rehearse the storage calibration image change against compatible UK code.
+# The previous hosting snapshot already uses the shared Docker verification helper.
+PREVIOUS_FRONTEND = '2f47ff8bbf69b83772b67be01593c838b12c3f55'
+PREVIOUS_HOST = '956fe5e623dfadbf9b382bbe70b0bc5846e1c329'
 FIXTURES = ('_application_update.py', '_recovery_fixture.py', '_recovery_model.py',
             '_https_fixture.py', '_supervisor.py', '_postgres_outage.py', '_single_rpc.py', '_update_rpc.py',
             '_update_retained.py')

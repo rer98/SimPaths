@@ -203,15 +203,13 @@ MultiRun tests do not establish interactive observer/chart memory or latency.
    verification remains due. See the
    [certificate-store qualification](../../solveit_SimPathsWeb/security-review/2026-10-21/CERTIFI_UPDATE.md).
 3. Freeze a new release inventory and review its migration/rollback procedure.
-   There are now **34 batch migrations**, including handover (030), detailed
-   performance history (031), administrator monitoring exports (032) and idle
-   SingleRun CPU recall (033) and approved live CPU/RAM pool increases (034).
-   The retained 22-migration update pair is historical;
-   it does not qualify code-only rollback for the current release.
-   A separately frozen 32-migration pair passed 55 regressions, all seven native
-   stages, final integrity and cleanup on 20 October. Carry its exact selected
-   commits and the separate later browser-asset qualification into the inventory;
-   do not relabel an older report as acceptance of an unspecified new tree.
+   Generate a [fresh update plan](multirun/VM.md#local-application-update-and-rollback-rehearsal)
+   from the intended commits. Compare the checksums and order of every
+   migration in both databases. The UK selection reviewed on 29 December
+   includes 63 MultiRun and 4 SingleRun migrations. Review the actual
+   deployment changes and all 28 compatibility files. The October reports
+   remain evidence for their original selections only. Keep the plan and
+   separate native rehearsal and cleanup reports with each new release.
 4. Complete provider checks, provision private staging and execute the installed
    host, external privacy, recovery and mixed-load checks below. Funding is
    already agreed; provider suitability, billing/account setup and technical
@@ -530,7 +528,7 @@ seven refreshed native stages pass, with cleanup confirmed in
 `application-update-rpc-retry-20261014-230649`. See the
 [runbook](multirun/VM.md#local-application-update-and-rollback-rehearsal).
 
-**Current update/rollback checkpoint, 20 October:** a reviewed pair with all
+For the **20 October update and rollback rehearsal**, a reviewed pair with all
 **32** batch migrations is frozen at
 `/tmp-codex/application-update-plan-20261020-final/plan.json`. It uses the
 `e19212b` frontend and `86b91cb1f` hosting code before the current candidate,

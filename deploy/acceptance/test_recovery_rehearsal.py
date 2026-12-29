@@ -79,7 +79,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotIn(self.dsn, ' '.join(argv))
         self.assertNotIn('ProtectHome', ' '.join(argv))  # Not a production hardening proof.
 
-    def test_supervised_single_startup_loads_the_real_static_mount_with_a_private_key(self):
+    def test_supervised_single_startup_uses_configured_secret_and_real_static_mount(self):
         frontend = frontend_path()
         supervisor = Mock()
         proof.start_frontends(supervisor, {'single':supervision.EXPECTED, 'batch':supervision.EXPECTED},
@@ -102,8 +102,16 @@ os.environ.pop('VM_POSTGRES_DSN_FILE', None)
 os.environ.update(single_environment(settings, settings.pop('dsn')))
 web = load_single_app(settings)
 assert Path(web.app.key_fname) == Path(settings['single_state'])/'.sesskey'
-assert Path(web.app.key_fname).stat().st_mode & 0o777 == 0o600
+assert web.app.secret_key == settings['secret']
 assert load_single_app(settings).app.secret_key == web.app.secret_key
+assert not Path(web.app.key_fname).exists()
+os.environ['SESSION_SECRET'] = 'fictional-replacement-secret'
+try:
+    load_single_app(settings)
+except ValueError as exc:
+    assert 'configured rehearsal session secret' in str(exc)
+else:
+    raise AssertionError('Changed SingleRun session secret was accepted')
 mount = next(route for route in web.app.router.routes if route.path == '/static')
 path, info = mount.app.lookup_path('favicon.png')
 assert Path(path) == FRONTEND/'static/favicon.png'

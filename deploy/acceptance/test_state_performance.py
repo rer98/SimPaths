@@ -353,11 +353,15 @@ class RealRouteInstrumentationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(path_patch.stop)
         from test_vm_state_proof import HTTPFixture, PostgresStub
         with tempfile.TemporaryDirectory() as directory, chdir(directory):
-            # FastHTML creates its session key in the working directory. Keep
-            # that generated key and all timing evidence in disposable storage.
+            # Keep any unexpected key file and timing evidence in disposable storage.
             (Path(directory)/'static').symlink_to(frontend/'static', target_is_directory=True)
             fixture = HTTPFixture(kind, store=PostgresStub())
-            self.assertTrue((Path(directory)/'.sesskey').is_file())
+            self.assertFalse((Path(directory)/'.sesskey').exists())
+            self.assertEqual(fixture.web.app.secret_key, 'fictional-proof-session-secret')
+            # The control routes acquire a backup lock at request time, after
+            # HTTPFixture has finished its startup-only database patch.
+            fixture.store.dsn = 'fictional'
+            fixture.store.schema = 'test_route_timing'
             class UnusedPostgres:
                 @contextmanager
                 def connection(self):
@@ -371,20 +375,26 @@ class RealRouteInstrumentationTests(unittest.IsolatedAsyncioTestCase):
                 original = fixture.web.app
                 fixture.web.app = middleware
                 try:
-                    async with fixture.browser(fixture.sids[0]) as browser:
-                        paused = await browser.post('/pause/'+fixture.sids[0])
-                        self.assertEqual(paused.json()['status'], 'paused')
-                        started = await browser.post('/start-sim/'+fixture.sids[0])
-                        self.assertEqual(started.status_code, 200)
-                        self.assertEqual(started.json()['status'], 'started')
-                        status = await browser.get('/status/'+fixture.sids[0])
-                        self.assertEqual(status.json()['status'], 'running')
-                        response = await browser.get('/charts/'+fixture.sids[0])
-                        self.assertEqual(response.status_code, 200)
-                        self.assertEqual(response.json()['charts'], [])
-                        self.assertIn('x-simpaths-performance-id', response.headers)
-                        for credential in fixture.secrets:
-                            self.assertNotIn(credential, response.text)
+                    with patch('jasmine_web.vm_state.get_vm_state', return_value=fixture.store), \
+                            patch('psycopg.AsyncConnection.connect', new_callable=AsyncMock) as connect:
+                        connection = connect.return_value.__aenter__.return_value
+                        connection.execute.return_value.fetchone.return_value = (True,)
+                        async with fixture.browser(fixture.sids[0]) as browser:
+                            paused = await browser.post('/pause/'+fixture.sids[0])
+                            self.assertEqual(paused.json()['status'], 'paused')
+                            started = await browser.post('/start-sim/'+fixture.sids[0])
+                            self.assertEqual(started.status_code, 200)
+                            self.assertEqual(started.json()['status'], 'started')
+                            status = await browser.get('/status/'+fixture.sids[0])
+                            self.assertEqual(status.json()['status'], 'running')
+                            response = await browser.get('/charts/'+fixture.sids[0])
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(response.json()['charts'], [])
+                            self.assertIn('x-simpaths-performance-id', response.headers)
+                            for credential in fixture.secrets:
+                                self.assertNotIn(credential, response.text)
+                        self.assertEqual(connect.await_count, 2)
+                        self.assertEqual(connection.execute.await_count, 2)
                     rows = list(map(json.loads, (Path(directory)/'timings').read_text().splitlines()))
                     self.assertEqual([row['endpoint'] for row in rows], ['status', 'charts'])
                     for row in rows:

@@ -1553,9 +1553,33 @@ application processes for one pool. Keep migration/rollout evidence with the rel
 
 ## Local application update and rollback rehearsal
 
-### Current frozen selection — 20 October 2026
+### UK rehearsal selection — 29 December 2026
 
-The current plan is
+The default comparison starts from SimPaths hosting commit `956fe5e62`
+and JAS-mine-web `2f47ff8`. It selects the committed HEAD of each checkout
+as the candidate. Use the paired UK checkouts with both histories available.
+This is a local compatibility test. For a deployment, specify the actual
+previous commits with `--previous-host` and `--previous-frontend`.
+
+At web revision `84b83d0`, the deployment change compared with `2f47ff8`
+updates the UK image ID used for storage estimates. Both sides have
+63 MultiRun and 4 SingleRun migrations. The plan checks the full histories,
+including SQL hashes, and requires identical contents for the 28 reviewed
+compatibility files. When either history changes, review a new pair and
+retain a backup and restore plan for schema changes. Synthetic migrations
+use the next version in each history.
+
+SingleRun now supplies its session secret directly to FastHTML. Each
+private startup checks the effective key and rejects an unexpected
+`.sesskey` file. The rehearsal also checks the original cookies and
+the MultiRun secret file through restarts and rollback.
+
+Use the [planning instructions](#prepare-a-new-update-plan) below. Passing the
+offline checks leaves the native update, rollback and restore trial outstanding.
+
+### Historical frozen selection — 20 October 2026
+
+The archived plan is
 `/tmp-codex/application-update-plan-20261020-final/plan.json`. It selects:
 
 - Previous JAS-mine-web `e19212bd659e410894530d54ad53cfb5158a34be` and
@@ -1582,7 +1606,7 @@ invalidates it before native services start. `--plan` keeps the selected commits
 fixed if HEAD later moves. Review and regenerate a new plan when the relevant
 source, fixture or contract changes.
 
-Run from the ordinary laptop terminal, outside quiet scientific benchmarks:
+The following command records the October trial and requires its original sources.
 
 ```bash
 cd ~/git/SimPathsWeb/SimPaths &&
@@ -1634,20 +1658,26 @@ synthetic migration copies stay writable, and the original directory modes are
 restored after service cleanup. A real minimal-environment helper regression
 checks this behaviour. Both earlier attempts remain failed evidence.
 
-To prepare a future selection without Docker, sockets or package installation:
+### Prepare a new update plan
+
+Run the following from the selected SimPaths checkout with
+`JASMINE_WEB_REPO` pointing to the paired web checkout. Planning uses local
+commits and needs no running services.
 
 ```bash
-cd ~/git/SimPathsWeb/SimPaths &&
+plan="/tmp-codex/application-update-plan-$(date +%Y%m%d-%H%M%S)"
 TMPDIR=/tmp-codex ~/simpaths-browser-tests/venv/bin/python \
   deploy/acceptance/run_update_rehearsal.py \
-  --frontend "$HOME/git/JAS-mine/JAS-mine-web" \
-  --plan-only \
-  --output "/tmp-codex/application-update-plan-$(date +%Y%m%d-%H%M%S)"
+  --frontend "${JASMINE_WEB_REPO:?Select the web checkout}" \
+  --plan-only --output "$plan"
 ```
 
 `--previous-host` and `--previous-frontend` select explicit local refs when
 creating a plan. The compatibility gate must pass for that exact selection;
-arbitrary refs are not certified by matching schema numbers alone.
+matching schema numbers alone cannot certify arbitrary refs.
+After reviewing the new plan, run the same driver with the same frontend,
+`--plan "$plan/plan.json"` and a fresh `--output` directory. Omit
+`--plan-only` for this native trial.
 
 The wrapper installs isolated test dependencies and uses disposable PostgreSQL,
 tiny fictional Docker models and transient user systemd units. It installs no

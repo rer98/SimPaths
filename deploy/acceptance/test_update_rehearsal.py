@@ -142,9 +142,24 @@ class ReleaseGuards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'matching reviewed migration histories'):
             releases.compatible(self.separated,self.candidate)
 
-    def test_current_default_pair_has_32_migrations_and_records_dependency_only_frontend_changes(self):
-        review=releases.compatible(self.previous,self.candidate)
-        self.assertEqual({k:len(v) for k,v in self.previous['migrations'].items()},{'single':2,'batch':32})
+    def test_current_default_pair_reviews_schema_contracts_and_storage_change(self):
+        review = releases.compatible(self.previous, self.candidate)
+        self.assertEqual(self.previous['migrations'], self.candidate['migrations'])
+        self.assertIn('jasmine_web/build_storage.py', review['changed_deployment_files']['frontend'])
+        self.assertEqual(review['identical_contract_files'],
+                         {key:list(names) for key,names in releases.CONTRACT_FILES.items()})
+
+    def test_october_dependency_update_works_only_with_its_reviewed_schema(self):
+        previous = releases.bundle(ROOT, FRONTEND, self.root/'october-previous',
+            host_ref='86b91cb1f87429c15fc579e121020b3ee34ead60',
+            frontend_ref='e19212bd659e410894530d54ad53cfb5158a34be')
+        candidate = releases.bundle(ROOT, FRONTEND, self.root/'october-candidate',
+            host_ref='53b27e04f23dae4f4cd25c0b9e5195ecc7ab70ea',
+            frontend_ref='5eea4664c0bdee419f60096ef4711a419971cc71')
+        review = releases.compatible(previous, candidate)
+        self.assertEqual({k:len(v) for k,v in previous['migrations'].items()},{'single':2,'batch':32})
+        with self.assertRaisesRegex(ValueError,'matching reviewed migration histories'):
+            releases.compatible(candidate, self.candidate)
         self.assertEqual(review['changed_public_assets'],[])
         self.assertIn('constraints-runtime.txt',review['changed_deployment_files']['frontend'])
         self.assertIn('requirements-installer.txt',review['changed_deployment_files']['frontend'])
@@ -259,7 +274,9 @@ class ReleaseGuards(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'fictional interruption'):
                 with releases.read_only_directories(self.candidate):
                     future=releases.future(self.candidate,Path(directory)/'future')
-                    self.assertEqual(len(future['migrations']['batch']),33)
+                    for name, history in self.candidate['migrations'].items():
+                        self.assertEqual(future['migrations'][name][:-1], history)
+                        self.assertEqual(future['migrations'][name][-1]['version'], len(history)+1)
                     releases.verify(self.candidate);releases.verify(future)
                     raise RuntimeError('fictional interruption')
         self.assertEqual({path:stat.S_IMODE(path.stat().st_mode) for path in modes},modes)
@@ -602,6 +619,23 @@ class SeparatedFixtureGuards(unittest.TestCase):
         self.fixture=_update_rpc
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name)
+
+    def test_session_checks_detect_changed_keys_and_file_fallback(self):
+        settings = dict(state=str(self.root), single_state=str(self.root/'single'), secret='fictional')
+        (self.root/'single').mkdir()
+        batch = self.root/'session-secret'
+        batch.write_text('batch-example')
+        original = proof.session_secret_hashes(settings)
+        self.assertEqual(set(original), {'batch', 'single'})
+        changed = proof.session_secret_hashes(dict(settings, secret='rotated'))
+        self.assertNotEqual(changed['single'], original['single'])
+        batch.write_text('changed-batch')
+        self.assertNotEqual(proof.session_secret_hashes(settings)['batch'], original['batch'])
+        with self.assertRaises(ValueError):
+            proof.session_secret_hashes(dict(settings, secret=''))
+        (self.root/'single'/'.sesskey').write_text('unintended fallback')
+        with self.assertRaises(ValueError):
+            proof.session_secret_hashes(settings)
 
     def test_public_settings_omit_private_state_inputs_keys_and_database(self):
         settings=dict(bundle={'code':'fictional'},generation='original',single_port=15001,batch_port=15002,

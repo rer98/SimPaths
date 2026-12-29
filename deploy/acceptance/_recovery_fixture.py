@@ -251,12 +251,16 @@ def single_environment(settings, dsn):
 
 def load_single_app(settings):
     from fasthtml.common import fast_app
-    # Keep the framework's usual file-backed key inside the disposable fixture.
-    # Never read or write the maintainer checkout's .sesskey during a rehearsal.
+    # Confine any unexpected file-backed fallback to the disposable directory.
+    # Each private service must actually use the configured secret at startup.
     with patch('dotenv.load_dotenv', return_value=False), patch('fasthtml.common.fast_app',
             new=partial(fast_app, key_fname=str(Path(settings['single_state'])/'.sesskey'))):
         spec = importlib.util.spec_from_file_location('single_recovery_app', FRONTEND/'app.py')
         web = importlib.util.module_from_spec(spec); spec.loader.exec_module(web)
+    if not settings['secret'] or web.app.secret_key != settings['secret']:
+        raise ValueError('SingleRun did not use the configured rehearsal session secret')
+    if (Path(settings['single_state'])/'.sesskey').exists():
+        raise ValueError('Unexpected file-backed SingleRun session key')
     return web
 
 

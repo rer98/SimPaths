@@ -227,6 +227,14 @@ def restart_public(supervisor, single, batch):
         private_pids_unchanged=True)
 
 
+def session_secret_hashes(settings):
+    # Each generation also checks the key loaded by FastHTML at startup.
+    if (Path(settings['single_state'])/'.sesskey').exists() or not settings['secret']:
+        raise ValueError('SingleRun requires a configured rehearsal secret without a key file')
+    return dict(batch=releases.digest((Path(settings['state'])/'session-secret').read_bytes()),
+                single=releases.digest(settings['secret'].encode()))
+
+
 def preserved(clients, settings, queue, store, *, sid, completed_job, archives, cookies, original, active, queued, owners, held, secrets_hashes):
     from jasmine_web.batch.docker_executor import DockerCLI
     from deploy.acceptance.run_recovery_rehearsal import allocations, attempt
@@ -245,9 +253,7 @@ def preserved(clients, settings, queue, store, *, sid, completed_job, archives, 
     assert anonymous.request('/downloads/'+completed_job)[0] in (401,403,404)
     assert alice.api('/api/session')['signed_in'] and bob.api('/api/session')['signed_in']
     assert (single.cookie, alice.cookie, bob.cookie) == cookies
-    for name, expected in secrets_hashes.items():
-        path = Path(settings['state'])/'session-secret' if name=='batch' else Path(settings['single_state'])/'.sesskey'
-        assert releases.digest(path.read_bytes()) == expected, 'A code change replaced persisted fixture credentials'
+    assert session_secret_hashes(settings) == secrets_hashes, 'A code change replaced fixture credentials'
     record = store.peek_session(sid)
     assert all(record[key] == original[key] for key in ('container_id','backend_secret','reset_secret','model_id'))
     assert DockerCLI().inspect(record['container_id'])['State']['Running']
@@ -460,8 +466,7 @@ def rehearsal(args, report):
         queued = submit(bob,dataset,'Queued second owner across code updates')
         assert queue.inspect(owners['bob@example.org'],queued)['jobs'][0]['attempts'] == 0
         held, cookies = allocations(queue), (single.cookie,alice.cookie,bob.cookie)
-        secrets_hashes = dict(batch=releases.digest((state/'session-secret').read_bytes()),
-                             framework=releases.digest((single_state/'.sesskey').read_bytes()))
+        secrets_hashes = session_secret_hashes(settings)
         clients = single,other,alice,bob,anonymous
         snapshot_checks = dict(sid=sid,completed_job=completed_job,archives=archives,cookies=cookies,original=original,
                                active=active,queued=queued,owners=owners,held=held,secrets_hashes=secrets_hashes)

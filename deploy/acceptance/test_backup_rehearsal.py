@@ -199,7 +199,13 @@ class BackupRehearsalTests(unittest.TestCase):
         policy = fixture.timer_policy()
         self.assertEqual('512M',policy['service']['MemoryMax'])
         self.assertEqual('6h',policy['service']['TimeoutStartSec'])
-        self.assertEqual('hourly',policy['timer']['OnCalendar'])
+        # The timer checks pending work. The backup schedule sets the capture interval.
+        self.assertEqual('*:0/5',policy['timer']['OnCalendar'])
+        self.assertEqual('30s',policy['timer']['RandomizedDelaySec'])
+        for key, value in [('OnCalendar','hourly'), ('RandomizedDelaySec','5min')]:
+            with self.subTest(key=key), patch.dict(fixture.TIMER_POLICY,{key:value}):
+                with self.assertRaisesRegex(ValueError, 'Backup template policy changed'):
+                    fixture.timer_policy()
         self.assertEqual('5s',policy['adaptations']['OnUnitInactiveSec'])
         with patch.object(fixture,'SERVICE_POLICY',{**fixture.SERVICE_POLICY,'MemoryMax':'1G'}):
             with self.assertRaises(ValueError): fixture.timer_policy()

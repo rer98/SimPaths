@@ -22,7 +22,7 @@ CONTEXT = ROOT/'deploy/acceptance/backup_sftp'
 SERVICE_POLICY = dict(Type='oneshot', UMask='0077', Nice='10', IOSchedulingClass='idle',
                       TimeoutStartSec='6h', KillMode='control-group', NoNewPrivileges='true',
                       MemoryMax='512M', TasksMax='128')
-TIMER_POLICY = dict(OnBootSec='10min', OnCalendar='hourly', RandomizedDelaySec='5min',
+TIMER_POLICY = dict(OnBootSec='10min', OnCalendar='*:0/5', RandomizedDelaySec='30s',
                     Persistent='true', Unit='simpaths-backup.service')
 
 

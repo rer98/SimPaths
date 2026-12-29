@@ -6,7 +6,8 @@ Check isolation of VM acceptance configuration and private-network assertions.
 """
 import copy
 import hashlib
-import importlib.util
+import importlib
+import sys
 from pathlib import Path
 import types
 import unittest
@@ -40,9 +41,9 @@ class VmAcceptanceTests(unittest.TestCase):
         source = load_tool('_workflow.py').frontend_path()/'jasmine_web/container_identity.py'
         if not source.is_file():
             self.skipTest('JAS-mine-web checkout required for classifier regression')
-        spec = importlib.util.spec_from_file_location('vm_test_container_identity', source)
-        identity = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(identity)
+        with patch.object(sys, 'path', [str(source.parents[1]), *sys.path]):
+            identity = importlib.import_module('jasmine_web.container_identity')
+        self.assertEqual(Path(identity.__file__).resolve(), source.resolve())
         self.assertFalse(identity.is_jasmine_container(['jasmine-test-example-web:latest'], {}))
         project = new_project_name()
         for separator in ('-', '_'):

@@ -66,14 +66,18 @@ public class SimPathsStart implements ExperimentBuilder, microsim.web.server.Web
         };
     }
 
+    private static boolean usesPreparedTraining() {
+        return webProfile != null && webProfile.training() && SimPathsQuickStart.isEnabled();
+    }
+
     @Override
     public Map<String, microsim.parameter.ParameterConstraints.Rule> parameterConstraints() {
-        return webProfile == null ? Map.of() : webProfile.constraints(SimPathsQuickStart.isEnabled());
+        return webProfile == null ? Map.of() : webProfile.constraints(usesPreparedTraining());
     }
 
     @Override
     public void validateWebBuildParameters(Map<String, Object> parameters) {
-        if (SimPathsQuickStart.isEnabled()) {
+        if (usesPreparedTraining()) {
             SimPathsQuickStart.validateRequest(parameters);
         } else if (webProfile != null) {
             webProfile.validateBuildParameters(parameters);
@@ -273,7 +277,7 @@ public class SimPathsStart implements ExperimentBuilder, microsim.web.server.Web
             if (webProfile.training()) model.setFixRandomSeed(true);
             model.setRandomSeedIfFixed(webProfile.seed());
         }
-        SimPathsQuickStart.attach(model);
+        if (usesPreparedTraining()) SimPathsQuickStart.attach(model);
         if (webProfile != null && !webProfile.training()) SimPathsUserDataStartup.attach(model);
 		SimPathsCollector collector = new SimPathsCollector(model);
 		SimPathsObserver observer = new SimPathsObserver(model, collector);

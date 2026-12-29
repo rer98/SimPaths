@@ -228,7 +228,7 @@ class SummaryHolds:
         size, count, _ = self.occupancy(records, retained)
         return size <= self.cache.maximum_bytes and count <= self.cache.maximum_entries
 
-    def replace(self, owner, experiment, comparisons, *, calculation, owner_entries,check=None,wait_seconds=None):
+    def replace(self, owner, experiment, comparisons, *, calculation, owner_entries,check=None,wait_seconds=None,trace=None):
         if (not text(owner) or not text(experiment) or not text(calculation)
                 or type(owner_entries) is not int or not 1 <= owner_entries <= self.cache.maximum_entries
                 or not isinstance(comparisons, list) or len(comparisons) > MAX_HOLDS):
@@ -243,11 +243,15 @@ class SummaryHolds:
             if check is not None:check()
             if waiting and deadline is not None and time.monotonic()>=deadline:
                 raise BlockingIOError('Summary dependency lock is in use')
+        if trace is not None: trace.stage('cache_lock')
         with self.cache._lock('.cache.lock',check=checkpoint if check is not None or deadline is not None else None):
             waiting=False
             checkpoint()
+            if trace is not None: trace.stage('load')
             records = self.load()
+            if trace is not None: trace.stage('entries')
             entries = self.cache._entries()
+            if trace is not None: trace.stage('allocation')
             previous = {key: record for key, record in records.items()
                         if record['owner'] == owner and record['experiment'] == experiment}
             # A canonical source guarantee survives baseline changes and
@@ -293,7 +297,15 @@ class SummaryHolds:
             # A cancelled wait or expired worker cannot commit a new dependency
             # plan. The check is deliberately local: no SQL under .cache.lock.
             checkpoint()
+            if trace is not None:
+                # load() filters expired holds. Logical equality alone cannot
+                # establish that the on-disk ledger needs no pruning.
+                trace.count('entries', len(entries))
+                trace.count('unchanged', int(records == retained))
+                trace.stage('save')
             self.save(retained)
+            if trace is not None: trace.stage('evict')
+            if trace is not None: trace.count('writes')
             self.cache._evict(entries, holds=retained)
             return dict(admitted=sum(retained[key]['admitted'] for key in requested),
                         deferred=sum(not retained[key]['admitted'] for key in requested))

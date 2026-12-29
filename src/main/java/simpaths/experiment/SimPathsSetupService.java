@@ -1,11 +1,10 @@
 package simpaths.experiment;
 
-import java.io.*;
+import java.io.IOException;
 import java.nio.file.*;
-import java.util.*;
+import java.util.List;
 import org.apache.commons.beanutils.ConvertUtils;
 import org.apache.commons.beanutils.Converter;
-import org.apache.commons.io.FileUtils;
 import simpaths.data.Parameters;
 import simpaths.data.XLSXfileWriter;
 import simpaths.model.enums.Country;
@@ -39,7 +38,10 @@ public final class SimPathsSetupService {
             throw new IOException("UK/2021 training population and policy template are required for preparation");
         }
         Files.copy(schedule, input.resolve("UKMOD/UKMODpolicySchedule.xlsx"), StandardCopyOption.REPLACE_EXISTING);
-        prepareDesktopInputs(config.country(), config.startYear(), false, false);
+        // Quick Start uses the supplied schedule, including any non-default policy years.
+        XLSXfileWriter.createXLSX(input.toString(), Parameters.DatabaseCountryYearFilename, "Data",
+                new String[]{"Country", "Year"}, new Object[][]{{config.country().toString(), config.startYear()}});
+        Parameters.databaseSetup(config.country(), false, config.startYear());
         verifyDatabase(input.resolve("input"));
         System.out.println("Prepared UK/2021 training inputs");
     }
@@ -90,64 +92,5 @@ public final class SimPathsSetupService {
                 }
             }
         }, UnionMatchingMethod.class);
-    }
-    public static void prepareDesktopInputs(Country country, int startYear,
-            boolean showGui, boolean rewritePolicySchedule) throws FileNotFoundException {
-
-		// Detect if data available; set to training data if not.
-		Collection<File> testList = FileUtils.listFiles(new File(Parameters.getInputDirectoryInitialPopulations()), new String[]{"csv"}, false);
-		if (testList.size()==0)
-			Parameters.setTrainingFlag(true);
-
-		Parameters.validateStartYear(startYear);
-
-		// Create EUROMODPolicySchedule input from files
-		if (!rewritePolicySchedule &&
-				!new File(Parameters.UKMOD_DIRECTORY + Parameters.UKMODpolicyScheduleFilename + ".xlsx").exists()) {
-			throw new FileNotFoundException("Policy Schedule file '"+ File.separator + Parameters.getInputDirectory() +
-					Parameters.UKMODpolicyScheduleFilename + ".xlsx` doesn't exist. " +
-					"Provide excel file or use `--rewrite-policy-schedule` to re-construct from available policy files.");
-		};
-		if (rewritePolicySchedule) writePolicySchedule(country);
-		//Save the last selected country and year to Excel to use in the model if GUI launched straight away
-		String[] columnNames = {"Country", "Year"};
-		Object[][] data = new Object[1][columnNames.length];
-		data[0][0] = country.toString();
-		data[0][1] = startYear;
-		XLSXfileWriter.createXLSX(Parameters.INPUT_DIRECTORY, Parameters.DatabaseCountryYearFilename, "Data", columnNames, data);
-
-		// databaseSetup loads and rebases its own tax-donor index.
-		Parameters.databaseSetup(country, showGui, startYear);
-    }
-    public static void writePolicySchedule(Country country) {
-
-		Collection<File> euromodOutputTextFiles = FileUtils.listFiles(new File(Parameters.getUKMODOutputDirectory()), new String[]{"txt"}, false);
-		Iterator<File> fIter = euromodOutputTextFiles.iterator();
-		while (fIter.hasNext()) {
-			File file = fIter.next();
-			if (file.getName().endsWith("_EMHeader.txt")) {
-				fIter.remove();
-			}
-		}
-
-		// create table to allow user specification of policy environment
-		String[] columnNames = {
-				Parameters.UKMODpolicyScheduleHeadingFilename,
-				Parameters.UKMODpolicyScheduleHeadingScenarioYearBegins.replace('_', ' '),
-				Parameters.UKMODpolicyScheduleHeadingScenarioSystemYear.replace('_', ' '),
-				Parameters.UKMODpolicySchedulePlanHeadingDescription
-		};
-		Object[][] data = new Object[euromodOutputTextFiles.size()][columnNames.length];
-		int row = 0;
-		for (File file: euromodOutputTextFiles) {
-			String name = file.getName();
-			data[row][0] = name;
-			data[row][1] = name.split("_")[1];
-			data[row][2] = name.split("_")[1];
-			data[row][3] = "";
-			row++;
-		}
-
-		XLSXfileWriter.createXLSX(Parameters.UKMOD_DIRECTORY, Parameters.UKMODpolicyScheduleFilename, country.toString(), columnNames, data);
     }
 }

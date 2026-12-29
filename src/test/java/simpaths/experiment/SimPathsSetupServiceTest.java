@@ -90,18 +90,26 @@ class SimPathsSetupServiceTest {
             Files.writeString(input.resolve("UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx"), "training policy");
             Files.writeString(input.resolve("UKMOD/UKMODpolicySchedule.xlsx"), "old policy");
             if (rebuild) Files.writeString(input.resolve("input.mv.db"), "existing database");
-            try (var parameters = mockStatic(Parameters.class);
-                 var setup = mockStatic(SimPathsSetupService.class, CALLS_REAL_METHODS)) {
+            try (var parameters = mockStatic(Parameters.class)) {
                 parameters.when(Parameters::getInputDirectory).thenReturn(input.toString());
-                setup.when(() -> SimPathsSetupService.prepareDesktopInputs(Country.UK, 2021, false, false))
+                parameters.when(() -> Parameters.databaseSetup(Country.UK, false, 2021))
                     .thenAnswer(invocation -> {
                         assertEquals("training policy", Files.readString(input.resolve("UKMOD/UKMODpolicySchedule.xlsx")));
+                        try (var book = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                                input.resolve("DatabaseCountryYear.xlsx").toFile(), null, true)) {
+                            var sheet = book.getSheet("Data");
+                            assertEquals("Country", sheet.getRow(0).getCell(0).getStringCellValue());
+                            assertEquals("Year", sheet.getRow(0).getCell(1).getStringCellValue());
+                            assertEquals("UK", sheet.getRow(1).getCell(0).getStringCellValue());
+                            assertEquals("2021", sheet.getRow(1).getCell(1).getStringCellValue());
+                        }
                         Files.deleteIfExists(input.resolve("input.mv.db"));
                         createReadyDatabase(input.resolve("input"));
                         return null;
                     });
                 SimPathsSetupService.prepareQuickStart(SimPathsStartupConfig.quickStart(), rebuild);
-                setup.verify(() -> SimPathsSetupService.prepareDesktopInputs(Country.UK, 2021, false, false));
+                parameters.verify(() -> Parameters.databaseSetup(Country.UK, false, 2021));
+                parameters.verify(Parameters::getUKMODOutputDirectory, never());
             }
             assertFalse(Files.exists(input.resolve(".simpaths-web-profile.properties")));
             SimPathsSetupService.verifyDatabase(input.resolve("input"));

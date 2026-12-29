@@ -38,9 +38,9 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
-# Withdrawal-only, in-process and bounded. Never consumed by an access,
-# reservation, backup or publication check. The live key is a digest of the
-# entire immutable seed identity. Changed keys therefore require a fresh read.
+# In-process, bounded hints for withdrawal and background maintenance only.
+# No access, new reservation, eviction, backup or publication depends on them.
+# Keys digest the whole immutable identity. Every scan checks the live tree.
 MAX_HINTS = 8192
 HINT_SECONDS = 60
 
@@ -89,7 +89,7 @@ def _stamp(info, receipt):
             receipt.st_ctime_ns, receipt.st_size, receipt.st_mtime_ns)
 
 
-class _WithdrawalScan:
+class _MaintenanceScan:
     """One use under the cross-process cache lock. Always enumerate the live directory."""
     def __init__(self, cache, targets):
         self.cache = cache
@@ -351,7 +351,11 @@ class SummaryCache:
         else:
             shutil.rmtree(path)
 
-    def _entries(self, *, read_only=False, withdrawal=None):
+    def _retention_scan(self):
+        # Share the withdrawal hint bound and original expiry, under .cache.lock.
+        return _MaintenanceScan(self, frozenset())
+
+    def _entries(self, *, read_only=False, scan=None):
         entries = []
         rejected = []
         for path in self.root.iterdir():
@@ -363,7 +367,7 @@ class SummaryCache:
                 self._remove(path)
             elif KEY.fullmatch(path.name):
                 try:
-                    receipt, size, used = (withdrawal.receipt(path) if withdrawal else self._receipt(path))
+                    receipt, size, used = (scan.receipt(path) if scan else self._receipt(path))
                     entries.append((used, path.name, size, receipt))
                 except (OSError, ValueError, KeyError, TypeError):
                     if read_only:
@@ -428,8 +432,8 @@ class SummaryCache:
         started = time.perf_counter_ns()
         with self._prune_lock(blocking):
             locked = time.perf_counter_ns()
-            scan = _WithdrawalScan(self, targets)
-            entries = self._entries(withdrawal=scan)
+            scan = _MaintenanceScan(self, targets)
+            entries = self._entries(scan=scan)
             scanned = time.perf_counter_ns()
             original = self.holds.load()
             # One pass over the live ledger, including any holds recreated

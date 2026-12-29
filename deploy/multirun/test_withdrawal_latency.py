@@ -305,8 +305,9 @@ class BackgroundPlanning(unittest.TestCase):
         backend.identity = {'node':'fixture'}
         backend.manifest = {'files':{'runner.cjs':'a'*64,'calculation.cjs':'b'*64}}
         self.backend.supports_retention_trace = True
+        self.backend.supports_retention_reuse = True
         self.backend.retain_summaries = backend.retain_summaries
-        def during_scan():
+        def during_scan(*, scan):
             self.v.retirement_ready.set()
             return []
         with patch.object(f.cache,'_entries',side_effect=during_scan):
@@ -322,7 +323,8 @@ class BackgroundPlanning(unittest.TestCase):
         d = self.v._refresh_summary_retention()
         self.assertEqual(f.cache.holds.load(),before)
         self.assertEqual(d['retention_unchanged'],1)
-        self.assertEqual(d['retention_writes'],1)
+        self.assertEqual(d['retention_writes'],0)
+        self.assertEqual(d['retention_skipped_writes'],1)
         fields = ['snapshot','plan','receipts','adapter','cache_lock','load','entries','allocation','save','evict']
         self.assertLessEqual(sum(d['retention_'+k+'_us'] for k in fields),d['retention_sync_us'])
         self.assertTrue(all(type(n) is int and n >= 0 for n in d.values()))

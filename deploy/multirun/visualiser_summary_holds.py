@@ -118,11 +118,15 @@ class SummaryHolds:
             raise ValueError('Summary dependencies require matching seeds')
 
     def load(self):
+        return self._read_ledger()[0]
+
+    def _read_ledger(self):
+        """Keep exact bytes for same-lock comparison, including any expired rows."""
         try:
             with self.cache._open(self.cache.root / STATE) as source:
                 body = source.read(MAX_BYTES + 1)
         except FileNotFoundError:
-            return {}
+            return {}, None
         except (OSError, ValueError) as error:
             raise SummaryCapacityError('Summary dependency metadata requires operator review') from error
         if len(body) > MAX_BYTES:
@@ -138,12 +142,17 @@ class SummaryHolds:
         except (ValueError, TypeError, KeyError, RecursionError) as error:
             raise SummaryCapacityError('Summary dependency metadata requires operator review') from error
         now = time.time()
-        return {key: record for key, record in value['holds'].items() if record['expires_at'] > now}
+        return {key: record for key, record in value['holds'].items() if record['expires_at'] > now}, body
 
     def save(self, records):
+        self._save(records)
+
+    def _save(self, records, *, previous=None):
         body = canonical(dict(format=FORMAT, holds=records))
         if len(records) > MAX_HOLDS or len(body) > MAX_BYTES:
             raise SummaryCapacityError('Summary dependency metadata allowance is full')
+        if previous == body:
+            return False
         fd, path = tempfile.mkstemp(prefix='.holds-', dir=self.cache.root)
         try:
             with os.fdopen(fd, 'wb') as target:
@@ -159,6 +168,7 @@ class SummaryHolds:
         finally:
             if os.path.exists(path):
                 os.unlink(path)
+        return True
 
     @staticmethod
     def units(records, *, admitted=True):
@@ -228,7 +238,7 @@ class SummaryHolds:
         size, count, _ = self.occupancy(records, retained)
         return size <= self.cache.maximum_bytes and count <= self.cache.maximum_entries
 
-    def replace(self, owner, experiment, comparisons, *, calculation, owner_entries,check=None,wait_seconds=None,trace=None):
+    def replace(self, owner, experiment, comparisons, *, calculation, owner_entries,check=None,wait_seconds=None,trace=None,background=False):
         if (not text(owner) or not text(experiment) or not text(calculation)
                 or type(owner_entries) is not int or not 1 <= owner_entries <= self.cache.maximum_entries
                 or not isinstance(comparisons, list) or len(comparisons) > MAX_HOLDS):
@@ -248,67 +258,126 @@ class SummaryHolds:
             waiting=False
             checkpoint()
             if trace is not None: trace.stage('load')
-            records = self.load()
-            if trace is not None: trace.stage('entries')
-            entries = self.cache._entries()
-            if trace is not None: trace.stage('allocation')
-            previous = {key: record for key, record in records.items()
-                        if record['owner'] == owner and record['experiment'] == experiment}
-            # A canonical source guarantee survives baseline changes and
-            # housekeeping snapshots. Only explicit source invalidation or its
-            # fixed deadline releases it, never a comparison-plan refresh.
-            retained = {key: record for key, record in records.items() if key not in previous
-                        or record['comparison'].startswith('source-retained:')}
-            requested = {}
-            for comparison in comparisons:
-                checkpoint()
-                record = dict(comparison, owner=owner, experiment=experiment, scope=calculation, admitted=False)
-                key = digest([owner, experiment, record['comparison']])
-                self._validate(key, record)
-                if key in requested:
-                    raise ValueError('Duplicate comparison dependency')
-                if record['expires_at'] > time.time():
-                    requested[key] = record
-            # Existing promises lead; new work cannot evict a still-needed seed.
-            order = sorted(requested, key=lambda key: (not previous.get(key, {}).get('admitted', False),
-                                                       requested[key]['created_at'], key))
-            # Account each admitted seed incrementally. Large sweeps must not
-            # reconstruct all earlier dependencies for every new configuration.
-            allocation = _Allocation(self, retained, entries, owner)
-            for key in order:
-                checkpoint()
-                record = requested[key]
-                if key in previous:
-                    if previous[key]['comparison'].startswith('source-retained:') and record['scope']!=previous[key]['scope']:
-                        from jasmine_web.batch.visualiser_sources import SummaryCalculationMismatch
-                        raise SummaryCalculationMismatch()
-                    if (previous[key]['comparison'].startswith('source-retained:')
-                            and any(record[k]!=previous[key][k]
-                                    for k in ('created_at','expires_at','configurations'))):
-                        raise SummaryCapacityError('A canonical source guarantee requires reviewed migration')
-                    record = dict(record, expires_at=min(record['expires_at'], previous[key]['expires_at']))
-                if allocation.admit(record,owner_entries):
-                    record = dict(record, admitted=True)
-                elif previous.get(key, {}).get('admitted'):
-                    raise SummaryCapacityError('Configured summary allowance cannot honour existing dependencies')
-                retained[key] = record
-            if not self.fits(retained, entries):
-                raise SummaryCapacityError('Existing retained summaries exceed the configured allowance')
-            # A cancelled wait or expired worker cannot commit a new dependency
-            # plan. The check is deliberately local: no SQL under .cache.lock.
+            # Required preparation and any caller with a cancellation guard
+            # always take the fully verified path. Tracing never enables reuse.
+            reuse = background is True and check is None
+            records, original = self._read_ledger() if reuse else (self.load(), None)
+            scan = self.cache._retention_scan() if reuse else None
+            if scan and scan.old and not self._same_requests(records, owner, experiment, comparisons, calculation):
+                # Known plan changes must read all receipts. Avoid paying for
+                # an initial hinted pass, but keep the fresh stamps for later.
+                scan.old = {}
+            while True:
+                if trace is not None: trace.stage('entries')
+                entries = self.cache._entries(scan=scan) if scan else self.cache._entries()
+                if trace is not None:
+                    if reuse and scan is None:
+                        trace.count('rechecked', len(entries))
+                    else:
+                        trace.count('entries', len(entries))
+                    if scan:
+                        trace.count('reads', scan.reads)
+                        trace.count('reuses', scan.hits)
+                    trace.stage('allocation')
+                hinted = scan is not None and scan.hits > 0
+                try:
+                    retained, requested = self._plan(records, entries, owner, experiment,
+                        comparisons, calculation, owner_entries, checkpoint)
+                except SummaryCapacityError:
+                    if not hinted:
+                        raise
+                else:
+                    if not hinted:
+                        break
+                    if records == retained:
+                        size, count, _ = self.occupancy(retained, entries)
+                        if size <= self.cache.maximum_bytes and count <= self.cache.maximum_entries:
+                            break
+                # No decision changing a hold or evicting a seed from hints.
+                # Rebuild the entire allocation with full receipts under this lock.
+                if trace is not None: trace.count('rescans')
+                scan = None
             checkpoint()
             if trace is not None:
-                # load() filters expired holds. Logical equality alone cannot
-                # establish that the on-disk ledger needs no pruning.
-                trace.count('entries', len(entries))
                 trace.count('unchanged', int(records == retained))
                 trace.stage('save')
-            self.save(retained)
-            if trace is not None: trace.stage('evict')
-            if trace is not None: trace.count('writes')
-            self.cache._evict(entries, holds=retained)
+            # load() filters expired records. Only byte equality permits a skip.
+            if reuse:
+                written = self._save(retained, previous=original)
+            else:
+                self.save(retained)
+                written = True
+            if trace is not None:
+                trace.count('writes', int(written))
+                trace.count('skipped_writes', int(not written))
+                trace.stage('evict')
+            if not hinted:  # A hinted scan already proved zero eviction above.
+                self.cache._evict(entries, holds=retained)
+            if scan is not None:
+                self.cache._withdrawal_hints = scan.next
             return dict(admitted=sum(retained[key]['admitted'] for key in requested),
                         deferred=sum(not retained[key]['admitted'] for key in requested))
+
+    @staticmethod
+    def _same_requests(records, owner, experiment, comparisons, calculation):
+        """Conservative shortcut selector only. _plan still checks every request."""
+        previous = {r['comparison']: r for r in records.values()
+                    if r['owner'] == owner and r['experiment'] == experiment}
+        for plan in comparisons:
+            if not isinstance(plan, dict) or not isinstance(plan.get('comparison'), str):
+                return False
+            old = previous.pop(plan['comparison'], None)
+            if old is None or old['scope'] != calculation or any(
+                    old[k] != plan.get(k) for k in ('created_at', 'expires_at', 'configurations')):
+                return False
+        # Fixed source guarantees survive even when absent from a fresh plan.
+        return all(key.startswith('source-retained:') for key in previous)
+
+    def _plan(self, records, entries, owner, experiment, comparisons, calculation, owner_entries, checkpoint):
+        """Compute the proposed ledger without changing cache or holds."""
+        previous = {key: record for key, record in records.items()
+                    if record['owner'] == owner and record['experiment'] == experiment}
+        # A canonical source guarantee survives baseline changes and
+        # housekeeping snapshots. Only explicit source invalidation or its
+        # fixed deadline releases it, never a comparison-plan refresh.
+        retained = {key: record for key, record in records.items() if key not in previous
+                    or record['comparison'].startswith('source-retained:')}
+        requested = {}
+        for comparison in comparisons:
+            checkpoint()
+            record = dict(comparison, owner=owner, experiment=experiment, scope=calculation, admitted=False)
+            key = digest([owner, experiment, record['comparison']])
+            self._validate(key, record)
+            if key in requested:
+                raise ValueError('Duplicate comparison dependency')
+            if record['expires_at'] > time.time():
+                requested[key] = record
+        # Existing promises lead; new work cannot evict a still-needed seed.
+        order = sorted(requested, key=lambda key: (not previous.get(key, {}).get('admitted', False),
+                                                   requested[key]['created_at'], key))
+        # Account each admitted seed incrementally. Large sweeps must not
+        # reconstruct all earlier dependencies for every new configuration.
+        allocation = _Allocation(self, retained, entries, owner)
+        for key in order:
+            checkpoint()
+            record = requested[key]
+            if key in previous:
+                if previous[key]['comparison'].startswith('source-retained:') and record['scope']!=previous[key]['scope']:
+                    from jasmine_web.batch.visualiser_sources import SummaryCalculationMismatch
+                    raise SummaryCalculationMismatch()
+                if (previous[key]['comparison'].startswith('source-retained:')
+                        and any(record[k]!=previous[key][k]
+                                for k in ('created_at','expires_at','configurations'))):
+                    raise SummaryCapacityError('A canonical source guarantee requires reviewed migration')
+                record = dict(record, expires_at=min(record['expires_at'], previous[key]['expires_at']))
+            if allocation.admit(record,owner_entries):
+                record = dict(record, admitted=True)
+            elif previous.get(key, {}).get('admitted'):
+                raise SummaryCapacityError('Configured summary allowance cannot honour existing dependencies')
+            retained[key] = record
+        if not self.fits(retained, entries):
+            raise SummaryCapacityError('Existing retained summaries exceed the configured allowance')
+        return retained, requested
 
     def preserve(self, owner, experiment, comparison, *, calculation, owner_entries):
         """Admit one verified source without replacing other dependency plans.

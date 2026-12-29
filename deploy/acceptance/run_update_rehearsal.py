@@ -79,6 +79,31 @@ def child(settings, *, restored_http=False, imports_only=False):
     return 0
 
 
+def restored_visualiser_read(client, key, section, busy_counts):
+    """Retry only an explicit temporary reader conflict during startup maintenance."""
+    if section not in ('data', 'catalogue'):
+        raise ValueError('Unexpected restored Visualiser request')
+    path = '/api/visualiser/' + key + '/' + section
+    deadline = time.monotonic() + 2
+    busy_counts[section] = 0
+    while True:
+        response = client.get(path)
+        if response.status_code == 200:
+            return response
+        busy = False
+        if response.status_code == 400:
+            try:
+                busy = response.json() == {'error': 'Visualiser results are busy. Try again shortly.'}
+            except ValueError:
+                pass
+        count = busy_counts[section]
+        if not busy or count >= 20 or time.monotonic() >= deadline:
+            raise AssertionError(f'Restored Visualiser {section} HTTP {response.status_code}, '
+                                 f'busy={busy}, retries={count}')
+        busy_counts[section] += 1
+        time.sleep(0.1)
+
+
 def restored_routes(settings, dsn):
     """Load the previous code's real HTTP application against the restored data."""
     assert releases.probe(settings, dsn)['accepted']  # Includes the strict disposable target guard.
@@ -103,6 +128,7 @@ def restored_routes(settings, dsn):
     executor = LocalExecutor(state/'execution'); queue.bind_executor(executor.identity())
     service = Submissions(access, datasets, BrowserModel(ReleaseRegistry(state).inventory()))
     service.results = Results(service, executor, result_catalogue, name=result_name)
+    busy_counts = {}
     retained = settings.get('retained')
     if retained:
         from deploy.acceptance._update_retained import attach
@@ -113,11 +139,10 @@ def restored_routes(settings, dsn):
         signed = client.get('/api/session').json()
         assert signed['signed_in'] and signed['csrf'] == settings['authentication']['csrf']
         if retained:
-            response = client.get('/api/visualiser/'+retained['key']+'/data')
-            assert response.status_code == 200
-            assert hashlib.sha256(response.content).hexdigest() == retained['publication_sha256']
-            catalogue = client.get('/api/visualiser/'+retained['key']+'/catalogue')
-            assert catalogue.status_code == 200 and catalogue.json()['seeds'] == ['606']
+            response = restored_visualiser_read(client, retained['key'], 'data', busy_counts)
+            assert hashlib.sha256(response.content).hexdigest() == retained['publication_sha256'], 'Restored publication changed'
+            catalogue = restored_visualiser_read(client, retained['key'], 'catalogue', busy_counts)
+            assert catalogue.json()['seeds'] == ['606'], 'Restored catalogue seed differs'
         own = client.get('/downloads/'+settings['completed_job'])
         assert own.status_code == 200
         with zipfile.ZipFile(io.BytesIO(own.content)) as archive:
@@ -139,7 +164,7 @@ def restored_routes(settings, dsn):
         return dict(own_status=own.status_code,provider_status=provider.status_code,
                     anonymous_status=anonymous.status_code,other_owner_status=other.status_code,
                     original_cookie=True,original_csv_bytes=True,
-                    retained_visualiser=bool(retained))
+                    retained_visualiser=bool(retained),visualiser_busy_retries=busy_counts)
 
 
 def run_child(work, bundle, settings, dsn, *, name, restored_http=False, imports_only=False):
@@ -152,7 +177,7 @@ def run_child(work, bundle, settings, dsn, *, name, restored_http=False, imports
         result = subprocess.run([sys.executable, str(Path(__file__).resolve()), flag, str(source)],
             env=env, cwd=bundle['host']['directory'], stdout=log, stderr=subprocess.STDOUT, timeout=30 if imports_only else 90)
     if result.returncode:
-        raise RuntimeError('Disposable version probe failed; inspect its private log')
+        raise RuntimeError(f'Disposable version probe failed. Inspect {name}.log')
     return json.loads(Path(value['report']).read_text())
 
 

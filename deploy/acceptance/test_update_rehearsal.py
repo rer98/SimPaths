@@ -581,6 +581,38 @@ class UpdatePlanGuards(unittest.TestCase):
 
 
 class RetainedRecoveryFixtureGuards(unittest.TestCase):
+    def test_restored_owner_retries_only_a_temporary_visualiser_lock(self):
+        busy = Mock(status_code=400)
+        busy.json.return_value = {'error': 'Visualiser results are busy. Try again shortly.'}
+        success = Mock(status_code=200)
+        counts = {}
+        for section in ('data', 'catalogue'):
+            client = Mock()
+            client.get.side_effect = [busy, success]
+            with patch.object(proof.time, 'sleep') as wait:
+                self.assertIs(proof.restored_visualiser_read(client, 'example', section, counts), success)
+            wait.assert_called_once_with(0.1)
+            self.assertEqual([c.args for c in client.get.call_args_list],
+                             [('/api/visualiser/example/'+section,)]*2)
+        self.assertEqual(counts, dict(data=1, catalogue=1))
+
+    def test_restored_visualiser_failure_is_bounded_and_private(self):
+        for status in (400, 403, 404, 409, 503):
+            client = Mock()
+            response = client.get.return_value
+            response.status_code = status
+            response.json.return_value = {'error': 'private text'}
+            with self.subTest(status=status), self.assertRaisesRegex(AssertionError, f'HTTP {status}') as failure:
+                proof.restored_visualiser_read(client, 'private-key', 'data', {})
+            self.assertNotIn('private', str(failure.exception))
+            client.get.assert_called_once()
+        response.status_code = 400
+        response.json.return_value = {'error': 'Visualiser results are busy. Try again shortly.'}
+        with patch.object(proof.time, 'monotonic', side_effect=[0, 0, 2]), patch.object(proof.time, 'sleep') as wait:
+            with self.assertRaisesRegex(AssertionError, 'busy=True, retries=1'):
+                proof.restored_visualiser_read(client, 'example', 'data', {})
+        wait.assert_called_once_with(0.1)
+
     def test_inactive_restore_cannot_be_opened_even_for_cache_verification(self):
         from deploy.acceptance import _update_retained as retained
         from deploy.multirun.maintenance import GATE

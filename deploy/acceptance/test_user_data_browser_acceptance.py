@@ -19,6 +19,66 @@ step_until_person_export = subject.step_until_person_export
 prepare_and_wait = subject.prepare_and_wait
 finish_run = subject.finish_run
 
+class ReviewTests(unittest.TestCase):
+    def review(self, case):
+        rows = [[f'uk_{year}_std.txt', str(year), str(year), ''] for year in range(2011, 2027)]
+        result = dict(year=2021, schedule=rows, populationSource='examples', ukmodSource='examples')
+        if case == 'mixed':
+            result.update(ukmodSource='mixed',policySources={
+                row[0]: 'uploads' if i == 0 else 'examples' for i, row in enumerate(rows)})
+        if case == 'user-data':
+            result.update(populationSource='uploads',ukmodSource='uploads')
+            rows[0][3]='User-data acceptance: preserve this schedule'
+        return result
+
+    def test_review_checks_each_source_year_and_schedule(self):
+        for case in ('defaults','mixed','user-data'):
+            review=self.review(case)
+            subject.validate_review(review,case,2021)
+            for change in (dict(year=2019),dict(populationSource='other'),dict(ukmodSource='other'),
+                           dict(schedule=review['schedule'][:-1]),dict(schedule=review['schedule'][::-1])):
+                with self.subTest(case=case,field=list(change)), self.assertRaises(AssertionError):
+                    subject.validate_review({**review,**change},case,2021)
+
+    def test_same_named_bundled_file_cannot_replace_upload_in_mixed_case(self):
+        review=self.review('mixed')
+        review['policySources']['uk_2011_std.txt']='examples'
+        with self.assertRaisesRegex(AssertionError,'wrong source'):
+            subject.validate_review(review,'mixed',2021)
+
+    def test_user_schedule_must_retain_edit(self):
+        review=self.review('user-data')
+        review['schedule'][0][3]=''
+        with self.assertRaisesRegex(AssertionError,'edited schedule'):
+            subject.validate_review(review,'user-data',2021)
+
+    def test_public_upload_uses_active_name_and_does_not_rename_source(self):
+        with TemporaryDirectory() as root, patch.object(subject,'expect'):
+            survey=Path(root)/'training_population_initial_UK_2021.csv'
+            survey.write_bytes(b'public survey')
+            inputs={'InitialPopulations/population_initial_UK_2021.csv':survey}
+            for name in self.review('user-data')['schedule']:
+                inputs['UKMOD/UKMODoutput/'+name[0]]=Path(root)/name[0]
+            dialog=Mock()
+            group=dialog.locator.return_value.nth.return_value
+            uploads=[]
+            def capture(paths):
+                if len(paths)==1 and paths[0].suffix=='.csv':
+                    self.assertEqual(paths[0].read_bytes(),survey.read_bytes())
+                uploads.append([path.name for path in paths])
+            group.locator.return_value.set_input_files.side_effect=capture
+            subject.select_sources(dialog,'defaults',2021,inputs,{})
+            self.assertEqual(uploads,[])
+            subject.select_sources(dialog,'mixed',2021,inputs,{})
+            self.assertEqual(uploads,[['uk_2011_std.txt']])
+            subject.select_sources(dialog,'user-data',2021,inputs,{})
+            self.assertEqual(uploads[1],['population_initial_UK_2021.csv'])
+            self.assertEqual(uploads[2],[row[0] for row in self.review('user-data')['schedule']])
+            subject.select_sources(dialog,'user-data',2021,inputs,{},reopen=True)
+            self.assertEqual(len(uploads),3)
+            self.assertEqual(survey.read_bytes(),b'public survey')
+
+
 class LaunchTests(unittest.TestCase):
     def page_at(self, url):
         page = Mock(url=url)
@@ -304,9 +364,9 @@ class MemoryTrialTests(unittest.TestCase):
             subject.run_to_completion(page, 'http://localhost', 'sid', 1, {})
         page.request.get.assert_not_called()
 
-    def test_annual_output_requires_all_eight_years_without_duplicates(self):
-        raw = ('time,value\n'+''.join(f'{year},42\n' for year in range(2019, 2027))).encode()
-        self.assertEqual(subject.annual_summary(raw)['years'], list(range(2019, 2027)))
+    def test_annual_output_requires_all_six_years_without_duplicates(self):
+        raw = ('time,value\n'+''.join(f'{year},42\n' for year in range(2021, 2027))).encode()
+        self.assertEqual(subject.annual_summary(raw)['years'], list(range(2021, 2027)))
         for wrong in (raw+b'2026,42\n', raw.replace(b'2026,42\n', b''),
                       raw.replace(b'2026,42\n', b'2026,42,extra\n'), raw.replace(b'time', b'year')):
             with self.subTest(raw=wrong), self.assertRaises(AssertionError):

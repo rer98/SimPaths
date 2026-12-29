@@ -16,6 +16,8 @@ import math
 from pathlib import Path
 import re
 import shlex
+import shutil
+import tempfile
 import sys
 from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -24,10 +26,11 @@ from playwright.sync_api import sync_playwright, expect
 import runpy
 load_tool = runpy.run_path(str(Path(__file__).resolve().parents[1] / '_tool_loader.py'))['load_tool']
 workflow = load_tool('_workflow.py')
+uk = load_tool('uk_training.py')
 
 GIB = 1024**3
 TRIAL_MODEL = re.compile(r'simpaths-acceptance-[a-f0-9]{16}-user-data\Z')
-TRIAL_PROFILE = dict(popSize=50000, startYear=2019, endYear=2026, randomSeedIfFixed=606)
+TRIAL_PROFILE = dict(popSize=50000, startYear=uk.TRAINING_YEAR, endYear=2026, randomSeedIfFixed=606)
 
 
 @contextmanager
@@ -195,8 +198,8 @@ def annual_summary(raw):
         raise AssertionError('Annual summary has missing or malformed time data')
     column = rows[0].index('time')
     years = sorted(float(row[column]) for row in rows[1:])
-    if years != list(range(2019, 2027)):
-        raise AssertionError('Annual summary must contain exactly one row for every year 2019–2026')
+    if years != list(range(TRIAL_PROFILE['startYear'], TRIAL_PROFILE['endYear'] + 1)):
+        raise AssertionError('Annual summary must contain exactly one row for every trial year')
     return dict(years=years, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
 
 
@@ -505,6 +508,7 @@ def finish_run(page, context, browser, base, sid, out, report):
             errors = parse_qs(urlsplit(response.url).query, keep_blank_values=True).get('error')
             if errors is not None:
                 raise AssertionError(f'Session cleanup rejected: {errors[0]}')
+            report['left_session'] = True
         except Exception as error:
             report['cleanup_error'] = str(error)
     try:
@@ -517,24 +521,104 @@ def finish_run(page, context, browser, base, sid, out, report):
     save_report()
 
 
+def select_sources(dialog, case, year, examples, report, *, reopen=False):
+    """Exercise the supported controls with the same public inputs as the image."""
+    names = dialog.get_by_role('combobox', name='Filename', exact=True)
+    population = dialog.get_by_role('combobox', name='Starting population')
+    policies = dialog.get_by_role('combobox', name='UKMOD output files')
+    groups = dialog.locator('.model-startup-section')
+    if not reopen:
+        dialog.get_by_role('button', name='Use defaults', exact=True).click()
+        expect(population).to_have_value('examples')
+        expect(policies).to_have_value('examples')
+    if case == 'defaults':
+        expect(names).to_have_count(len(uk.POLICY_YEARS))
+        return
+    population.select_option('uploads' if case == 'user-data' else 'examples')
+    policies.select_option('uploads' if case == 'user-data' else 'mixed')
+    survey = f'population_initial_UK_{year}.csv'
+    donors = [examples[f'UKMOD/UKMODoutput/uk_{y}_std.txt'] for y in uk.POLICY_YEARS]
+    if case == 'mixed':
+        donors = donors[:1]
+
+    def upload(index, paths):
+        group = groups.nth(index)
+        if not reopen:
+            group.locator('input[type=file]').set_input_files(paths)
+        expect(group.locator('.model-startup-candidates')).to_contain_text(paths[-1].name, timeout=900000)
+        expect(group.locator('.model-startup-upload-error')).to_be_hidden()
+        expect(dialog.get_by_role('button', name='Review selected actions')).to_be_enabled(timeout=60000)
+
+    if case == 'user-data':
+        # Retain the public survey bytes but use the upload name required by SingleRun.
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/survey
+            if not reopen:
+                shutil.copyfile(examples['InitialPopulations/'+survey], path)
+            upload(0, [path])
+    upload(1, donors)
+    dialog.get_by_role('button', name='Use bundled example schedule', exact=True).click()
+    expect(names).to_have_count(len(uk.POLICY_YEARS))
+    if case == 'mixed':
+        names.first.select_option('uploads:'+donors[0].name)
+    else:
+        for index, donor in enumerate(donors):
+            names.nth(index).select_option(donor.name)
+        dialog.get_by_label('Description', exact=True).first.fill('User-data acceptance: preserve this schedule')
+    report['uploaded_policies'] = [path.name for path in donors]
+
+
+def validate_review(review, case, year):
+    expected = {'defaults': ('examples','examples'), 'mixed': ('examples','mixed'),
+                'user-data': ('uploads','uploads')}[case]
+    if (review['populationSource'], review['ukmodSource']) != expected or int(review['year']) != year:
+        raise AssertionError('Wrong population source, UKMOD source or start year')
+    rows = [[f'uk_{y}_std.txt',str(y),str(y)] for y in uk.POLICY_YEARS]
+    if [row[:3] for row in review['schedule']] != rows:
+        raise AssertionError('The reviewed schedule differs from the public policy years')
+    if case == 'mixed':
+        choices = {row[0]: ('examples' if i else 'uploads') for i, row in enumerate(rows)}
+        if review.get('policySources') != choices:
+            raise AssertionError('Mixed schedule used the wrong source for a UKMOD file')
+    if case == 'user-data' and review['schedule'][0][3] != 'User-data acceptance: preserve this schedule':
+        raise AssertionError('The edited schedule was lost')
+
+
+def review_sources(page, dialog, case, year, report):
+    with page.expect_response(lambda r: urlsplit(r.url).path.endswith('/simulation/startup/review')
+                              and r.request.method == 'POST', timeout=180000) as reviewed:
+        dialog.get_by_role('button', name='Review selected actions', exact=True).click()
+    result = checked_json(reviewed.value, 'Startup review')
+    if case == 'defaults' and reviewed.value.request.post_data_json['choices'].get('useSuppliedWorkbooks') is not True:
+        raise AssertionError('Use defaults did not select the supplied workbooks')
+    validate_review(result['review'], case, year)
+    expect(dialog.get_by_role('button',name='Continue',exact=True)).to_be_visible(timeout=60000)
+    report['checks'].append('Verified reviewed population, source choices, year and every scheduled UKMOD file')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', default='http://127.0.0.1:5001')
     parser.add_argument('--repo', type=Path, default=workflow.ROOT)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--case', choices=('defaults','mixed','user-data'), default='user-data',
+                        help='Confirm defaults or mixed UKMOD inputs, or run the full upload and rebuild workflow')
     parser.add_argument('--headed', action='store_true')
     parser.add_argument('--memory-trial', action='store_true', help='Measure two preparations and two full fixed 50k runs')
     parser.add_argument('--trial-model-id', help='Unique model label created by the isolated acceptance runner')
     parser.add_argument('--preparation-heap-mib', type=int, choices=(3072, 4096))
     args = parser.parse_args()
     if args.memory_trial:
+        if args.case != 'user-data':
+            parser.error('Memory trials require the upload workflow')
         if not args.trial_model_id or not TRIAL_MODEL.fullmatch(args.trial_model_id) or args.preparation_heap_mib is None:
             parser.error('--memory-trial requires the unique acceptance --trial-model-id and --preparation-heap-mib')
     elif args.trial_model_id is not None or args.preparation_heap_mib is not None:
         parser.error('Trial identity and preparation heap are only valid with --memory-trial')
     out = args.output.expanduser(); out.mkdir(parents=True, exist_ok=False)
     source = args.repo.expanduser()/'input'
-    report = {'status': 'running', 'started': datetime.now(timezone.utc).isoformat(), 'checks': [], 'page_errors': []}
+    year, examples = uk.training_files(source)
+    report = {'case': args.case, 'status': 'running', 'started': datetime.now(timezone.utc).isoformat(), 'checks': [], 'page_errors': []}
     if args.memory_trial:
         report['memory_trial'] = dict(model_id=args.trial_model_id, preparation_heap_mib=args.preparation_heap_mib,
             application_heap_mib=4096, container_memory_mib=5120, cpu_millis=2000,
@@ -551,7 +635,7 @@ def main():
             # The isolated acceptance catalogue replaces the prefix of the model ID.
             launch = page.locator('form[action="/launch"]').filter(
                 has=page.locator('input[name="model_key"][value$="-user-data"]'))
-            launch.locator('.single-model .launch-btn, .model-card').click()
+            launch.locator('.launch-btn').click()
             sid = wait_for_session(page, report)
             if args.memory_trial:
                 import docker
@@ -565,33 +649,24 @@ def main():
                 sampler.start()
                 capture_trial_sample(sampler)
             dialog=page.locator('#model-startup-dialog'); expect(dialog).to_be_visible(timeout=180000)
-            endpoint=args.url+'/java/'+sid+'/simulation/input/download?path=EUROMODpolicySchedule.xlsx'
-            original=page.request.get(endpoint); assert original.ok,original.text()
+            endpoint=args.url.rstrip('/')+'/java/'+sid+'/simulation/input/download?'+urlencode({'path':uk.SCHEDULE})
+            original=page.request.get(endpoint)
+            if not original.ok:
+                raise AssertionError('Could not read the active policy schedule')
             original_schedule=original.body()
-            dialog.get_by_role('button',name='Use bundled example schedule',exact=True).click()
-            # Exercise both upload choices with the public fixtures.
-            dialog.get_by_label('Starting-population CSV',exact=True).set_input_files(source/'InitialPopulations/training/population_initial_UK_2019.csv')
-            expect(dialog.get_by_role('button',name='Review selected actions')).to_be_enabled(timeout=180000)
-            donors=sorted((source/'EUROMODoutput/training').glob('*.txt'))
-            dialog.locator('input[type="file"][accept*=".txt"]').set_input_files(donors)
-            expect(dialog.get_by_role('button',name='Review selected actions')).to_be_enabled(timeout=600000)
-            dialog.get_by_role('button',name='Review selected actions').click()
-            expect(dialog.get_by_role('button',name='Continue',exact=True)).to_be_visible(timeout=180000)
-            # Give the uploaded schedule a distinct description so unintended template copies are detectable.
-            dialog.get_by_label('Description',exact=True).first.fill('User-data acceptance: preserve this schedule')
-            dialog.get_by_role('button',name='Review selected actions').click()
-            expect(dialog.get_by_role('button',name='Continue',exact=True)).to_be_visible(timeout=180000)
-            page.screenshot(path=str(out/'review.png'),full_page=True)
-            dialog.get_by_role('button',name='Cancel',exact=True).click()
-            assert page.request.get(endpoint).body()==original_schedule, 'Review/cancel changed active schedule'
-            blocked=page.request.post(args.url+'/java/'+sid+'/simulation/build',data={})
-            assert blocked.status==409,blocked.text()
-            report['checks'].append('uploaded candidates and cancelled review do not enable Build')
-            page.evaluate('void ensureModelStartup()'); expect(dialog).to_be_visible()
-            dialog.get_by_role('button',name='Use bundled example schedule',exact=True).click()
-            dialog.get_by_label('Description',exact=True).first.fill('User-data acceptance: preserve this schedule')
-            dialog.get_by_role('button',name='Review selected actions').click()
-            expect(dialog.get_by_role('button',name='Continue',exact=True)).to_be_visible(timeout=180000)
+            select_sources(dialog,args.case,year,examples,report)
+            review_sources(page,dialog,args.case,year,report)
+            if args.case == 'user-data':
+                page.screenshot(path=str(out/'review.png'),full_page=True)
+                dialog.get_by_role('button',name='Cancel',exact=True).click()
+                assert page.request.get(endpoint).body()==original_schedule, 'Review/cancel changed active schedule'
+                blocked=page.request.post(args.url+'/java/'+sid+'/simulation/build',data={})
+                assert blocked.status==409,blocked.text()
+                report['checks'].append('uploaded candidates and cancelled review do not enable Build')
+                page.evaluate('void ensureModelStartup()')
+                expect(dialog).to_be_visible()
+                select_sources(dialog,args.case,year,examples,report,reopen=True)
+                review_sources(page,dialog,args.case,year,report)
             if args.memory_trial:
                 for preparation in (1, 2):
                     trial_preparation(page, dialog, args.url, sid, report, container, sampler,
@@ -599,67 +674,70 @@ def main():
                 report['checks'].append('Both preparation workers used the selected heap and exited before Build')
             else:
                 prepare_and_wait(page, dialog, args.url, sid, report)
-            report['checks'].append('uploaded training fixtures prepare in non-training worker')
-            endpoint=args.url+'/java/'+sid+'/simulation/input/download?path=EUROMODpolicySchedule.xlsx'
+            report['checks'].append('User-data preparation reached ready')
             response=page.request.get(endpoint); assert response.ok,response.text()
             schedule=response.body()
             (out/'confirmed-schedule.xlsx').write_bytes(schedule)
-            # No provider call: check the effective permission state with the page's own helpers.
-            permission=page.evaluate('async () => { await fetchAiDetailedDataAccess(); return {user:aiModelDetailedDataAllowed, ai:aiDetailedDataAccessAllowed}; }')
-            assert permission=={'user':True,'ai':False},permission
-            report['checks'].append('user detailed access enabled; AI restricted by default')
-            for run in (1,2):
-                if args.memory_trial:
-                    processes = java_processes(container, args.preparation_heap_mib)
-                    if any(item['role'] == 'preparation' for item in processes):
-                        raise AssertionError('Preparation worker remains present before Build')
-                    values = set_trial_profile(page)
-                    report.setdefault('submitted_parameters', []).append(dict(run=run, values=values))
-                    capture_trial_sample(sampler)
-                    with timed_stage(report, f'build-{run}'):
+            if args.case != 'user-data':
+                expect(page.locator('#toolbar-build-btn')).to_be_enabled(timeout=60000)
+                report['checks'].append('Build available after preparation')
+            else:
+                # No provider call: check the effective permission state with the page's own helpers.
+                permission=page.evaluate('async () => { await fetchAiDetailedDataAccess(); return {user:aiModelDetailedDataAllowed, ai:aiDetailedDataAccessAllowed}; }')
+                assert permission=={'user':True,'ai':False},permission
+                report['checks'].append('user detailed access enabled; AI restricted by default')
+                for run in (1,2):
+                    if args.memory_trial:
+                        processes = java_processes(container, args.preparation_heap_mib)
+                        if any(item['role'] == 'preparation' for item in processes):
+                            raise AssertionError('Preparation worker remains present before Build')
+                        values = set_trial_profile(page)
+                        report.setdefault('submitted_parameters', []).append(dict(run=run, values=values))
+                        capture_trial_sample(sampler)
+                        with timed_stage(report, f'build-{run}'):
+                            build_and_wait(page, args.url, sid, run, report)
+                        effective = checked_json(page.request.get(args.url.rstrip('/')+'/java/'+sid+'/simulation/current-params'),
+                                                 'Effective model parameters')
+                        parameters = {item['name']: item['value'] for item in effective['modelParameters']}
+                        verify_trial_profile(parameters)
+                        report.setdefault('effective_parameters', []).append(dict(run=run, values=parameters))
+                    else:
                         build_and_wait(page, args.url, sid, run, report)
-                    effective = checked_json(page.request.get(args.url.rstrip('/')+'/java/'+sid+'/simulation/current-params'),
-                                             'Effective model parameters')
-                    parameters = {item['name']: item['value'] for item in effective['modelParameters']}
-                    verify_trial_profile(parameters)
-                    report.setdefault('effective_parameters', []).append(dict(run=run, values=parameters))
-                else:
-                    build_and_wait(page, args.url, sid, run, report)
-                query_url = args.url.rstrip('/')+'/java/'+sid+'/simulation/db/query'
-                result = page.request.post(query_url, data={'role': 'input',
-                    'sql': "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='PUBLIC'"})
-                assert result.ok and result.json()['rows'][0][0] > 0, result.text()
-                rejected_sql = page.request.post(query_url, data={'role': 'input',
-                    'sql': "SELECT FILE_READ('input/system_bu_names.xlsx')"})
-                assert rejected_sql.status == 400, rejected_sql.text()
-                expect(page.locator('#start-btn')).to_be_enabled()
-                report['checks'].append(f'Build {run}: restricted input queries work and unsafe SQL leaves the model usable')
-                response=page.request.get(endpoint); assert response.ok and response.body()==schedule
-                report['checks'].append(f'Build {run} preserves the confirmed user schedule')
-                rejected=page.request.post(args.url+'/java/'+sid+'/simulation/startup/upload?path=EUROMODoutput/extra.txt',data=b'blocked')
-                assert rejected.status>=400,rejected.text()
-                if args.memory_trial:
-                    capture_trial_sample(sampler)
-                    with timed_stage(report, f'simulation-{run}'):
-                        run_to_completion(page, args.url, sid, run, report,
-                                          poll_hook=lambda: capture_trial_sample(sampler))
-                    capture_trial_sample(sampler)
-                    verify_full_output(page, args.url, sid, run, out, report)
-                else:
-                    step_until_person_export(page, args.url, sid, run, report)
-                if run==1:
-                    page.locator('#reset-btn').click()
-                    expect(page.locator('#toolbar-build-btn')).to_be_enabled(timeout=330000)
-            # Both archived and current outputs remain available while AI is restricted.
-            output_file = 'HealthStatistics.csv' if args.memory_trial else 'Person.csv'
-            download_run_output(page, out, report, 'restricted-first-listed-run', 0, output_file)
-            before = download_run_output(page, out, report, 'restricted-second-listed-run', 1, output_file)
-            report['checks'].append(f'both runs provide nonempty {output_file} downloads while AI is restricted')
-            check_ai_consent(page, context, args.url, out, report)
-            after = download_run_output(page, out, report, 'revoked-second-listed-run', 1, output_file)
-            assert before == after, 'AI revocation changed simulation output'
-            expect(page.locator('#step-btn')).to_be_enabled()
-            report['checks'].append('AI revocation preserves user output downloads, file contents and usable simulation controls')
+                    query_url = args.url.rstrip('/')+'/java/'+sid+'/simulation/db/query'
+                    result = page.request.post(query_url, data={'role': 'input',
+                        'sql': "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='PUBLIC'"})
+                    assert result.ok and result.json()['rows'][0][0] > 0, result.text()
+                    rejected_sql = page.request.post(query_url, data={'role': 'input',
+                        'sql': "SELECT FILE_READ('input/system_bu_names.xlsx')"})
+                    assert rejected_sql.status == 400, rejected_sql.text()
+                    expect(page.locator('#start-btn')).to_be_enabled()
+                    report['checks'].append(f'Build {run}: restricted input queries work and unsafe SQL leaves the model usable')
+                    response=page.request.get(endpoint); assert response.ok and response.body()==schedule
+                    report['checks'].append(f'Build {run} preserves the confirmed user schedule')
+                    rejected=page.request.post(args.url+'/java/'+sid+'/simulation/startup/upload?path=EUROMODoutput/extra.txt',data=b'blocked')
+                    assert rejected.status>=400,rejected.text()
+                    if args.memory_trial:
+                        capture_trial_sample(sampler)
+                        with timed_stage(report, f'simulation-{run}'):
+                            run_to_completion(page, args.url, sid, run, report,
+                                              poll_hook=lambda: capture_trial_sample(sampler))
+                        capture_trial_sample(sampler)
+                        verify_full_output(page, args.url, sid, run, out, report)
+                    else:
+                        step_until_person_export(page, args.url, sid, run, report)
+                    if run==1:
+                        page.locator('#reset-btn').click()
+                        expect(page.locator('#toolbar-build-btn')).to_be_enabled(timeout=330000)
+                # Both archived and current outputs remain available while AI is restricted.
+                output_file = 'HealthStatistics.csv' if args.memory_trial else 'Person.csv'
+                download_run_output(page, out, report, 'restricted-first-listed-run', 0, output_file)
+                before = download_run_output(page, out, report, 'restricted-second-listed-run', 1, output_file)
+                report['checks'].append(f'both runs provide nonempty {output_file} downloads while AI is restricted')
+                check_ai_consent(page, context, args.url, out, report)
+                after = download_run_output(page, out, report, 'revoked-second-listed-run', 1, output_file)
+                assert before == after, 'AI revocation changed simulation output'
+                expect(page.locator('#step-btn')).to_be_enabled()
+                report['checks'].append('AI revocation preserves user output downloads, file contents and usable simulation controls')
             assert not report['page_errors'],report['page_errors']
             report['status']='passed'
         except Exception as error:

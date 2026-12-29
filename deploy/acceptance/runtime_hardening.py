@@ -14,18 +14,19 @@ import json
 import os
 from pathlib import Path
 import re
-import runpy
 import secrets
 import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from deploy.acceptance.run_isolated_security_refresh import run_owned
+from deploy.acceptance.run_isolated_security_refresh import run_owned, verify_protected
+from deploy.acceptance.run_security_refresh import FORMAT, verify_browser
+from deploy.singlerun import release_checks
 
 ENTRYPOINT_HASH = '4f41c720f4050a7389a1b6a3b69c322d417d8134338cc07e1be86cf82d650a63'
 PEBBLE_HASH = '5e33a1304f207bb275b1b4cc3dc4c05fdd88755f5c705e2fd569924ec72dc061'
-ROLES = ('quickstart-20000', 'quickstart-50000', 'training', 'user-data')
+ROLES = ('user-data',)
 NOTICE = ('<!-- (C) Copyright 2026, by Ross Richardson\n'
           'Runtime hardening recipes, startup evidence and derived image receipts.\n'
           '@author ross richardson -->\n\n'
@@ -48,7 +49,7 @@ def save(path, value):
 
 def load_base(path):
     root = json.loads(path.read_text())
-    if (root.get('format') != 'simpaths.isolated-security-refresh.v1'
+    if (root.get('format') != 'simpaths.isolated-security-refresh.v2' or root.get('profile') != 'user-data'
             or root.get('passed') is not True or root.get('promoted') is not False
             or root.get('originals_unchanged') is not True):
         raise ValueError('A passed, preserved, unpromoted isolated qualification is required')
@@ -57,43 +58,29 @@ def load_base(path):
         raise ValueError('Base acceptance receipt changed')
     child = json.loads(child_path.read_text())
     interactive = child.get('interactive', {})
-    checks = child.get('acceptance_checks', [])
-    if (child.get('passed') is not True or child.get('promoted') is not False
-            or child.get('quickstart', {}).get('status') != 'passed'
-            or len(checks) != 5 or any(x.get('passed') is not True for x in checks)
-            or {x.get('name') for x in checks} != {
-                'training-none', 'training-population', 'training-tax', 'training-both', 'user-data'}
-            or interactive.get('cleanup') is not True
-            or interactive.get('private_rpc', {}).get('closed') is not True
-            or interactive.get('private_rpc', {}).get('errors') != []):
-        raise ValueError('Base browser acceptance or cleanup is incomplete')
-    quick = child['quickstart']['images']
-    if len(quick) != 2 or {x.get('population') for x in quick} != {20000, 50000}:
-        raise ValueError('Both qualified Quick Start populations are required')
-    images = {f"quickstart-{x['population']}": x['image_id'] for x in quick}
-    images.update({role: child['interactive_builds'][role]['image_id']
-                   for role in ('training', 'user-data')})
-    if (set(images) != set(ROLES) or len(set(images.values())) != 4
-            or any(not re.fullmatch('sha256:[a-f0-9]{64}', x) for x in images.values())):
-        raise ValueError('Expected four distinct immutable base image IDs')
-    return root, child, images
+    image = child.get('image', {})
+    if (child.get('format') != FORMAT or child.get('passed') is not True
+            or child.get('promoted') is not False
+            or not re.fullmatch('sha256:[a-f0-9]{64}', image.get('image_id',''))
+            or not re.fullmatch('[a-f0-9]{64}', child.get('runtime_jar_sha256',''))
+            or image.get('runtime_jar_sha256') != child['runtime_jar_sha256']
+            or not image.get('input_hashes')
+            or child.get('acceptance_checks') != interactive.get('checks')):
+        raise ValueError('User-data image, runtime or browser evidence is incomplete')
+    verify_browser(interactive, image)
+    return root, child, {'user-data':image['image_id']}
 
 
 def removal_block(repo=ROOT):
-    blocks = []
-    for profile in ('quickstart', 'training', 'user-data'):
-        text = (repo/f'deploy/web-{profile}/Dockerfile').read_text()
-        begin = '# Begin audited Pebble exclusion (20 October 2026).\n'
-        end = '# End audited Pebble exclusion.\n'
-        if text.count(begin) != 1 or text.count(end) != 1:
-            raise ValueError('Every model recipe must contain one reviewed exclusion block')
-        block = begin+text.split(begin)[1].split(end)[0]+end
-        if ENTRYPOINT_HASH not in block or PEBBLE_HASH not in block or block.count('RUN ') != 1:
-            raise ValueError('Missing audited runtime identity guards')
-        blocks.append(block)
-    if len(set(blocks)) != 1:
-        raise ValueError('Model exclusion guards disagree')
-    return blocks[0]
+    text = (repo/'deploy/web-user-data/Dockerfile').read_text()
+    begin = '# Begin audited Pebble exclusion (20 October 2026).\n'
+    end = '# End audited Pebble exclusion.\n'
+    if text.count(begin) != 1 or text.count(end) != 1:
+        raise ValueError('Expected one reviewed user-data exclusion block')
+    block = begin+text.split(begin)[1].split(end)[0]+end
+    if ENTRYPOINT_HASH not in block or PEBBLE_HASH not in block or block.count('RUN ') != 1:
+        raise ValueError('Missing audited runtime identity guards')
+    return block
 
 
 def verify_lineage(before, after):
@@ -125,7 +112,7 @@ def quiet_lock(directory):
         yield
 
 
-def harden(client, role, parent, output, token, block, release, runtime):
+def harden(client, role, parent, output, token, block, runtime):
     source_tag = f'simpaths-hardening:{token}-{role}-source'
     target_tag = f'simpaths-hardening:{token}-{role}'
     source = client.images.get(parent)
@@ -154,9 +141,9 @@ def harden(client, role, parent, output, token, block, release, runtime):
         lineage = verify_lineage(before, image.attrs)
         container = client.containers.create(image.id, entrypoint=['/bin/true'], network_disabled=True)
         try:
-            if release['archive_hash'](container, '/__cacert_entrypoint.sh') != ENTRYPOINT_HASH:
+            if release_checks.archive_hash(container, '/__cacert_entrypoint.sh') != ENTRYPOINT_HASH:
                 raise ValueError('Entrypoint changed during hardening')
-            if release['archive_hash'](container, '/app/app.jar') != runtime:
+            if release_checks.archive_hash(container, '/app/app.jar') != runtime:
                 raise ValueError('Application JAR changed during hardening')
             try:
                 stream, _ = container.get_archive('/usr/bin/pebble')
@@ -215,9 +202,7 @@ def main(argv=None):
         raise ValueError('Choose a fresh output directly inside TMPDIR')
     if shutil.disk_usage(output.parent).free < 3*1024**3:
         raise ValueError('Need 3 GiB free for the small hardening build and reserve')
-    for path, expected in base['protected'].items():
-        if digest(path) != expected:
-            raise ValueError('Protected benchmark artifact changed since base qualification')
+    verify_protected(base['protected'])
     os.umask(0o077)
     output.mkdir(mode=0o700)
     (output/'COPYRIGHT.md').write_text(NOTICE)
@@ -231,17 +216,14 @@ def main(argv=None):
     client = None
     try:
         import docker
-        release = runpy.run_path(str(ROOT/'deploy/web-quickstart/build_release.py'))
         with quiet_lock(temporary_root):
             client = docker.from_env(timeout=30)
             token = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)
             for role in ROLES:
                 record['images'][role] = harden(client, role, images[role], output, token,
-                    block, release, child['runtime_jar_sha256'])
+                    block, child['runtime_jar_sha256'])
                 save(output/'report.json', record)
-            for path, expected in base['protected'].items():
-                if digest(path) != expected:
-                    raise ValueError('Protected benchmark artifact changed during hardening')
+            verify_protected(base['protected'])
             if digest(qualification) != record['base_qualification_sha256'] or removal_block() != block:
                 raise ValueError('Qualification or hardening source changed during execution')
             record.update(passed=True, originals_unchanged=True)

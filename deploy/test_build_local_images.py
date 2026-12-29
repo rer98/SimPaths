@@ -36,49 +36,44 @@ class SimPathsBuildTests(unittest.TestCase):
                     with self.assertRaises(SystemExit):build.main(['--repo',directory,'--tag-suffix',suffix])
                 load.assert_not_called()
 
-    def test_profiles_paths_tags_and_options_are_forwarded(self):
-        for profile in ('user-data', 'training'):
-            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as root:
-                repo = Path(root)
-                for name in build.PROFILES:
-                    packager = repo / f'deploy/web-{name}/package_image.py'
-                    packager.parent.mkdir(parents=True)
-                    packager.touch()
-                (repo / 'singlerun.jar').touch()
-                shared = Mock()
-                shared.ImageBuild.side_effect = lambda **kwargs: kwargs
-                shared.build_images.return_value = 0
-                with patch.object(build, 'load_web_tool', return_value=shared) as load:
-                    result = build.main(['--repo', root, '--frontend', '/chosen-web',
-                                         '--profile', profile, '--work-root', root,
-                                         '--min-free-gib', '9', '--docker-storage-path', '/',
-                                         '--prune-build-cache'])
-                self.assertEqual(result, 0)
-                load.assert_called_once_with('local_images.py', Path('/chosen-web'))
-                jobs = shared.build_images.call_args.args[0]
-                self.assertEqual([job['name'] for job in jobs], [profile])
-                for job in jobs:
-                    name = job['name']
-                    self.assertEqual(job['image'], f'simpaths-interactive:uk-{name}')
-                    self.assertEqual(job['package_command'],
-                                     (sys.executable, str(repo / f'deploy/web-{name}/package_image.py')))
-                self.assertEqual(shared.build_images.call_args.kwargs, dict(
-                    work_root=repo, min_free_gib=9, docker_storage_path=Path('/'), prune_build_cache=True))
+    def test_user_data_paths_tags_and_options_are_forwarded(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo = Path(root)
+            packager = repo / 'deploy/web-user-data/package_image.py'
+            packager.parent.mkdir(parents=True)
+            packager.touch()
+            (repo / 'singlerun.jar').touch()
+            shared = Mock()
+            shared.ImageBuild.side_effect = lambda **kwargs: kwargs
+            shared.build_images.return_value = 0
+            with patch.object(build, 'load_web_tool', return_value=shared) as load:
+                result = build.main(['--repo', root, '--frontend', '/chosen-web',
+                                     '--profile', 'user-data', '--work-root', root,
+                                     '--min-free-gib', '9', '--docker-storage-path', '/',
+                                     '--prune-build-cache'])
+            self.assertEqual(result, 0)
+            load.assert_called_once_with('local_images.py', Path('/chosen-web'))
+            job, = shared.build_images.call_args.args[0]
+            self.assertEqual(job['name'], 'user-data')
+            self.assertEqual(job['image'], 'simpaths-interactive:uk-user-data')
+            self.assertEqual(job['package_command'], (sys.executable, str(packager)))
+            self.assertEqual(shared.build_images.call_args.kwargs, dict(
+                work_root=repo, min_free_gib=9, docker_storage_path=Path('/'), prune_build_cache=True))
 
     def test_visualiser_defaults_to_user_data_and_requires_a_candidate_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
-            for profile in build.PROFILES:
-                packager = repo/f'deploy/web-{profile}/package_image.py'
-                packager.parent.mkdir(parents=True)
-                packager.touch()
+            packager = repo/'deploy/web-user-data/package_image.py'
+            packager.parent.mkdir(parents=True)
+            packager.touch()
             (repo/'singlerun.jar').touch()
             shared = Mock()
             shared.ImageBuild.side_effect = lambda **fields: fields
             args = ['--repo', directory, '--visualiser-bundle', str(repo/'bundle')]
             with patch.object(build, 'load_web_tool', return_value=shared):
                 for extra in (['--profile', 'training'], ['--profile', 'user-data'],
-                              [], ['--profile', 'both', '--tag-suffix', 'candidate']):
+                              [], ['--profile', 'both', '--tag-suffix', 'candidate'],
+                              ['--profile', 'training', '--tag-suffix', 'candidate']):
                     with self.subTest(extra=extra), self.assertRaises(SystemExit):
                         build.main(args + extra)
                 shared.build_images.assert_not_called()

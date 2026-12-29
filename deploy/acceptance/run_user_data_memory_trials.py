@@ -36,12 +36,9 @@ def digest(path):
 
 def input_inventory():
     """Record local public sources; bundled workbooks are identified by the image."""
-    files = list((ROOT/'input').glob('*.xlsx')) + list((ROOT/'input').glob('*.xls'))
-    for name, suffixes in [('InitialPopulations/training', {'.csv'}),
-                           ('EUROMODoutput/training', {'.txt', '.xlsx'})]:
-        files.extend(path for path in (ROOT/'input'/name).iterdir() if path.suffix.lower() in suffixes)
-    if not files or any(path.is_symlink() or not path.is_file() for path in files):
-        raise ValueError('Expected regular public example inputs and workbooks')
+    from deploy.uk_training import training_files
+    _, examples = training_files(ROOT/'input')
+    files = examples.values()
     return {str(path.relative_to(ROOT)): {'bytes': path.stat().st_size, 'sha256': digest(path)}
             for path in sorted(files)}
 
@@ -72,7 +69,7 @@ def write_comparison(output, report):
              'Generated local user-data preparation memory comparison.', '@author ross richardson -->',
              '', '# Local user-data memory trials', '',
              'Both cases: 4 GiB application heap, 5 GiB container, two CPUs, swap disabled.',
-             'Public upload examples; 50,000 people, 2019–2026, fixed seed 606.', '',
+             'Public upload examples; 50,000 people, 2021–2026, fixed seed 606.', '',
              '| Preparation heap | Preparation 1 | Preparation 2 | Peak working RAM | Peak total RAM | Result |',
              '|---|---:|---:|---:|---:|---|']
     for entry in report['cases']:
@@ -182,7 +179,7 @@ def run(args):
     report = dict(format='simpaths.user-data-memory-trials.v1', passed=False,
                   started=datetime.now(timezone.utc).isoformat(), cases=[],
                   application_heap_mib=4096, container_memory_mib=5120, cpu_millis=2000,
-                  population=50000, start_year=2019, end_year=2026, seed=606,
+                  population=50000, start_year=2021, end_year=2026, seed=606,
                   simulation_rebuilds_per_case=2, preparations_per_case=2,
                   production_defaults_changed=False, garbage_collection_counters_measured=False,
                   limitations=['Public example inputs; other data sizes and horizons need separate validation.',
@@ -202,7 +199,7 @@ def run(args):
             report.update(base_image=image.id, model_jar_sha256=jar_hash, local_public_source_files=inputs,
                           uploaded_files={key:value for key,value in inputs.items()
                                           if key.startswith(('input/InitialPopulations/training/',
-                                                             'input/EUROMODoutput/training/'))
+                                                             'input/UKMOD/UKMODoutput/training/'))
                                           and key.endswith(('.csv','.txt'))},
                           bundled_workbooks_from_base_image=image.id, tool_sources=sources,
                           case_order=args.preparation_heap_mib)

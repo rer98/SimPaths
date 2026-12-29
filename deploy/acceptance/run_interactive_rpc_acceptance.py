@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """(C) Copyright 2026, by Ross Richardson
 
-Own training/user-data browser acceptance through separate native SingleRun processes.
-Uses candidate images, private disposable PostgreSQL and public training inputs.
+Run UK SingleRun browser acceptance through separate native SingleRun processes.
+Uses one candidate image, private disposable PostgreSQL and public training inputs.
 @author ross richardson
 """
 import argparse
@@ -23,6 +23,9 @@ sys.path.insert(0,str(ROOT))
 from deploy._workflow import frontend_path
 from deploy.acceptance._single_rpc import copy_frontend,public_environment,drain_process,completed_private_evidence
 from deploy.acceptance.run_browser_acceptance import free_port,remove_test_networks
+
+
+CASES = ('defaults', 'mixed', 'user-data')
 
 
 def run_browser_stage(command, log):
@@ -54,19 +57,15 @@ def run_browser_stage(command, log):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--frontend',type=Path,default=frontend_path())
-    parser.add_argument('--training-image')
     parser.add_argument('--user-data-image',required=True)
-    parser.add_argument('--profile',choices=('both','user-data'),default='both',
-                        help='Run all browser workflows, or only user-data against a previously tested training image')
+    parser.add_argument('--profile',choices=('user-data',),default='user-data')
     parser.add_argument('--memory-trial',action='store_true',
                         help='Isolated user-data trial: 4 GiB application heap, 5 GiB container, full runs and memory samples')
     parser.add_argument('--preparation-heap-mib',type=int,choices=(3072,4096))
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args(argv)
-    if args.profile=='both' and not args.training_image:
-        parser.error('--training-image is required for --profile both')
-    if args.memory_trial != (args.preparation_heap_mib is not None) or (args.memory_trial and args.profile!='user-data'):
-        parser.error('Memory trials require --profile user-data and --preparation-heap-mib')
+    if args.memory_trial != (args.preparation_heap_mib is not None):
+        parser.error('Memory trials require --memory-trial and --preparation-heap-mib together')
     import docker,httpx
     from deploy.acceptance.postgres_fixture import start_postgres
     os.umask(0o077)
@@ -74,30 +73,26 @@ def main(argv=None):
     args.output=args.output.expanduser().absolute()
     args.output.mkdir(parents=True,mode=0o700,exist_ok=False)
     token='simpaths-acceptance-'+secrets.token_hex(8)
-    ids=[token+'-training',token+'-user-data']
+    identifier=token+'-user-data'
     client=docker.from_env()
     models=json.loads((args.frontend/'deploy/simpaths/models.json').read_text())['models']
-    chosen=[]
-    for original,identifier,image in zip(('simpaths-uk-training','simpaths-uk-user-data'),ids,
-                                        (args.training_image,args.user_data_image)):
-        if original=='simpaths-uk-training' and args.profile=='user-data':continue
-        item=next(value.copy() for value in models if value['id']==original)
-        item['id']=identifier
-        item['deployment']={**item['deployment'],'image':client.images.get(image).id}
-        if args.memory_trial:
-            item['deployment'].update(java_heap_gib=4,memory='5Gi',cpu=2)
-        chosen.append(item)
+    item, = [model.copy() for model in models if model['id']=='simpaths-uk-user-data']
+    item['id']=identifier
+    image_id=client.images.get(args.user_data_image).id
+    item['deployment']={**item['deployment'],'image':image_id}
+    if args.memory_trial:
+        item['deployment'].update(java_heap_gib=4,memory='5Gi',cpu=2)
     report=dict(passed=False,cleanup=False,started=datetime.now(timezone.utc).isoformat(),
                 same_uid_fixture=True,host_privilege_isolation_tested=False,profile=args.profile,checks=[],
                 memory_trial=args.memory_trial,preparation_heap_mib=args.preparation_heap_mib,
-                images={item['id']:item['deployment']['image'] for item in chosen})
+                images={identifier:image_id})
     database=public=private=None
     logs=[]
     rpc_work=Path(tempfile.mkdtemp(prefix='sr-browser-',dir='/tmp'))
     try:
         work=args.output/'frontend'
         copy_frontend(args.frontend,work)
-        (work/'models.json').write_text(json.dumps({'models':chosen},indent=2))
+        (work/'models.json').write_text(json.dumps({'models':[item]},indent=2))
         database,dsn=start_postgres(client,token,free_port(),work)
         port=free_port(); base='http://127.0.0.1:'+str(port)
         environment=public_environment(os.environ)
@@ -128,20 +123,20 @@ def main(argv=None):
             except httpx.HTTPError:pass
             time.sleep(.2)
         else:raise TimeoutError('Separated interactive fixture did not become ready')
-        stages=[('training-'+mode,'run_training_browser_acceptance.py',['--prepare',mode])
-                for mode in ('none','population','tax','both')]
-        if args.profile=='user-data':stages=[]
-        trial_options=(['--memory-trial','--trial-model-id',ids[1],
-                        '--preparation-heap-mib',str(args.preparation_heap_mib)] if args.memory_trial else [])
-        stages.append(('user-data','run_user_data_browser_acceptance.py',trial_options))
-        for name,script,options in stages:
+        options=(['--memory-trial','--trial-model-id',identifier,
+                  '--preparation-heap-mib',str(args.preparation_heap_mib)] if args.memory_trial else [])
+        script='run_user_data_browser_acceptance.py'
+        for name in (('user-data',) if args.memory_trial else CASES):
             print('Running '+name+' through the private boundary',flush=True)
             out=args.output/name
             with (args.output/(name+'.log')).open('w') as log:
                 run_browser_stage([sys.executable,str(ROOT/'deploy/acceptance'/script),'--url',base,
-                    '--output',str(out),*options],log)
+                    '--output',str(out),'--case',name,*options],log)
             evidence=json.loads((out/'report.json').read_text())
-            if evidence['status']!='passed' or evidence.get('cleanup_error'):
+            if (evidence.get('status')!='passed' or evidence.get('case')!=name
+                    or evidence.get('preparation_last_status',{}).get('state')!='ready'
+                    or evidence.get('page_errors')!=[] or evidence.get('cleanup_error')
+                    or evidence.get('left_session') is not True):
                 raise RuntimeError(name+' did not confirm passing browser checks and cleanup')
             report['checks'].append(dict(name=name,report=str(out/'report.json'),passed=True))
         report['passed']=True
@@ -157,12 +152,13 @@ def main(argv=None):
             try:report['private_rpc']=completed_private_evidence(args.output/'private-rpc.json')
             except Exception as error:errors.append(type(error).__name__)
         try:
-            for identifier in ids:
-                for container in client.containers.list(all=True,filters={'label':'jasmine.model_id='+identifier}):
-                    if container.labels.get('jasmine.model_id')!=identifier:
-                        raise RuntimeError('Model cleanup identity changed')
-                    container.remove(force=True)
-                remove_test_networks(client,identifier)
+            for container in client.containers.list(all=True,filters={'label':'jasmine.model_id='+identifier}):
+                if container.labels.get('jasmine.model_id')!=identifier:
+                    raise RuntimeError('Model cleanup identity changed')
+                container.remove(force=True)
+            remove_test_networks(client,identifier)
+        except Exception as error:errors.append(type(error).__name__)
+        try:
             if database is not None:
                 database.reload()
                 if database.labels.get('simpaths.acceptance')!=token:

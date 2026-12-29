@@ -146,6 +146,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     'webserver.properties\0COPYRIGHT.md\0' if Path(command[2]) == self.repo else ''), \
                 patch.object(release.subprocess, 'run', side_effect=run), \
                 patch.object(release.shutil, 'disk_usage', return_value=SimpleNamespace(free=20*1024**3)), \
+                patch.object(release.checks, 'archive_file', side_effect=file), \
                 patch.object(release, 'archive_file', side_effect=file), \
                 patch.object(release, 'archive_content_hashes', side_effect=lambda c, p: {
                     'input/input.mv.db': 'before-db' if c.id == image.id else 'after-db', 'input/a.xlsx': 'unchanged'}), \

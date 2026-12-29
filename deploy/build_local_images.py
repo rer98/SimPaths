@@ -16,15 +16,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 load_web_tool = runpy.run_path(str(ROOT / 'deploy/_tool_loader.py'))['load_web_tool']
-PROFILES = ('user-data', 'training')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path,
                         default=Path(__file__).resolve().parents[1])
-    parser.add_argument('--profile', choices=PROFILES, default='user-data',
-                        help='Use user-data for uploads and bundled defaults. Training is for legacy rehearsals only.')
+    parser.add_argument('--profile', choices=('user-data',), default='user-data',
+                        help='UK SingleRun with uploads and bundled defaults.')
     parser.add_argument('--work-root', type=Path, default=Path('/tmp/codex-rer'))
     parser.add_argument('--min-free-gib', type=float, default=8,
                         help='Minimum free space before each image (default: 8 GiB; not a quota)')

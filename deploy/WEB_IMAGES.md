@@ -51,8 +51,9 @@ repeated local builds, which handles context cleanup and free-space checks:
 python3 deploy/build_local_images.py --tag-suffix local-test
 ```
 
-The builder defaults to `--profile user-data`. The old four-profile security
-rehearsal requests training explicitly. It is outside the current release process.
+The builder accepts only `--profile user-data` and defaults to it.
+The [UK SingleRun rehearsal](MAINTAINER_GUIDE.md#uk-singlerun-security-rehearsal)
+checks bundled, mixed and uploaded inputs with one candidate image.
 If Docker's storage directory cannot be inspected, add `--docker-storage-path`
 with an accessible path on that same filesystem (for example `/` when Docker is
 on the root filesystem). The default free-space threshold is 8 GiB per image;

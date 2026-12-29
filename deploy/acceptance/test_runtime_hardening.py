@@ -113,15 +113,16 @@ class HardeningProvenance(unittest.TestCase):
         self.after['Config']['Image'] = 'qualified-parent'
         self.assertNotIn('Image', h.verify_lineage(self.before, self.after)['runtime_config'])
 
-    def test_fresh_and_prepared_quickstart_keep_the_same_exclusion(self):
-        import runpy
-        package = runpy.run_path(str(h.ROOT/'deploy/web-quickstart/package_image.py'))
-        template = (h.ROOT/'deploy/web-quickstart/Dockerfile').read_text()
-        block = h.removal_block()
-        derived = package['release_dockerfile'](template, 'fixture:prepared')
-        self.assertIn(block, derived)
-        from deploy.acceptance.isolated_refresh_storage import compact_dockerfile
-        self.assertIn(block, compact_dockerfile(template))
+    def test_exclusion_guard_requires_only_the_user_data_recipe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            recipe = root/'deploy/web-user-data/Dockerfile'
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text(h.removal_block())
+            self.assertEqual(h.removal_block(root),h.removal_block())
+            recipe.write_text(recipe.read_text().replace(h.PEBBLE_HASH,'0'*64))
+            with self.assertRaises(ValueError):
+                h.removal_block(root)
 
 
 class QualifiedBaseTests(unittest.TestCase):
@@ -129,28 +130,28 @@ class QualifiedBaseTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        child = dict(passed=True, promoted=False, quickstart=dict(status='passed', images=[
-            dict(population=20000, image_id='sha256:'+'1'*64),
-            dict(population=50000, image_id='sha256:'+'2'*64)]),
-            interactive_builds={name:dict(image_id='sha256:'+str(i)*64)
-                                for name, i in (('training', 3), ('user-data', 4))},
-            acceptance_checks=[dict(name=name, passed=True) for name in (
-                'training-none', 'training-population', 'training-tax', 'training-both', 'user-data')],
-            interactive=dict(cleanup=True, private_rpc=dict(closed=True, errors=[])))
+        image_id = 'sha256:'+'4'*64
+        checks = [dict(name=name,passed=True) for name in ('defaults','mixed','user-data')]
+        child = dict(format=h.FORMAT,passed=True,promoted=False,runtime_jar_sha256='5'*64,
+            image=dict(image_id=image_id,runtime_jar_sha256='5'*64,input_hashes={'input/example':'abc'}),
+            acceptance_checks=checks,
+            interactive=dict(passed=True,profile='user-data',memory_trial=False,cleanup=True,
+                             checks=checks,images={'trial-user-data':image_id},
+                             private_rpc=dict(closed=True,errors=[])))
         self.child = self.root/'report.json'
         self.child.write_text(json.dumps(child))
         self.base = self.root/'base.json'
         self.save_base()
 
     def save_base(self, **changes):
-        value = dict(format='simpaths.isolated-security-refresh.v1', passed=True,
+        value = dict(format='simpaths.isolated-security-refresh.v2', profile='user-data', passed=True,
             promoted=False, originals_unchanged=True, acceptance=str(self.root),
             acceptance_sha256=h.digest(self.child))
         value.update(changes)
         self.base.write_text(json.dumps(value))
 
     def test_incomplete_or_promoted_base_is_rejected(self):
-        for changes in (dict(passed=False), dict(promoted=True), dict(originals_unchanged=False)):
+        for changes in (dict(format='simpaths.isolated-security-refresh.v1'), dict(passed=False), dict(promoted=True), dict(originals_unchanged=False)):
             self.save_base(**changes)
             with self.assertRaises(ValueError):
                 h.load_base(self.base)

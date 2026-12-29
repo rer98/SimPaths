@@ -12,15 +12,17 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('quickstart_compaction_fixture',
-    ROOT/'deploy/web-quickstart/test_input_compaction.py')
+spec = importlib.util.spec_from_file_location('compaction_checks',
+    ROOT/'deploy/singlerun/compaction_checks.py')
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 
-class RuntimeCompactionTests(fixture.CompactionTests):
+class RuntimeCompactionTests(fixture.CompactionChecks, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not fixture.JAR.is_file():
+            raise RuntimeError('Set SIMPATHS_COMPACTION_TEST_JAR to the existing tested application JAR')
         cls.tools = tempfile.TemporaryDirectory()
         cls.toolroot = Path(cls.tools.name)
         subprocess.run(['javac', '-proc:none', '-cp', str(fixture.JAR), '-d', str(cls.toolroot),
@@ -37,14 +39,14 @@ class RuntimeCompactionTests(fixture.CompactionTests):
         (self.root/'other-input.csv').write_bytes(b'x' * 16384)
         used = sum(p.stat().st_size for p in self.root.iterdir() if p.is_file())
         allowance = used + self.db.stat().st_size + (512 << 20)
-        before = fixture.p.digest(self.db)
+        before = fixture.digest(self.db)
         env = dict(os.environ, JASMINE_STORAGE_ACCOUNTING='files',
                    JASMINE_STORAGE_BYTES=str(allowance - 1),
                    JASMINE_STORAGE_WARN_BYTES='0', JASMINE_STORAGE_RESERVE_BYTES='0')
         result = self.run_helper(cwd=self.root, env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Insufficient storage for input compaction', result.stderr)
-        self.assertEqual(fixture.p.digest(self.db), before)
+        self.assertEqual(fixture.digest(self.db), before)
         self.assertFalse(self.receipt.exists())
         env['JASMINE_STORAGE_BYTES'] = str(allowance)
         result = self.run_helper(cwd=self.root, env=env)
@@ -69,7 +71,7 @@ public class SimPathsInputCompaction$Worker {
     def test_failed_h2_write_exits_and_preserves_source(self):
         # The compressed SQL fits. H2 hits the per-file limit writing the new database.
         self.sql("CREATE TABLE BULK AS SELECT X ID, SPACE(1000) V FROM SYSTEM_RANGE(1, 20000)")
-        before = fixture.p.digest(self.db)
+        before = fixture.digest(self.db)
         # Leave out the query receipt because the fixture has just changed.
         result = subprocess.run([sys.executable, '-c',
             'import os,resource,sys; resource.setrlimit(resource.RLIMIT_FSIZE,(1048576,1048576)); '
@@ -78,6 +80,6 @@ public class SimPathsInputCompaction$Worker {
             capture_output=True, text=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Input compaction failed before verification', result.stderr)
-        self.assertEqual(fixture.p.digest(self.db), before)
+        self.assertEqual(fixture.digest(self.db), before)
         self.assertFalse(self.receipt.exists())
         self.assertFalse(list(self.root.glob('.input-compaction-*')))

@@ -10,8 +10,13 @@ web-enabled JAS-mine-core and JAS-mine-web revisions; **solveit_SimPathsWeb is n
 required**. That repository retains historical research and evidence, with
 compatibility commands for existing users.
 
-These instructions cover UK SingleRun: Quick Start 20,000/50,000, configurable
-training and user-supplied data. For MultiRun, use the separate
+UK SingleRun has one supported profile, `simpaths-uk-user-data`. Follow
+[UK SingleRun with prepared defaults and the Visualiser](#uk-singlerun-with-prepared-defaults-and-the-visualiser).
+This one image supports uploads, mixed inputs and **Use defaults**.
+The fixed Quick Starts and configurable training session are retired.
+Skip the historical four-profile rehearsal and sections 3 and 4 for new releases.
+
+For MultiRun, use the separate
 [configuration and hosting adapters](multirun/README.md),
 [retained model release workflow](multirun/RELEASES.md) and
 [native installation runbook](multirun/VM.md).
@@ -157,10 +162,11 @@ persistent storage and leave headroom for Docker image layers and simulation out
 
 | Change | Route |
 | --- | --- |
-| Only model-user README text | [README-only image update](WEB_IMAGES.md#updating-only-the-model-user-documentation); no Java or population rebuild |
-| Java or other runtime code | Build/test core and SimPaths; rebuild affected images and run their acceptance checks |
-| Inputs or population construction used by Quick Start | Prepare a fresh population, then release from that prepared image |
-| Frontend-only behaviour | Update/test JAS-mine-web; rerun relevant browser checks against existing model images |
+| User guide or public inputs | Package the [user-data image](WEB_IMAGES.md#full-image-builds) and check the guide and **Use defaults** in a fresh session |
+| Java or runtime code | Build and test core and SimPaths, then rebuild and qualify the user-data image |
+| Frontend-only behaviour | Update and test JAS-mine-web against the existing user-data image |
+
+### Historical Quick Start prerequisites
 
 Commit release source and deployment-tool changes before building Quick Start
 releases. The builder checks both Java repositories for changes and untracked
@@ -173,7 +179,11 @@ The existing prepared-profile and query-account checks detect structural/profile
 and packaging problems. They cannot establish scientific compatibility with every
 model change. Review population-construction changes before reusing saved people.
 
-### Testing a security update through the separated SingleRun services
+### Historical four-profile security rehearsal
+
+This older workflow requires the retired images. For the current UK service,
+check the user-data candidate and its dependencies, then run the
+[browser and host checks](#browser-and-host-checks).
 
 For a local candidate before committing the final update, run the combined
 workflow below. It records the exact working sources, including interactive
@@ -279,7 +289,7 @@ mvn -f "$JASMINE_CORE_REPO/pom.xml" -Djava.awt.headless=true install
 mvn -Djava.awt.headless=true package
 ```
 
-## 3. Quick Start: build and accept a release
+## 3. Historical Quick Start builds
 
 The default bases are the current 20,000/50,000 images in
 `JAS-mine-web/deploy/simpaths/models.json`. They must already be present in local
@@ -338,7 +348,7 @@ new prepared population to the same release and browser checks as an existing
 base. Keep reusable prepared packages and their receipts; remove temporary Docker
 contexts when finished. Preparation retains substantial diagnostic data.
 
-## 4. Promote accepted Quick Start images
+## 4. Historical Quick Start promotion
 
 Use exact candidate tags from the release output, after successful acceptance:
 
@@ -364,13 +374,15 @@ Do not edit catalogues or run other image builders concurrently with promotion.
 Commit the updated deployment catalogue in JAS-mine-web. Restart the frontend
 to load it and launch fresh sessions to check the expected configuration and guide.
 
-## 5. Configurable training and user-supplied data
+## 5. Current UK SingleRun release
 
 ### UK SingleRun with prepared defaults and the Visualiser
 
 The public UK landing page offers one launch, `simpaths-uk-user-data`.
-The configurable training and Quick Start profiles remain useful for
-separate developer checks. **The ordinary interactive image builder omits
+Keep the public population, UKMOD outputs, policy schedule and supplied
+workbooks in the image. Verify **Use defaults** in a fresh session and
+exercise uploads separately. Neither case needs a second model image.
+**The ordinary interactive image builder omits
 the Visualiser unless you supply a verified bundle.**
 
 1. Start with clean, matching SimPaths, JAS-mine-core and JAS-mine-web
@@ -380,7 +392,7 @@ the Visualiser unless you supply a verified bundle.**
    against the release being packaged. Exclude local uploads, generated
    working databases and modified session workbooks.
 2. Follow [Package the worker and dashboard](singlerun/README.md#package-the-worker-and-dashboard)
-   with `profile=user-data` and `JASMINE_WEB="$JASMINE_WEB_REPO"`.
+   with `JASMINE_WEB="$JASMINE_WEB_REPO"`.
    Use a unique tag and record the immutable
    image ID. Match its bundle label to the release record. Keep
    `USE_PREPARED_SIMULATION_POPULATION=false`. Build must still sample
@@ -403,7 +415,7 @@ the Visualiser unless you supply a verified bundle.**
 
 ### Interactive images without the Visualiser
 
-After compiling core and SimPaths, select an affected profile and use a
+After compiling core and SimPaths, use a
 fresh tag for local acceptance. Run this example from the SimPaths checkout.
 
 ```bash
@@ -411,8 +423,8 @@ suffix="candidate-$(date -u +%Y%m%d-%H%M%S)"
 python3 -B deploy/build_local_images.py --profile user-data --tag-suffix "$suffix"
 ```
 
-Use `--profile training` for configurable training. An untagged build
-updates the local interactive aliases. Cache pruning is optional and
+Omitting `--profile` also selects user-data. An untagged build
+updates the local user-data alias. Cache pruning is optional and
 shared across projects. See the [image operator notes](WEB_IMAGES.md)
 for storage checks and context packaging.
 
@@ -433,18 +445,6 @@ checkout. Check the report for `passed` before continuing.
 interactive_results="$HOME/simpaths-releases/interactive-$(date +%Y%m%d-%H%M%S)"
 "$SIMPATHS_TEST_ENV/bin/python" deploy/acceptance/run_user_data_browser_acceptance.py \
   --output "$interactive_results/user-data"
-```
-
-If the release also affects configurable training, follow the
-[developer catalogue instructions](https://github.com/rer98/JAS-mine-web/blob/main/deploy/simpaths/README.md#testing-all-four-profiles)
-and run all four preparation modes sequentially. Check each report for
-`passed` and investigate any failure before publishing.
-
-```bash
-for preparation in none population tax both; do
-  "$SIMPATHS_TEST_ENV/bin/python" deploy/acceptance/run_training_browser_acceptance.py \
-    --prepare "$preparation" --output "$interactive_results/training-$preparation" || break
-done
 ```
 
 Acceptance with a compatible research dataset remains a separate required
@@ -504,13 +504,15 @@ and packaged Java server together.
 
 Stop promotion on a mismatch. Review all coverage warnings and record any
 accepted limitations. Qualify mixed SingleRun and MultiRun demand separately
-before increasing shared capacity. For a guide-only change, follow the
-[README-only procedure](WEB_IMAGES.md#updating-only-the-model-user-documentation)
-and check the guide in a fresh session against the exact derived image.
+before increasing shared capacity. Check any updated guide in a fresh session
+against the exact candidate image.
 
 ## 6. Additional deployment checks and transfer
 
-Two-session isolation/concurrency and local Compose acceptance are also available:
+### Historical Quick Start checks
+
+The two commands below use the retired Quick Start profile. For UK user-data
+releases, follow the [browser and host checks](#browser-and-host-checks).
 
 ```bash
 "$SIMPATHS_TEST_ENV/bin/python" deploy/acceptance/run_two_session_acceptance.py \
@@ -526,6 +528,8 @@ short-test admission limits are 8 GiB available RAM and 6 GiB root-disk free spa
 These are not production sizing guarantees. Compose testing is HTTP/development
 mode and is not proof of production host firewall, quota or HTTPS isolation.
 
+### Transfer
+
 Transfer validated images using JAS-mine-web's `deploy_prebuilt_vm.py`, which can
 be invoked by its absolute path from SimPaths. Follow JAS-mine-web's maintained
 `deploy/SESSION_SECURITY.md`, staging acceptance instructions and
@@ -537,11 +541,14 @@ the legacy source-build transfer route for prepared Quick Start images.
 
 ```bash
 "$SIMPATHS_TEST_ENV/bin/python" -m unittest discover -s deploy -p 'test_*.py'
-"$SIMPATHS_TEST_ENV/bin/python" -m unittest discover -s deploy/web-quickstart -p 'test_*.py'
+"$SIMPATHS_TEST_ENV/bin/python" -m unittest discover -s deploy/web-user-data -p 'test_*.py'
 "$SIMPATHS_TEST_ENV/bin/python" -m unittest discover -s deploy/acceptance -p 'test_*.py'
 ```
 
-These are fixture/mock tests, not real Docker builds or simulation acceptance.
+The user-data tests run H2 checks using a local `singlerun.jar`. Set
+`SIMPATHS_COMPACTION_TEST_JAR` to its absolute path if it is outside the
+repository root. These checks use temporary databases and public fixtures.
+Docker builds and simulation acceptance are separate steps.
 Generic image-tool tests live in JAS-mine-web's `tests/test_deployment_*.py`.
 
 ## Local user-data memory trials

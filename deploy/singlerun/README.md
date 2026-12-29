@@ -5,17 +5,15 @@ Local SingleRun Visualiser worker setup, limits and checks.
 
 # Preparing SingleRun Visualiser results
 
-The worker runs inside a Linux SingleRun session. Quick Start, configurable
-training and user-data web sessions enable the worker only when
+The UK SingleRun worker runs inside the user-data session when
 `SIMPATHS_VISUALISER_HOME` is set. The desktop and MultiRun entry points
-do not start it. Existing service images do not include this runtime.
+do not start it.
 
 ## Package the worker and dashboard
 
-The optional image build supports UK `user-data` and configurable UK `training`.
-Each candidate uses one explicit profile and a separate tag. Both profiles use
-the same verified bundle. Only the worker goes into the model image. The
-dashboard is installed separately. Ordinary builds omit both.
+Build one tagged UK user-data candidate for both uploads and **Use defaults**.
+Package the worker inside the model image and install the dashboard separately.
+Ordinary builds omit both.
 
 Use clean, reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web. Build the
 matching Java 25 jars as described in [WEB_IMAGES.md](../WEB_IMAGES.md).
@@ -65,12 +63,10 @@ commits and JAR hash. A checksum file shipped with a bundle cannot establish
 its provenance. Keep the bundle immutable after approval.
 
 For a context-only rehearsal use a new path with room for the public inputs
-and worker. Choose `user-data` for the upload workflow or `training` for the
-prebuilt training database. Keep the selected profile for the following steps.
+and worker.
 
 ```bash
-profile=user-data
-python3 -B "deploy/web-$profile/package_image.py" --output "$CONTEXT" --visualiser-bundle "$BUNDLE"
+python3 -B deploy/web-user-data/package_image.py --output "$CONTEXT" --visualiser-bundle "$BUNDLE"
 ```
 
 For a local Docker candidate, use the usual builder with a fresh suffix.
@@ -80,9 +76,9 @@ default on the context and Docker filesystems.
 
 ```bash
 suffix="visualiser-$(date -u +%Y%m%d-%H%M%S)"
-python3 -B deploy/build_local_images.py --profile "$profile" --frontend "$JASMINE_WEB" \
+python3 -B deploy/build_local_images.py --profile user-data --frontend "$JASMINE_WEB" \
   --visualiser-bundle "$BUNDLE" --tag-suffix "$suffix"
-image="simpaths-interactive:uk-$profile-$suffix"
+image="simpaths-interactive:uk-user-data-$suffix"
 docker image inspect --format '{{.Id}} {{index .Config.Labels "org.simpaths.visualiser.bundle"}}' "$image"
 ```
 
@@ -117,12 +113,10 @@ record the review of new views with the release evidence.
    `install -d -m 0755 "$VIEWER"` then `install -m 0644 "$BUNDLE"/viewer/* "$VIEWER/"`.
    Compare the installed files with `diff -qr "$BUNDLE/viewer" "$VIEWER"`.
 3. In the isolated catalogue select the exact candidate for
-   `simpaths-uk-user-data` or `simpaths-uk-training`. In the **private executor**
-   environment set `JASMINE_SINGLE_VISUALISER_DIR` to the installed absolute
-   path and `JASMINE_SINGLE_VISUALISER_MODELS` to the selected model ID.
-   Only list both IDs (comma-separated without spaces) when both have been
-   qualified with the same bundle. Review aggregate and download permissions
-   for each profile before enabling it.
+   `simpaths-uk-user-data`. In the **private executor** environment set
+   `JASMINE_SINGLE_VISUALISER_DIR` to the installed absolute path and
+   `JASMINE_SINGLE_VISUALISER_MODELS` to `simpaths-uk-user-data`.
+   Review aggregate and download permissions before enabling it.
    The installed service reads `/etc/simpaths-online/singlerun.env`.
    Run its normal preflight. It checks ownership, revision and assets.
 4. Check the installed browser workflow with public training data. For

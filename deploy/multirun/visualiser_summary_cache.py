@@ -214,6 +214,7 @@ class SummaryCache:
         self.holds = SummaryHolds(self)
         self._read_budget = None
         self._lock_owner = threading.local()
+        self._snapshot_receipts = {}
 
     def statistics(self):
         """Read cumulative numeric usage; the operator needs no raw-file access."""
@@ -343,29 +344,28 @@ class SummaryCache:
             yield SummaryEntry(self, key, identity, check=check, checkpoint=checkpoint)
 
     @staticmethod
-    def _open(path):
+    def _checked_fd(path):
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                     or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077):
                 raise ValueError('Unsafe private summary file')
+            return fd, info
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @staticmethod
+    def _open(path):
+        fd, _ = SummaryCache._checked_fd(path)
+        try:
             return os.fdopen(fd, 'rb')
         except BaseException:
             os.close(fd)
             raise
 
-    def _receipt(self, directory, *, with_stamp=False):
-        info = directory.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) & 0o077):
-            raise ValueError('Unsafe private summary directory')
-        with self._open(directory / 'receipt.json') as source:
-            encoded = source.read(64 * 1024 + 1)
-            if with_stamp:
-                receipt_info = os.fstat(source.fileno())
-        if len(encoded) > 64 * 1024:
-            raise ValueError('Summary receipt exceeds bound')
+    def _decode_receipt(self, directory, encoded):
         receipt = json.loads(encoded)
         if (receipt.get('format') not in (FORMAT,COMPRESSED) or receipt.get('key') != directory.name
                 or hashlib.sha256(canonical(receipt['identity'])).hexdigest() != directory.name
@@ -376,13 +376,58 @@ class SummaryCache:
                 or not 0 < receipt['stored_bytes'] < receipt['bytes']
                 or not isinstance(receipt.get('stored_sha256'),str) or not KEY.fullmatch(receipt['stored_sha256'])):
             raise ValueError('Invalid compressed summary receipt')
-        with self._open(directory / payload(receipt)) as source:
-            if os.fstat(source.fileno()).st_size != stored(receipt)[0]:
-                raise ValueError('Private summary size changed')
+        return receipt
+
+    def _snapshot_receipt(self, directory, encoded, snapshot):
+        """Reuse only the decoded fields needed for numeric occupancy.
+
+        The directory key, complete receipt content and current entry bound
+        must all match. Never use withdrawal hints or remember file sizes
+        as evidence that a payload still exists.
+        """
+        if len(snapshot) >= MAX_HINTS:
+            return self._decode_receipt(directory, encoded)
+        key = directory.name
+        digest = hashlib.sha256(encoded).digest()
+        previous = self._snapshot_receipts.get(key)
+        if previous and previous[0] == digest and previous[1] == self.entry_bytes:
+            snapshot[key] = previous
+            return previous[2]
+        receipt = self._decode_receipt(directory, encoded)
+        small = _projection(receipt['identity'])
+        if small is not None:
+            fields = {name: receipt[name] for name in ('format', 'bytes', 'sha256')}
+            if receipt['format'] == COMPRESSED:
+                fields.update(stored_bytes=receipt['stored_bytes'], stored_sha256=receipt['stored_sha256'])
+            fields['identity'] = small
+            snapshot[key] = (digest, self.entry_bytes, fields)
+        return receipt
+
+    def _receipt(self, directory, *, with_stamp=False, snapshot=None):
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) & 0o077):
+            raise ValueError('Unsafe private summary directory')
+        with self._open(directory / 'receipt.json') as source:
+            encoded = source.read(64 * 1024 + 1)
+            if with_stamp or snapshot is not None:
+                receipt_info = os.fstat(source.fileno())
+        if len(encoded) > 64 * 1024:
+            raise ValueError('Summary receipt exceeds bound')
+        if snapshot is None:
+            receipt = self._decode_receipt(directory, encoded)
+        else:
+            receipt = self._snapshot_receipt(directory, encoded, snapshot)
+        fd, data = self._checked_fd(directory / payload(receipt))
+        os.close(fd)
+        if data.st_size != stored(receipt)[0]:
+            raise ValueError('Private summary size changed')
         total = stored(receipt)[0] + len(encoded)
         if with_stamp:
             stamp = _stamp(info, receipt_info) if len(encoded) == receipt_info.st_size else None
             return receipt, total, receipt_info.st_mtime_ns, stamp
+        if snapshot is not None:
+            return receipt, total, receipt_info.st_mtime_ns
         return receipt, total, (directory / 'receipt.json').stat().st_mtime_ns
 
     @staticmethod
@@ -396,7 +441,15 @@ class SummaryCache:
         # Share the withdrawal hint bound and original expiry, under .cache.lock.
         return _MaintenanceScan(self, frozenset())
 
-    def _entries(self, *, read_only=False, scan=None):
+    def _storage_entries(self, *, read_only):
+        # Called under .cache.lock. Rebuild from the live directory each
+        # time, dropping old keys. Only this path can see reduced identities.
+        snapshot = {}
+        entries = self._entries(read_only=read_only, snapshot=snapshot)
+        self._snapshot_receipts = snapshot
+        return entries
+
+    def _entries(self, *, read_only=False, scan=None, snapshot=None):
         entries = []
         rejected = []
         for index, path in enumerate(self.root.iterdir()):
@@ -411,9 +464,14 @@ class SummaryCache:
                 self._remove(path)
             elif KEY.fullmatch(path.name):
                 try:
-                    receipt, size, used = (scan.receipt(path) if scan else self._receipt(path))
+                    if snapshot is not None:
+                        receipt, size, used = self._receipt(path, snapshot=snapshot)
+                    else:
+                        receipt, size, used = scan.receipt(path) if scan else self._receipt(path)
                     entries.append((used, path.name, size, receipt))
                 except (OSError, ValueError, KeyError, TypeError):
+                    if snapshot is not None:
+                        snapshot.pop(path.name, None)
                     if read_only:
                         raise ValueError('Private summary observation could not verify an entry') from None
                     if scan is not None: scan.scan_check = None

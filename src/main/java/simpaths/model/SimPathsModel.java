@@ -4153,8 +4153,8 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
                         .resetDependents();
             }
 
-            // Finish the read-only transaction without flushing loaded entities.
-            txn.rollback();
+            // Persist removal of populations with incompatible inheritance lineage.
+            txn.commit();
         } catch (Exception e) {
             if (txn != null && txn.isActive()) {
                 txn.rollback();

@@ -9,6 +9,11 @@
 package simpaths.model;
 
 import jakarta.persistence.*;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import org.junit.jupiter.api.io.TempDir;
+import simpaths.data.startingpop.Processed;
+import simpaths.model.enums.Country;
 import java.lang.reflect.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -155,13 +160,67 @@ class SimPathsProcessedResourcesTest {
                         };
                         if (fail) assertThrows(InvocationTargetException.class, operation);
                         else assertDoesNotThrow(operation);
-                        if (writing && !fail) verify(txn).commit();
+                        if (!fail) {
+                            verify(txn).commit();
+                            verify(txn, never()).rollback();
+                        }
                         else { verify(txn).rollback(); verify(txn, never()).commit(); }
                         verify(em).close();
                         verify(factory, never()).close();
                     }
                 }
                 persistence.verify(() -> Persistence.createEntityManagerFactory(eq("starting-population"), anyMap()), times(1));
+            } finally {
+                closeFactory();
+                SimPathsModel.setPersistDatabasePath(original);
+            }
+        }
+    }
+
+    @Test void removesOnlyIncompatibleLineageAndKeepsTheReplacement(@TempDir Path temp) throws Exception {
+        String original = SimPathsModel.getPersistDatabasePath();
+        String file = temp.resolve("population").toString();
+        String url = "jdbc:h2:file:" + file;
+        Method read = SimPathsModel.class.getDeclaredMethod("getProcessed", Country.class,
+                int.class, int.class, boolean.class);
+        read.setAccessible(true);
+        // An independent connection sees only committed changes after each lookup.
+        try (var observer = DriverManager.getConnection(url, "sa", "")) {
+            var obsolete = new Processed(Country.UK, 2021, 5000, false);
+            var valid = new Processed(Country.UK, 2021, 5000, false);
+            valid.setInheritanceLineage("{}");
+            var emf = Persistence.createEntityManagerFactory("starting-population",
+                    Map.of("hibernate.connection.url", url));
+            try {
+                var em = emf.createEntityManager();
+                try {
+                    em.getTransaction().begin();
+                    em.persist(obsolete);
+                    em.persist(valid);
+                    em.getTransaction().commit();
+                } finally {
+                    if (em.getTransaction().isActive()) em.getTransaction().rollback();
+                    em.close();
+                }
+            } finally {
+                emf.close();
+            }
+            var model = new SimPathsModel(Country.UK, 2021);
+            SimPathsModel.setPersistDatabasePath(file);
+            try (var query = observer.createStatement()) {
+                try (var rows = query.executeQuery("SELECT COUNT(*) FROM PROCESSED")) {
+                    assertTrue(rows.next());
+                    assertEquals(2, rows.getInt(1));
+                }
+                for (int i = 0; i < 2; i++) {
+                    var selected = (Processed) read.invoke(model, Country.UK, 2021, 5000, false);
+                    assertEquals(valid.getId(), selected.getId());
+                    try (var rows = query.executeQuery("SELECT ID FROM PROCESSED")) {
+                        assertTrue(rows.next());
+                        assertEquals(valid.getId(), rows.getLong(1));
+                        assertFalse(rows.next());
+                    }
+                }
             } finally {
                 closeFactory();
                 SimPathsModel.setPersistDatabasePath(original);

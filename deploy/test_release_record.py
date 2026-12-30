@@ -71,6 +71,12 @@ class ReleaseRecordTests(unittest.TestCase):
         put(self.repos['visualiser']/'src/App.js', '// upstream fixture\n')
         put(self.repos['visualiser']/'public/logo.svg', '<svg/>\n')
         for root in self.repos.values():commit(root)
+        model = self.repos['simpaths']
+        put(model/'src/main/java/Model.java', 'class Model {}')
+        commit(model)
+        upstream = tool.git(model, 'rev-parse', 'HEAD').decode().strip()
+        put(model/'deploy/model_sources.tsv', f'release\t{upstream}\n')
+        commit(model)
         self.image = 'sha256:'+'a'*64
         self.package = self.root/'prepared'
         put(self.package/'model.jar', b'fictional-model-jar')
@@ -120,6 +126,8 @@ class ReleaseRecordTests(unittest.TestCase):
         self.assertEqual(tool.verify(self.output/'record.json'), record)
         self.assertEqual(snapshots, {str(p):p.read_bytes() for root in self.repos.values()
                                     for p in root.rglob('*') if p.is_file()})
+        self.assertIn(record['inventory']['model_sources']['upstream'],
+                      (self.output/'SUMMARY.md').read_text())
         self.assertFalse(record['inventory']['deployment_approved'])
         self.assertFalse(record['inventory']['installed_host_validated'])
         self.assertEqual(record['simulations_started'], 0)
@@ -142,6 +150,23 @@ class ReleaseRecordTests(unittest.TestCase):
         self.assertFalse(prepared['input_content_hashes_rechecked'])
         self.assertTrue(prepared['calibration_only'])
         self.assertFalse(prepared['production_permissions_verified'])
+
+    def test_capture_rejects_unreviewed_model_change(self):
+        repo = self.repos['simpaths']
+        put(repo/'src/main/java/Model.java', 'class Model { int change; }')
+        commit(repo)
+        with self.assertRaisesRegex(tool.RecordError, 'Model.java'):
+            self.capture()
+        self.assertFalse(self.output.exists())
+
+    def test_historical_inventory_remains_verifiable(self):
+        record = self.capture()
+        self.assertEqual(record['inventory']['model_sources']['reviewed_differences'], 0)
+        record['format'] = tool.LEGACY_FORMAT
+        del record['inventory']['model_sources']
+        record['inventory_sha256'] = tool.digest(record['inventory'])
+        save(self.output/'record.json', record)
+        self.assertEqual(tool.verify(self.output/'record.json'), record)
 
     def test_changed_jar_breaks_verification(self):
         self.capture();put(self.package/'model.jar', b'changed-model')
@@ -305,6 +330,8 @@ class ReleaseRecordTests(unittest.TestCase):
         save(self.report, {'passed':False, 'cleanup':True})
         record = self.capture()
         self.assertFalse(record['inventory']['historical_reports'][0]['passed'])
+        self.assertIn(record['inventory']['model_sources']['upstream'],
+                      (self.output/'SUMMARY.md').read_text())
         self.assertFalse(record['inventory']['deployment_approved'])
         self.assertTrue(any('lacks a successful' in text for text in record['inventory']['outstanding_checks']))
 

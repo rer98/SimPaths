@@ -255,6 +255,8 @@ before evaluating the effects of experimental patches.
    MultiRun separately, including training inputs, user uploads, the
    [prepared defaults](web-user-data/DEFAULTS.md) and the Visualiser's input
    columns and labels. Record changes to database or receipt formats.
+   Before building, complete the mandatory [source comparison](#check-the-ported-model-against-the-release).
+   Get explicit approval for each change to simulation behaviour.
 4. **Build clean artifacts.** Follow the [build guide](MAINTAINER_GUIDE.md).
    Pin model, core, web and Visualiser revisions, toolchains and dependencies.
    Regenerate the JAR, prepared examples, donor lookup and affected images using
@@ -278,6 +280,45 @@ before evaluating the effects of experimental patches.
    [MultiRun operator guide](multirun/VM.md) as applicable. Verify a new session
    or preparation uses the intended version. Record the actual commands, fixes,
    test results and any rollback. Update this checklist with lessons learned.
+
+### Check the ported model against the release
+
+Use this check after resolving conflicts and again on the final combined
+commit. The earlier release inventory supports planning. This check also
+covers clean merges and later edits inside files that already differ.
+See the [UK conflict review and MultiRun handover](UK_2026_12_24_SOURCE_REVIEW.md).
+
+Set `RELEASE` to the full upstream commit selected in step 1. From the
+candidate checkout, inspect every difference, including deletions and
+new files. Inventory mode reads committed files only and cannot pass a release.
+
+```bash
+git diff --no-ext-diff --no-textconv --no-renames "$RELEASE" HEAD -- pom.xml src/main
+python3 -I -B deploy/check_model_sources.py --release "$RELEASE" --inventory
+```
+
+For each difference record the exact path, upstream Git blob ID, candidate
+blob ID and reason in [model_sources.tsv](model_sources.tsv), separated by
+tabs. A dash represents an absent file. Update the release line, remove
+obsolete entries and have a maintainer review the changes. Never accept a
+whole file just because an earlier version needed an adaptation. Look for
+transactions that now write, stale defaults, new annotations, changes in
+donor ordering and exports that should follow each repetition.
+
+Commit the review and run the following command from a clean source checkout
+with both revisions available locally.
+
+```bash
+python3 -I -B deploy/check_model_sources.py --release "$RELEASE"
+```
+
+Stop on unreviewed changes, stale entries or an incomplete checkout.
+The tool never edits the review. New `release_record.py capture` records
+require this comparison and include the pinned upstream and candidate
+commits. Verification repeats it for version 2 records. Version 1 records
+remain useful for historical verification only. The check covers the POM,
+Java and resources under `src/main`. Check model inputs, the web core,
+packaging, compiled artifact provenance and runtime behaviour separately.
 
 ## Record to complete during each upgrade
 

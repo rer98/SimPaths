@@ -17,7 +17,16 @@ import stat
 import subprocess
 import sys
 
-FORMAT = 'simpaths.deployment-release-record.v1'
+if __package__:
+    from . import check_model_sources
+else:
+    # Allow direct use with python -I. Load the tool beside this script,
+    # never code from a candidate repository supplied with --simpaths.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import check_model_sources
+
+LEGACY_FORMAT = 'simpaths.deployment-release-record.v1'
+FORMAT = 'simpaths.deployment-release-record.v2'
 MIB = 1024**2
 MAX_JSON, MAX_FILE, MAX_HASH_BYTES, MAX_FILES = 2*MIB, 128*MIB, 256*MIB, 2000
 REPOSITORIES = ('simpaths', 'core', 'frontend', 'visualiser')
@@ -504,6 +513,12 @@ def render(record):
              '| --- | --- | --- | --- |']
     for name, repo in value['repositories'].items():
         lines.append(f"| {name} | {repo['commit']} | {'Yes' if repo['dirty'] else 'No'} | {'Present' if repo['licence_notice_files'] else 'Not found'} |")
+    review = value.get('model_sources')
+    if review:
+        lines += ['', '## SimPaths source comparison', '',
+                  f"Compared the model checkout with upstream `{review['upstream']}`. "
+                  f"The {review['reviewed_differences']} file differences match the committed review. "
+                  "Check the JAR build provenance and simulation results separately."]
     lines += ['', '## Selected artifacts', '',
               '- Model JAR SHA-256: '+value['selected_model']['sha256']+'.',
               '- Referenced immutable images: '+', '.join(value['image_references'])+'.',
@@ -518,6 +533,17 @@ def render(record):
     return '\n'.join(lines)
 
 
+def reviewed_inventory(selection):
+    value = collect(selection)
+    try:
+        value['model_sources'] = check_model_sources.check(
+            Path(selection['repositories']['simpaths']),
+            candidate=value['repositories']['simpaths']['commit'])
+    except ValueError as error:
+        raise RecordError(f'Model source review failed: {error}') from error
+    return value
+
+
 def capture(selection, output):
     selection = normalise_selection(selection); output = ordinary(output)
     sources = [*selection['repositories'].values(), str(Path(selection['jar']).parent),
@@ -526,7 +552,7 @@ def capture(selection, output):
     if selection['catalogue']:sources.append(str(Path(selection['catalogue']).parent.parent))
     if output.exists() or any(output == Path(p) or Path(p) in output.parents for p in sources):
         raise RecordError('Choose a new output directory outside repositories and selected artifacts')
-    value = collect(selection)
+    value = reviewed_inventory(selection)
     record = {'format':FORMAT, 'created_at':datetime.now(timezone.utc).isoformat(),
               'selection':selection, 'selection_sha256':digest(selection), 'inventory':value,
               'inventory_sha256':digest(value), 'simulations_started':0,
@@ -546,12 +572,13 @@ def capture(selection, output):
 
 def verify(path):
     value, _ = Reader().json(ordinary(path))
-    if (type(value) is not dict or value.get('format') != FORMAT
+    if (type(value) is not dict or value.get('format') not in (LEGACY_FORMAT, FORMAT)
             or not {'selection', 'inventory'} <= set(value)
             or value.get('selection_sha256') != digest(value['selection'])
             or value.get('inventory_sha256') != digest(value['inventory'])):
         raise RecordError('Release record identity or checksum changed')
-    if collect(value['selection']) != value['inventory']:
+    inventory = reviewed_inventory if value['format'] == FORMAT else collect
+    if inventory(value['selection']) != value['inventory']:
         raise RecordError('Selected commits, artifacts or metadata no longer match this record')
     return value
 
@@ -573,7 +600,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'verify':
-            verify(args.record);print('Verified recorded local identities and artifacts; host checks remain pending.')
+            result = verify(args.record)
+            if result['format'] == LEGACY_FORMAT:
+                print('Historical record predates the model source check. Capture a new record before upgrading.')
+            print('Verified recorded local identities and artifacts. Host checks remain pending.')
         else:
             selection = {'repositories':{n:str(getattr(args,n)) for n in REPOSITORIES},
                 'jar':str(args.jar), 'image':args.image, 'prepared':[str(p) for p in args.prepared],

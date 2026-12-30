@@ -1,0 +1,34 @@
+# (C) Copyright 2026, by Ross Richardson
+# UK release and observed web adaptations. Each row records path, upstream blob, candidate blob and rationale.
+# @author ross richardson
+release	e4bf0127bfa0cddb7bd73c3c63e2ee17fa945455
+pom.xml	47bb41aaa35136fe9d911c5684156ec1ae2c415f	9382fa6aa5e1e873cabd30314c4ee948d68bef59	Web core, pinned Jackson and Jetty dependencies, Log4j patch and Mockito test agent.
+src/main/java/simpaths/data/Parameters.java	382ed79f99bed1d2b700f86803b4d9f9ed5d4a2e	c359ac1364ab9e5259c8e8dff4482580d6b489ac	Allow validation of an explicitly selected schedule workbook through the UKMOD reader.
+src/main/java/simpaths/data/startingpop/DataParser.java	741707ddc809af54707becb4280fc2cd336a3c92	58e29805b02442f75845539201adf3506e24091b	Replace one unprocessed UK survey in a verified private database using the same parser.
+src/main/java/simpaths/experiment/SimPathsDefaultPackage.java	-	4877dbedda0525ab93d078a22e4e057d9d38d7fc	Prepare the bundled public example for Use defaults.
+src/main/java/simpaths/experiment/SimPathsDonorInflation.java	-	b2e3339c2e69702ef2b5ba739babde33f329bd77	Check donor inflation observations before permitting reuse.
+src/main/java/simpaths/experiment/SimPathsInputCompaction.java	-	ba4b86bdc5b87f38c048fb7ae3219ca479bfa061	Compact private input databases for packaging.
+src/main/java/simpaths/experiment/SimPathsObserver.java	48feff6469b019da80dda71434025dd45dabfbab	723fd358ad81108790a46ee4c943156d80b7d684	Register charts on the web without a Swing desktop window.
+src/main/java/simpaths/experiment/SimPathsPerformanceRun.java	-	c1479594845eb6754f3e8b17ef19f760753e04b0	Optional monitoring wrapper for performance trials.
+src/main/java/simpaths/experiment/SimPathsPreparationStorage.java	-	d043d310f5e08875578889592c1aa17334f9b217	Check available disk space and report preparation worker failures.
+src/main/java/simpaths/experiment/SimPathsPreparedDefaults.java	-	74d4019323f7c7ee881a2db9bbf8225d742a6105	Verify the packaged example and lookup before staging copies.
+src/main/java/simpaths/experiment/SimPathsPreparedDonors.java	-	659eeb28476307a1e9126a6849e9ba56fa8372e5	Compare donor inputs, survey and inflation before choosing what to reuse.
+src/main/java/simpaths/experiment/SimPathsPreparedPopulation.java	-	272f45c361d8855822c414ca20e26a4417978218	Verify the survey and unprocessed database for reuse.
+src/main/java/simpaths/experiment/SimPathsQuickStart.java	-	b6dfadb2cfa8c5b7a1eb6251a0718aa47cff05c0	Legacy prepared training sample checks, outside the supported user-data route.
+src/main/java/simpaths/experiment/SimPathsQuotaCheck.java	-	8cf968c142be51e7d7f74048d7d35ca678422a93	Check the packaged storage limit against the configured allowance.
+src/main/java/simpaths/experiment/SimPathsSampleCheck.java	-	b80107dc850ac6d4ef3501ce6dec7ed2e67e06e8	Verify prepared population sample compatibility.
+src/main/java/simpaths/experiment/SimPathsSetupService.java	-	85e80b2b599a19e4bc5b500773104b439394ea1f	Share converter registration and retain historical training setup.
+src/main/java/simpaths/experiment/SimPathsStart.java	3261f973596731098f5970af5d2dfa75cd0ae1fc	c21702fed3d95ee5e9ecbda8c7e81372a619568d	Attach web bootstrap, input policy, constraints and observer for the selected profile.
+src/main/java/simpaths/experiment/SimPathsStartupConfig.java	-	772f1f6893742ca2ffdb11173831cc786aba059e	Define web startup settings and validate submitted parameters.
+src/main/java/simpaths/experiment/SimPathsTrainingStartup.java	-	f4191a1f215f18bd0325934bbe5728271ccda491	Legacy configurable training profile, outside the supported user-data route.
+src/main/java/simpaths/experiment/SimPathsUserDataPreparation.java	-	5ce4e37991edf5b2693facac79341fb32edde490	Prepare candidate inputs in isolation and preserve active inputs on failure.
+src/main/java/simpaths/experiment/SimPathsUserDataStartup.java	-	8469f2d89781f21404d8de7888fecce058d44a73	Handle UK defaults, uploads, schedule review and input protections.
+src/main/java/simpaths/experiment/SimPathsVisualiser.java	-	ca89b3a4520607dfa12aa762f315b3839bec4b4c	Publish completed SingleRun charts through the web integration.
+src/main/java/simpaths/experiment/SimPathsVisualiserInputs.java	-	6d070ffc087fe209537bfb52ea6aa8297baa8269	Check and protect the completed run files and read effective settings.
+src/main/java/simpaths/experiment/SimPathsWebBootstrap.java	-	3dd5453e4853bee1840fbc9099d2c21bfa86e240	Configure the web launcher before starting the model.
+src/main/java/simpaths/experiment/SimPathsWebInputBudget.java	-	0ef8a08e94a220e331cc4dac57da3968eede678a	Bound the size of UK input uploads.
+src/main/java/simpaths/model/SimPathsModel.java	187e7e2bc2c5fb0692ff86f77f41f538c071b58c	2401b95ed562388a03b20844087b83722d09530f	Web preparation and persistence lifecycle, donor lookup, run-specific exports and diagnostics. See conflict review.
+src/main/java/simpaths/model/taxes/DonorLookup.java	-	0e850521837f48e4063e402cadc98ff1a2f0dcf9	Prepared donor lookup and independent reconstruction. Keep under review for parity with upstream.
+src/main/java/simpaths/model/taxes/KeyFunction4.java	ad3a3c121bef4afb97096128c7814c5640d71edd	f48b81199fb2552e5cc54269e5939b532146831a	Expose the unchanged 2017 income reference year for inflation checks.
+src/main/java/simpaths/model/taxes/database/DonorInputValidation.java	-	b67c1b23784fce9805a5eb540a7ce3d017fa0d80	Validate UKMOD headers and encode CSV fields and database identifiers.
+src/main/java/simpaths/model/taxes/database/TaxDonorDataParser.java	9e3520ea1fca6662ae6655cc27e7dbd414e3ba37	13aac255264a8a83068aa93a91e3c946f70e9fc9	Validate UKMOD uploads, preserve the UK head ID, quote fields and close database resources.

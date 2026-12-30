@@ -406,6 +406,53 @@ def create_registry(args,q,state,send_mail,*,capacity=Resources(2000,5120,12288)
     return access,datasets,preparations,keys
 
 
+_CHART_TRIAL_DIRECTORY = '/run/simpaths-monitoring-r25-s063-rnmg'
+
+
+def _pending_chart_trial():
+    """Read a short-lived, root-issued experiment permit before taking the pool lock."""
+    import stat
+    from uuid import UUID
+    from jasmine_web.batch.handover_cpu import PendingChartTrial
+
+    try:
+        directory = os.open(_CHART_TRIAL_DIRECTORY, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+        try:
+            parent = os.fstat(directory)
+            if parent.st_uid != 0 or parent.st_mode & 0o022:
+                return None
+            fd = os.open('pending-chart-cpu', os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK,
+                         dir_fd=directory)
+        finally:
+            os.close(directory)
+        with os.fdopen(fd, 'rb') as source:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o440 or not 0 < info.st_size <= 80):
+                return None
+            data = source.read(81)
+        raw_id, stamp = data.decode('ascii').split()
+        experiment = UUID(raw_id)
+        issued = int(stamp)
+        if (data != f'{experiment} {issued}\n'.encode() or experiment.version != 4
+                or not 0 < issued <= time.monotonic_ns()):
+            return None
+        trial = PendingChartTrial(experiment, issued + 7200 * 10**9)
+        return trial if trial.active() else None
+    except (OSError, ValueError):
+        # Ordinary scheduling remains available without the observer.
+        return None
+
+
+def _chart_loans(q, prefix, args, *, funded, private_service, local_codes):
+    from jasmine_web.batch.handover_cpu import ChartCPULoans
+    trial = (funded is True and private_service is True and local_codes is False
+             and all(getattr(args, name, False) is True for name in
+                     ('adaptive_cpu', 'lend_idle_interactive_cpu', 'visualiser_automatic',
+                      'visualiser_hard_limits', 'visualiser_handover')))
+    return ChartCPULoans(q, prefix, lend=funded, pending_trial=_pending_chart_trial if trial else None)
+
+
 @maintenance_guard
 def create_application(args,q,state,access,datasets,preparations,keys,image,origin,*,
                        local_codes=False,terminate_on_dispatch_failure=False,private_service=False):
@@ -810,12 +857,12 @@ def create_application(args,q,state,access,datasets,preparations,keys,image,orig
             service.visualiser.chart_workspaces=transfers
             quotas.chart_workspaces=transfers
         if scoped and service.visualiser.handover_enabled:
-            from jasmine_web.batch.handover_cpu import ChartCPULoans
             funded = getattr(service.visualiser,'chart_workspaces',None) is not None
             prefix = service.visualiser.handover_prefix
             # A change of workspace policy may leave a parked donation to recover.
             if funded or any(row.get('chart_cpu_floor') for row in q.processing_handovers(prefix)):
-                service.visualiser.chart_cpu_loans = ChartCPULoans(q,prefix,lend=funded)
+                service.visualiser.chart_cpu_loans = _chart_loans(
+                    q, prefix, args, funded=funded, private_service=private_service, local_codes=local_codes)
         if getattr(service,'administration',None) is not None:
             from .visualiser_editions import calculator_usage, installed_reference
             service.administration.visualiser_reference_reader = lambda name, expected: installed_reference(

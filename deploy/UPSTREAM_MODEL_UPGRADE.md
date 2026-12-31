@@ -295,6 +295,8 @@ before evaluating the effects of experimental patches.
    Exercise an isolated gateway with the production resource limits. For
    MultiRun, [register and qualify a separate release](multirun/RELEASES.md)
    and verify that existing jobs, datasets and retries retain their versions.
+   For UK 2026.12.24, complete the [MultiRun output and download checks](UK_2026_12_24_SOURCE_REVIEW.md#uk-multirun-output-and-download-checks)
+   with the team responsible for the service.
 7. **Promote and record.** Review compatibility, backups and rollback before
    activation. Use the [SingleRun instructions](singlerun/README.md) and the
    [MultiRun operator guide](multirun/VM.md) as applicable. Verify a new session
@@ -471,7 +473,8 @@ receipt change outside this comparison.
 Check all repetitions after each upgrade. With native `-P root`, repetitions
 can use the first run's database while writing to separate seed-specific
 output folders. Derive the ledger directory from the current experiment's
-`getOutputFolder()`, as for annual exports and saved settings.
+`getOutputFolder()`, as for annual exports. Keep the settings for all
+repetitions together in the first run's `input/options.txt`.
 
 On 26 December the first local test produced 17, 9 and 9 CSVs for seeds
 606, 607 and 608. The eight wealth and inheritance CSVs were all written

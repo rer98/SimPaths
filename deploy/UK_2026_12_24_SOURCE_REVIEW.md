@@ -80,11 +80,50 @@ same income reference year, 2017, for the inflation reuse check.
 3. Exercise valid, absent, obsolete and mixed populations on private copies.
    Check write failures, storage limits and first-seed latency. Confirm that
    later seeds reuse the replacement and that shared inputs remain unchanged.
-4. Compare all 17 CSVs by seed, including the eight annual ledgers. Check
-   household links and benefit flags separately. Rehearse queue recovery,
+4. Complete the [UK output and download checks](#uk-multirun-output-and-download-checks).
+   Check household links and benefit flags separately. Rehearse queue recovery,
    retained releases, permissions and rollback with the service changes.
    Keep current jobs, retries and prepared data pinned to their original
    releases. Agree a deployment window and one operator before switching.
+
+### UK MultiRun output and download checks
+
+**Agreed 31 December 2026. Pending coordination with the MultiRun team.**
+Implement these changes in the online adapter during the UK 2026.12.24
+upgrade, before enabling that release. The older live model has nine
+standard CSVs. Leave its service and the SimPaths simulation code alone.
+
+In a local replay of the UK 2021–22 example (target 2,000, seeds 606–608),
+each seed produced 17 scientific CSVs. The detailed ZIP included nine per
+seed. The queue accepted an inventory with the eight new CSVs omitted at
+first validation. A later check against a complete saved receipt detected
+the omission. The [native comparison](multirun/compare_native.py) and
+[queue checks](multirun/queue_adapter.py) serve different purposes.
+
+- [ ] Check the output expected for this release and collector settings
+  before marking a repetition successful. With the standard profile require
+  all nine annual CSVs, `alignment_wealth_flows.csv` and all seven
+  inheritance CSVs listed in `YEAR_EXPORTS`. Select files by their exact
+  names. Respect deliberately disabled optional exports.
+- [ ] Match the year and benefit unit ID pairs in `inheritance_balances.csv`
+  to that repetition's `BenefitUnit.csv`. Check `matching_seed` in
+  `inheritance_method.txt`. Allow header-only event files when no events
+  occurred. Test missing, duplicate and wrong-seed data, including a ledger
+  swapped between otherwise complete runs.
+- [ ] Include the approved scientific CSVs, `csv/inheritance_method.txt`
+  and the web core's `GUIparameters.csv` per repetition in authorised
+  detailed downloads. Verify the GUI history includes the ten starting
+  macroeconomic values. Keep one combined `input/options.txt` in the first
+  repetition's folder per configuration and verify all seeds in order.
+- [ ] Cover every downloadable file in the completion receipt, including
+  the GUI history outside `csv/`. Recheck integrity on download and restore.
+  Exercise single and comparison ZIPs with and without inputs. Confirm
+  restricted datasets still cannot yield unauthorised detailed files.
+- [ ] Record the selected revisions, test evidence and rollout decision.
+  Existing web results are test runs. Maintaining full download compatibility
+  for them is optional. They can be regenerated for testing. Do not delete
+  them as part of this work or reinterpret an old receipt as a new one.
+  Keep active jobs, retries and rollback safe during the transition.
 
 ## Local regression evidence
 

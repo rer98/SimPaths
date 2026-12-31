@@ -6,6 +6,11 @@ MultiRun model release registration, compatible upgrades and immutable resource 
 
 # Retained MultiRun model releases
 
+For the UK 2026.12.24 upgrade, first coordinate with the MultiRun maintainer
+and complete the [output and download checks](../UK_2026_12_24_SOURCE_REVIEW.md#uk-multirun-output-and-download-checks)
+before selecting the new default. The nine-file download list predates this
+release.
+
 Before promoting a UK model, Visualiser or integration update, run the
 [offline Visualiser coverage and browser checks](../acceptance/VISUALISER_COVERAGE.md)
 on public fixtures for each affected service. Resolve missing views and

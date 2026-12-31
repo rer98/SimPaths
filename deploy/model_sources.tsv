@@ -27,7 +27,7 @@ src/main/java/simpaths/experiment/SimPathsVisualiser.java	-	ca89b3a4520607dfa12a
 src/main/java/simpaths/experiment/SimPathsVisualiserInputs.java	-	6d070ffc087fe209537bfb52ea6aa8297baa8269	Check and protect the completed run files and read effective settings.
 src/main/java/simpaths/experiment/SimPathsWebBootstrap.java	-	3dd5453e4853bee1840fbc9099d2c21bfa86e240	Configure the web launcher before starting the model.
 src/main/java/simpaths/experiment/SimPathsWebInputBudget.java	-	0ef8a08e94a220e331cc4dac57da3968eede678a	Bound the size of UK input uploads.
-src/main/java/simpaths/model/SimPathsModel.java	187e7e2bc2c5fb0692ff86f77f41f538c071b58c	908e506c2303b656bd662e2bc0ac43f992d3a2b4	Web preparation and persistence lifecycle, donor lookup, run-specific exports and optional SBAM diagnostics enabled by default. See conflict review.
+src/main/java/simpaths/model/SimPathsModel.java	187e7e2bc2c5fb0692ff86f77f41f538c071b58c	edbba5839304d181a611dce7263ba9997d1617f2	Web preparation and persistence lifecycle, donor lookup, run-specific ledgers with upstream shared options and optional SBAM diagnostics enabled by default. See conflict review.
 src/main/java/simpaths/model/taxes/DonorLookup.java	-	0e850521837f48e4063e402cadc98ff1a2f0dcf9	Prepared donor lookup and independent reconstruction. Keep under review for parity with upstream.
 src/main/java/simpaths/model/taxes/KeyFunction4.java	ad3a3c121bef4afb97096128c7814c5640d71edd	f48b81199fb2552e5cc54269e5939b532146831a	Expose the unchanged 2017 income reference year for inflation checks.
 src/main/java/simpaths/model/taxes/database/DonorInputValidation.java	-	b67c1b23784fce9805a5eb540a7ce3d017fa0d80	Validate UKMOD headers and encode CSV fields and database identifiers.

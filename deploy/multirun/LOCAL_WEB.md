@@ -395,10 +395,11 @@ configuration identifies the right copy. Bundled filenames end in `-with-inputs.
 reference from output-only ZIPs. The first configuration in a comparison filename
 remains the baseline.
 
-There is one native **`options.txt` per repetition**, written during model setup.
-Cleanup already preserves it when removing repeated native input snapshots.
-Downloads now include it under each run's `input` directory even when the checkbox
-is unticked. The manifest additionally records the full frozen normalised and
+When repetitions share their input database, the model appends their settings
+in seed order to **`run_1/input/options.txt`** for each configuration. The file
+survives input cleanup. Downloads include it once, even with optional inputs
+unticked. Earlier results with a file per repetition retain their original
+layout. The manifest additionally records the full frozen normalised and
 native configuration, seeds, model/prepared-input fingerprints and job/attempt
 references: some supported parameters are absent from native `options.txt`.
 These settings files follow output retention and are removed with an explicit
@@ -446,8 +447,8 @@ panel and select the required configurations. The baseline is excluded from the
 alternative choices. The ZIP contains `Baseline/run_X` and `Scenario_1/run_X`,
 `Scenario_2/run_X`, etc. Its `jasmine-results-v2` manifest records the experiment
 name, explicit baseline/alternative configuration IDs, full names, each output
-folder, frozen settings, seeds and checksums. Every repetition retains its
-`input/options.txt`. A baseline with more than one alternative uses a bounded
+folder, frozen settings, seeds and checksums. Each configuration retains its
+native settings file or files. A baseline with more than one alternative uses a bounded
 filename such as `comparison-Configuration-1-vs-2-scenarios-<reference>.zip`;
 the manifest keeps the complete names.
 
@@ -520,7 +521,7 @@ Large files use ordinary DEFLATE compression at level 1. Verification is combine
 with writing the compressed archive after model-specific catalogue validation.
 CSV/text may shrink substantially; compressed or poorly compressible inputs may
 not. There is no scientific change to extracted files. The existing outer folder,
-Baseline/Scenario roles, input folders and per-run `options.txt` remain unchanged.
+Baseline/Scenario roles, input folders and original settings files remain unchanged.
 The same owner, approval and user-only source restrictions apply to the cached
 copy. Dataset/output deletion blocks new transfers; active transfers retain their
 file guards until they finish. Cache expiry needs no separate scientific-data
@@ -631,7 +632,7 @@ their own space. Working reservations/monitoring do not enforce hard disk quotas
 
 The large native input snapshot is made only on the first repetition. Successful
 cleanup removes it and the private working input copy after confirmed container
-removal, keeping CSVs, logs and **each repetition's `options.txt`**.
+removal, keeping CSVs, logs and the original `options.txt` file or files.
 
 ### Configure configuration runtime allowances
 

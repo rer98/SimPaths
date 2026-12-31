@@ -22,7 +22,7 @@ FRONT=frontend_path()
 sys.path[:0]=[str(FRONT),str(FRONT/'tests'),str(FRONT/'tests/batch')]
 SOURCES={
  'SimPaths':('deploy/multirun/backup_live.py','deploy/multirun/backup_output_receipts.py',
-  'deploy/multirun/queue_adapter.py','deploy/multirun/csv_validation.py',
+  'deploy/multirun/queue_adapter.py','deploy/multirun/run_options.py','deploy/multirun/csv_validation.py',
   'deploy/multirun/backup.py','deploy/multirun/backup_stream.py','deploy/multirun/backup_transport.py',
   'deploy/multirun/test_backup_output_receipts.py','deploy/multirun/test_queue_adapter.py',
   'deploy/multirun/test_backup_live.py','deploy/multirun/test_backup.py',

@@ -157,6 +157,14 @@ class RetainedStorageTests(unittest.TestCase):
         with self.assertRaises(ArtifactError):self.source()
         result = audit.audit_source(self.source(repetitions=2))
         self.assertEqual([r['seed'] for r in result['runs']], ['606', '607'])
+        # A shared database leaves only the first input/options.txt.
+        (second/'input/options.txt').unlink()
+        shared = self.run/'input/options.txt'
+        shared.write_text(''.join('-'*51 + f'\nrandomSeedIfFixed: {seed}\n' for seed in (606,607)))
+        self.publish()
+        result = audit.audit_source(self.source(repetitions=2))
+        self.assertEqual([r['seed'] for r in result['runs']], ['606', '607'])
+        self.assertEqual(sum(r['bytes'] for r in result['runs']), result['bytes'])
         self.record['verified_repetitions'][1]['seed'] = '608';self.publish()
         with self.assertRaises(ArtifactError):self.source(repetitions=2)
 

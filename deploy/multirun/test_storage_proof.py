@@ -35,6 +35,19 @@ class StorageProofTests(unittest.TestCase):
             self.assertEqual(len(data['run_sets']),1)
             self.assertEqual(data['seed_plan']['seeds'],[str(606+i) for i in range(count)])
 
+    def test_summary_counts_the_shared_settings_only_once(self):
+        for index, seed in enumerate(('-1', '0')):
+            run = self.path / f'work/output/id_{seed}_{index}'
+            (run / 'csv').mkdir(parents=True)
+            (run / 'csv/Person.csv').write_text('fictional')
+            if index == 0:
+                (run / 'input').mkdir()
+                (run / 'input/options.txt').write_text(''.join(
+                    '-' * 51 + f'\nrandomSeedIfFixed: {value}\n' for value in ('-1', '0')))
+        runs = run_summary(self.path)
+        self.assertEqual([r['seed'] for r in runs], ['-1', '0'])
+        self.assertEqual([bool(r['options']) for r in runs], [True, False])
+
     def test_size_summary_uses_seed_metadata_without_copying_csv_contents(self):
         for directory,seed in (('later-timestamp',606),('earlier-timestamp',607)):
             run=self.path/'work/output'/directory

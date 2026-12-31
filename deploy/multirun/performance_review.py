@@ -17,7 +17,7 @@ def application_fingerprint():
     """Fingerprint deployed adapter/runner code without paths or Git metadata."""
     digest=hashlib.sha256()
     try:
-        for name in ('runtime.py','container_adapter.py','submission_adapter.py','queue_adapter.py',
+        for name in ('runtime.py','container_adapter.py','submission_adapter.py','queue_adapter.py','run_options.py',
                      'configuration.py','schema.py','resource_policy.py','visualiser_backend.py',
                      'java_review.py','performance_review.py','monitoring_exports.py','storage_budget.py','container_run.sh'):
             digest.update(name.encode());digest.update(Path(__file__).with_name(name).read_bytes())

@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 from deploy._workflow import frontend_path
 from deploy.multirun.artifacts import (
     ArtifactError, digest, fingerprint, relative_name, write_attribution, write_json)
+from deploy.multirun.run_options import run_options
 from deploy.multirun.prepared_dataset import check_manifest, verify_snapshot
 from deploy.multirun.queue_adapter import OUTPUT_CSV_FILES, workspace_required_bytes
 from deploy.multirun.research_calibration import checked_settings, configuration, proof_timeout, read_calibration
@@ -188,24 +189,20 @@ def audit_source(source, progress=lambda message:None):
         run['files'].append(name)
     seeds = [r['seed'] for r in source['record']['verified_repetitions']]
     if len(runs) != len(seeds):raise ArtifactError('Retained folder count differs from completed repetitions')
+    for name, data in files.items():
+        if name.endswith('/input/options.txt') and data['bytes'] > MIB:
+            raise ArtifactError('Expected retained, bounded native options')
     run_values = []
-    for folder, details in sorted(runs.items()):
+    for repetition in run_options(source['output'], seeds):
+        folder = repetition.folder.name
+        details = runs[folder]
         if set(details['annual_files']) != set(OUTPUT_CSV_FILES):
             raise ArtifactError('Retained repetition is missing a required annual output file')
-        options_name = folder+'/input/options.txt'
-        if options_name not in files or files[options_name]['bytes'] > MIB:
-            raise ArtifactError('Expected retained, bounded native options')
-        options = (source['output']/options_name).read_text()
-        matches = [line.split(':', 1)[1].strip() for line in options.splitlines()
-                   if line.startswith('randomSeedIfFixed:')]
-        if len(matches) != 1 or matches[0] not in seeds:
-            raise ArtifactError('Retained options do not identify an original seed')
-        seed = matches[0]
-        seeds.remove(seed)
+        seed = repetition.seed
         run_values.append(dict(folder=folder, seed=seed,
             bytes=sum(files[n]['bytes'] for n in details['files']),
             allocated_bytes=sum(files[n]['allocated_bytes'] for n in details['files'])))
-    if seeds or file_states(source['output']) != original_states:
+    if file_states(source['output']) != original_states:
         raise ArtifactError('Retained original seeds or inventory changed')
     unchanged_evidence(source)
     return dict(variant=source['record'].get('variant', 'baseline'), folder=str(source['folder']),

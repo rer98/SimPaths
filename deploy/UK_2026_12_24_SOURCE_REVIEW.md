@@ -51,9 +51,12 @@ same income reference year, 2017, for the inflation reuse check.
 
 ## Differences to carry forward
 
-- Check the paths for run options and the eight wealth and inheritance
-  exports. The integration uses the current experiment folder so later
-  seeds do not overwrite the first seed's files. Check each seed separately.
+- Retain the upstream append to the first run’s `input/options.txt` for
+  repetitions sharing the input database. Check seed order against the
+  native folder suffixes. Each run must keep its own eight wealth and
+  inheritance CSVs and `inheritance_method.txt` with its annual CSVs.
+  The web core preserves the experiment folder. For the 24 December
+  release with core 5.2.0 use the actual CSV destination, as OutputReadme does.
 - The web donor loader builds matching groups independently. Previous tests
   on the bundled UK data compared 22,260 donors and 6,000 serial imputations.
   Repeat those tests when matching rules change. The desktop method can

@@ -356,7 +356,12 @@ Research-scale execution and uploaded datasets need separate validation.
 
 Completion requires normal process exit, exactly the expected seeds, matching
 exported model settings and complete annual Person/BenefitUnit CSVs. The adapter
-hashes all CSV files and returns per-seed receipts. Native `options.txt` does not
+hashes all CSV files and returns per-seed receipts. For a shared input
+database, the first run’s settings file holds every repetition’s record.
+The adapter pairs each record with the seed and ordinal in its folder name.
+Each receipt includes the combined file’s fingerprint, and the download
+includes the original file once. Older per-run settings remain readable.
+Native `options.txt` does not
 export `ignoreTargetsAtPopulationLoad`, `lifetimeIncomeGenerate`,
 `lifetimeIncomeImpute` or `sIndexTimeWindow`; their runtime values are not independently
 confirmed by these receipts. Their launcher assignment is covered by the existing

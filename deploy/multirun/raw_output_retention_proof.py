@@ -36,7 +36,7 @@ SOURCES={
  'SimPaths':(
   'deploy/multirun/visualiser_backend.py','deploy/multirun/visualiser_summary_cache.py',
   'deploy/multirun/visualiser_summary_holds.py','deploy/multirun/backup_live.py',
-  'deploy/multirun/backup.py','deploy/multirun/queue_adapter.py',
+  'deploy/multirun/backup.py','deploy/multirun/queue_adapter.py','deploy/multirun/run_options.py',
   'deploy/multirun/test_visualiser_raw_retirement.py','deploy/multirun/test_visualiser_summary_cache.py',
   'deploy/multirun/test_visualiser_backend.py','deploy/multirun/test_backup_visualiser.py',
   'deploy/multirun/test_backup_live.py','deploy/multirun/raw_output_retention_proof.py')}

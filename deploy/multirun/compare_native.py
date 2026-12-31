@@ -23,6 +23,7 @@ from .local_process import java_command, require_local_runtime, run_java
 from deploy.uk_training import TRAINING_YEAR
 from .prepare_training import RECEIPT_VERSION, UK_RECEIPT_VERSION
 from .queue_adapter import read_prepared
+from .run_options import read_records, run_options
 from .schema import OUTPUT_CONTRACT, SCHEMA_VERSION
 
 HERE = Path(__file__).resolve().parent
@@ -104,14 +105,14 @@ def csv_summary(path):
 
 
 def saved_options(option_file):
-    fields = {}
-    for line in option_file.read_text().splitlines():
-        if ": " in line:
-            key, value = line.split(": ", 1)
-            if key in fields:
-                raise ArtifactError("Duplicate native run metadata")
-            fields[key] = value
-    return fields
+    # The evidence keeps the native file once, under the first seed.
+    path = option_file if option_file.exists() else option_file.parents[1] / "606/options.txt"
+    records, _ = read_records(path)
+    if len(records) == 1 and option_file == path:
+        return records[0]
+    if [r["randomSeedIfFixed"] for r in records] != ["606", "607", "608"]:
+        raise ArtifactError("Missing or reordered native evidence")
+    return next(r for r in records if r["randomSeedIfFixed"] == option_file.parent.name)
 
 
 def option_differences(evidence):
@@ -152,22 +153,17 @@ def check_balance_keys(folder):
 
 
 def inspect_outputs(output, destination, expected_setting, start_year=2019):
-    options = sorted(output.glob("*/input/options.txt"))
-    if len(options) != 3:
-        raise ArtifactError("Expected exactly three native repetitions")
     runs = {}
-    for option_file in options:
-        fields = saved_options(option_file)
-        seed = fields.get("randomSeedIfFixed")
-        if seed not in {"606", "607", "608"} or seed in runs:
-            raise ArtifactError("Unexpected/repeated native seed")
+    for repetition in run_options(output, ["606", "607", "608"]):
+        fields = repetition.fields
+        seed = repetition.seed
         years = [str(start_year), str(start_year + 1)]
         field = "donorPoolAveraging" if start_year == TRAINING_YEAR else "savingRate"
         expected = {"country": "UK", "startYear": years[0], "endYear": years[1],
                     "popSize": "2000", field: str(expected_setting).lower()}
         if any(fields.get(key) != value for key, value in expected.items()):
             raise ArtifactError("Native run metadata does not match the submitted settings")
-        run = option_file.parent.parent
+        run = repetition.folder
         csvs = {p.name: csv_summary(p) for p in sorted((run / "csv").glob("*.csv"))}
         if start_year == TRAINING_YEAR:
             if not ANNUAL_EXPORTS <= csvs.keys() or any(csvs[n]["years"] != years for n in ANNUAL_EXPORTS):
@@ -181,7 +177,8 @@ def inspect_outputs(output, destination, expected_setting, start_year=2019):
                 raise ArtifactError("Required annual microdata missing or incomplete")
         run_evidence = destination / seed
         run_evidence.mkdir(mode=0o700)
-        shutil.copy2(option_file, run_evidence / "options.txt")
+        if repetition.owns_file:
+            shutil.copy2(repetition.path, run_evidence / "options.txt")
         shutil.copytree(run / "csv", run_evidence / "csv")
         runs[seed] = csvs
     return runs

@@ -28,6 +28,19 @@ class BackupOutputReceiptTests(unittest.TestCase):
         return verify_completed_output(self.lease,self.work,
             self.receipts if receipts is None else receipts)
 
+    def test_all_repetitions_bind_the_one_combined_options_file(self):
+        runs, _ = self.fixture.combine_options()
+        rows = result_catalogue(self.lease, self.work)
+        receipts = [dict(actual_seed=r['seed'], output_fingerprint=r['fingerprint']) for r in rows]
+        self.assertEqual(self.verify(receipts), rows)
+        path = runs[0] / 'input/options.txt'
+        path.write_text(path.read_text() + 'extraSetting: changed\n')
+        changed = result_catalogue(self.lease, self.work)
+        for old, new in zip(rows, changed):
+            self.assertNotEqual(old['fingerprint'], new['fingerprint'])
+        with self.assertRaises(ArtifactError):
+            self.verify(receipts)
+
     def test_exact_previously_validated_bytes_reuse_all_receipts_without_reparsing(self):
         with patch('deploy.multirun.csv_validation.validate_annual_csv',side_effect=AssertionError('Must not reparse')):
             actual=self.verify()

@@ -69,7 +69,7 @@ The backup contains:
   owners, approvals/sessions, configurations, seeds, job/attempt history, frozen
   limits, permissions, retention dates and notification records.
 - The private MultiRun state: uploads, prepared datasets, retained output,
-  per-run `options.txt`, bounded diagnostic files, the existing session secret,
+  shared or per-run `options.txt`, bounded diagnostic files, the existing session secret,
   release registry and retained JARs, workbooks and preparation/run scripts,
   plus retired-release recovery ZIPs/receipts and live retirement controls.
 - Every distinct registered prepared-input directory outside the state directory,
@@ -258,7 +258,7 @@ reading a container. A busy fence or unavailable/changed retained source fails
 without publishing a partial recovery point.
 
 Online copies include snapshot-ready uploads, verified prepared datasets, finished
-attempt receipts, retained CSVs and each run's `input/options.txt`. Large repeated
+attempt receipts, retained CSVs and each original `input/options.txt`. Large repeated
 run-input copies, unconfirmed/active workspaces, receiving uploads and caches are
 excluded. An output whose deletion was requested before the snapshot stays
 unavailable after restoration; restoration does not resurrect it.

@@ -191,7 +191,7 @@ def _record_workspace_retirements(queue, attempts):
 
 def _retire_workspace_files(path, prepared):
     from jasmine_web.batch.local_executor import atomic_json
-    # Preserve options.txt in each native run. Everything else in its input
+    # Preserve the original shared or per-run options.txt. Everything else in its input
     # snapshot is a disposable copy; outputs, logs and queue specification stay.
     targets=[path/'request',path/'work/input',path/'work/tmp']
     if prepared:

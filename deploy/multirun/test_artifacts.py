@@ -263,6 +263,29 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual({"preparation.log", "COPYRIGHT.md"}, {p.name for p in ready.iterdir()})
             self.assertEqual("source", self.source.read_text())
 
+    def test_native_evidence_keeps_combined_options_and_pairs_each_seed(self):
+        from .compare_native import saved_options
+        output = self.root / 'output'
+        records = []
+        for index, seed in enumerate(('606', '607', '608')):
+            run = output / f'id_{seed}_{index}'
+            (run / 'csv').mkdir(parents=True)
+            for name in ('Person', 'BenefitUnit'):
+                (run / 'csv' / (name + '.csv')).write_text(
+                    f'run,time,id\n{index},2019,1\n{index},2020,1\n')
+            records.append('-' * 51 + '\ncountry: UK\nstartYear: 2019\nendYear: 2020\npopSize: 2000\n'
+                           f'savingRate: 0.04\nrandomSeedIfFixed: {seed}\n')
+        option = output / 'id_606_0/input/options.txt'
+        option.parent.mkdir()
+        option.write_text(''.join(records))
+        evidence = self.root / 'evidence'
+        evidence.mkdir()
+        inspect_outputs(output, evidence, 0.04)
+        self.assertEqual(list(evidence.glob('*/options.txt')), [evidence/'606/options.txt'])
+        self.assertEqual(option.read_bytes(), (evidence/'606/options.txt').read_bytes())
+        for seed in ('606', '607', '608'):
+            self.assertEqual(saved_options(evidence/seed/'options.txt')['randomSeedIfFixed'], seed)
+
     def test_complete_native_outputs_require_expected_seeds_settings_and_years(self):
         for index, seed in enumerate((606, 607, 608)):
             run = self.root / "output" / str(seed)

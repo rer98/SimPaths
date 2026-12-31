@@ -17,6 +17,7 @@ from uuid import uuid4
 ROOT=Path(__file__).resolve().parents[2]
 MIB=1024**2
 sys.path.insert(0,str(ROOT))
+from deploy.multirun.run_options import run_options
 from deploy.multirun.artifacts import ArtifactError, fingerprint, write_attribution, write_json
 from deploy.multirun.compare_native import proof_configuration
 from deploy.multirun.configuration import normalise
@@ -192,11 +193,11 @@ def sample(path):
 def run_summary(path):
     from jasmine_web.batch.docker_executor import ordinary_tree_bytes
     result=[]
-    for option in sorted((path/'work/output').glob('*/input/options.txt')):
-        fields=dict(line.split(': ',1) for line in option.read_text().splitlines() if ': ' in line)
-        files=[p for p in option.parent.rglob('*') if p.is_file() and p!=option]
-        result.append(dict(seed=fields['randomSeedIfFixed'],csv_bytes=ordinary_tree_bytes(option.parent.parent/'csv'),
-            copied_input_bytes=sum(p.stat().st_size for p in files),options=fingerprint(option)))
+    for repetition in run_options(path/'work/output'):
+        files = [p for p in (repetition.folder/'input').rglob('*') if p.is_file() and p != repetition.path]
+        result.append(dict(seed=repetition.seed, csv_bytes=ordinary_tree_bytes(repetition.folder/'csv'),
+            copied_input_bytes=sum(p.stat().st_size for p in files),
+            options=repetition.signature if repetition.owns_file else None))
     return sorted(result,key=lambda item:int(item['seed']))
 
 
@@ -230,7 +231,7 @@ def execute(output):
         quotas=WorkspaceQuotas(work/'execution',settings['source_socket'],settings['guard'])
     report['enforcement']='xfs-project-v1' if quotas else 'application-monitoring'
     report['source_sha256']={name:fingerprint(Path(__file__).with_name(name))['sha256'] for name in
-        ('storage_proof.py','container_adapter.py','container_run.sh','queue_adapter.py','resource_policy.py')}
+        ('storage_proof.py','container_adapter.py','container_run.sh','queue_adapter.py','run_options.py','resource_policy.py')}
     report['worker_sha256']=fingerprint(Path(sys.modules[Worker.__module__].__file__))['sha256']
     executor=DockerExecutor(work/'execution',approved_images=[image],input_roots=[prepared],workspace_quotas=quotas)
     adapter=SimPathsContainerAdapter(prepared,image,resource_policy=policy)

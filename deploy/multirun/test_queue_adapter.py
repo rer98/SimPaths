@@ -146,6 +146,61 @@ class QueueAdapterTests(unittest.TestCase):
         with self.assertRaises(ArtifactError):
             read_prepared(self.prepared)
 
+    def combine_options(self):
+        # Run IDs need not be in timestamp order.
+        runs, blocks = [], []
+        for index, seed in enumerate(self.spec["seeds"]):
+            run = self.work / "output" / seed
+            option = run / "input/options.txt"
+            blocks.append("-" * 51 + "\n" + option.read_text() + "\n")
+            option.unlink()
+            if index:
+                option.parent.rmdir()
+            runs.append(run.rename(run.with_name(f"trial{3-index}_{seed}_{index}")))
+        (runs[0] / "input/options.txt").write_text("".join(blocks))
+        return runs, blocks
+
+    def test_shared_settings_are_exported_once_in_seed_order(self):
+        self.outputs()
+        runs, blocks = self.combine_options()
+        path = runs[0] / "input/options.txt"
+        rows = result_catalogue(self.lease, self.work)
+        self.assertEqual([r["seed"] for r in rows], self.spec["seeds"])
+        self.assertEqual([len(r["metadata"]) for r in rows], [1, 0, 0])
+        self.assertEqual(self.work / rows[0]["metadata"][0]["path"], path)
+        for run, row in zip(runs, rows):
+            for file in row["files"]:
+                self.assertEqual((self.work / file["path"]).parent, run / "csv")
+        self.assertEqual(validate_outputs(self.work / "output", self.configuration,
+                                         "savings-0001", workers=2), self.validate())
+        self.assertEqual(path.read_text(), "".join(blocks))
+
+    def test_shared_settings_require_one_correct_record_per_folder(self):
+        self.outputs()
+        runs, blocks = self.combine_options()
+        path = runs[0] / "input/options.txt"
+        original = "".join(blocks)
+        for content in ("".join(blocks[:2]), original + blocks[-1], "".join(reversed(blocks)),
+                        original.replace("607", "606"), original.replace("savingRate: 0.04", "savingRate: 0.07"),
+                        original + "randomSeedIfFixed: 608\n", original + "-" * 51):
+            with self.subTest(content=content), self.assertRaises(ArtifactError):
+                path.write_text(content)
+                self.validate()
+        path.write_text(original)
+        extra = runs[1] / "input/options.txt"
+        extra.parent.mkdir()
+        extra.write_text(blocks[1])
+        with self.assertRaises(ArtifactError):
+            self.validate()
+        extra.unlink()
+        path.rename(extra)
+        with self.assertRaises(ArtifactError):
+            self.validate()
+        extra.rename(path)
+        runs[1].rename(runs[1].with_name("trial_608_1"))
+        with self.assertRaises(ArtifactError):
+            self.validate()
+
     def test_output_validation_requires_exact_seed_plan_and_settings(self):
         self.outputs()
         receipts = self.validate()

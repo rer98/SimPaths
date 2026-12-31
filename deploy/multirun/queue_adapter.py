@@ -17,6 +17,7 @@ import sys
 
 from .artifacts import (ArtifactError, copy_verified, digest, fingerprint, inventory,
                         verify, write_json)
+from .run_options import run_options
 from .configuration import normalise
 from .local_process import java_command, require_local_runtime
 from .prepare_training import RECEIPT_VERSION, UK_RECEIPT_VERSION, ROOT
@@ -226,7 +227,7 @@ def result_catalogue(lease, work):
     """Recheck retained outputs without needing the original prepared inputs.
 
     JAS-mine-web compares these fingerprints with the successful attempt's
-    PostgreSQL receipts. Export named scientific CSVs and each run's options.txt.
+    PostgreSQL receipts. Export named scientific CSVs and each original options file once.
     """
     config = _result_configuration(lease)
     return validate_outputs(work / 'output', config, lease.configuration_id, include_files=True)
@@ -310,30 +311,14 @@ def _catalogue_outputs(output, configuration, run_set_id, *, include_files, vali
     expected = {"country": "UK", "startYear": native["startYear"], "endYear": native["endYear"],
                 "popSize": native["popSize"], **native["model_args"]}
     expected = {key: value for key, value in expected.items() if key not in OPTIONS_NOT_EXPORTED}
-    options = sorted(Path(output).glob("*/input/options.txt"))
-    if len(options) != len(seeds):
-        raise ArtifactError("Missing or extra completed repetitions")
-    repetitions, seen = [], set()
-    for path in options:
-        fingerprint(path)
-        fields = {}
-        for line in path.read_text().splitlines():
-            if ": " in line:
-                key, value = line.split(": ", 1)
-                if key in fields:
-                    raise ArtifactError("Duplicate run metadata")
-                fields[key] = value
-        seed = fields.get("randomSeedIfFixed")
-        if seed not in seeds or seed in seen:
-            raise ArtifactError("Unexpected or repeated native seed")
-        if any(not _equals(fields.get(key), value) for key, value in expected.items()):
+    repetitions = run_options(output, seeds)
+    for repetition in repetitions:
+        if any(not _equals(repetition.fields.get(key), value) for key, value in expected.items()):
             raise ArtifactError("Actual model settings differ from the submitted configuration")
-        seen.add(seed)
-        repetitions.append((path, seed))
 
     def validate_repetition(repetition):
-        path, seed = repetition
-        csv_dir = path.parent.parent / "csv"
+        seed = repetition.seed
+        csv_dir = repetition.folder / "csv"
         manifest = inventory(csv_dir)
         years_expected = set(range(native["startYear"], native["endYear"] + 1))
         for name in ("Person.csv", "BenefitUnit.csv"):
@@ -342,15 +327,18 @@ def _catalogue_outputs(output, configuration, run_set_id, *, include_files, vali
         if validate_rows:
             from .csv_validation import validate_annual_csv
             validate_annual_csv([csv_dir/name for name in ("Person.csv","BenefitUnit.csv")],years_expected)
-        result = {"seed": seed, "fingerprint": digest({"options": fingerprint(path), "csv": manifest})}
+        result = {"seed": seed, "fingerprint": digest({"options": repetition.signature, "csv": manifest})}
         if include_files:
             # options.txt is already included in the recorded repetition hash.
             # Other native snapshot copies and logs are never read for export.
             result['files'] = [dict(name=name,
                 path=(csv_dir / name).relative_to(Path(output).parent).as_posix(), **manifest[name])
                 for name in sorted(OUTPUT_CSV_FILES & manifest.keys())]
-            result['metadata'] = [dict(name='input/options.txt',
-                path=path.relative_to(Path(output).parent).as_posix(),**fingerprint(path))]
+            # All receipts bind the shared file. Only the first run owns it.
+            result["metadata"] = []
+            if repetition.owns_file:
+                result["metadata"].append(dict(name="input/options.txt",
+                    path=repetition.path.relative_to(Path(output).parent).as_posix(), **repetition.signature))
         return result
 
     if workers == 1:

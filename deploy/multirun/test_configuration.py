@@ -317,9 +317,21 @@ class NativeCompatibilityTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ConfigurationError):
                 self.imported(yaml.safe_dump(altered))
 
+    def test_hosted_sbam_logging_is_fixed_off(self):
+        self.assertIs(FIXED_MODEL["printSBAMMatchingMatrix"], False)
+        native = normalise(document()).native_configuration("baseline")
+        self.assertIs(native["model_args"]["printSBAMMatchingMatrix"], False)
+        self.assertNotIn("unionMatchingMethod", native["model_args"])
+        native["model_args"]["printSBAMMatchingMatrix"] = True
+        with self.assertRaises(ConfigurationError):
+            self.imported(yaml.safe_dump(native))
+
     def test_reviewed_fields_match_java_declarations_and_initialisers(self):
         # Catch source/profile drift instead of silently reusing defaults after a release.
-        sources = (("model/SimPathsModel.java", MODEL_FIELDS, FIXED_MODEL),
+        # The native default preserves the upstream SBAM output. The hosted
+        # launcher deliberately overrides it, independently of the matching method.
+        native_defaults = {**FIXED_MODEL, "printSBAMMatchingMatrix": True}
+        sources = (("model/SimPathsModel.java", MODEL_FIELDS, native_defaults),
                    ("experiment/SimPathsCollector.java", COLLECTOR_FIELDS, {}))
         type_kinds = {"Integer": "int", "int": "int", "Long": "long", "long": "long",
                       "boolean": "boolean", "Boolean": "boolean", "Double": "double", "double": "double"}

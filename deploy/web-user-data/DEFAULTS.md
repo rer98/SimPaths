@@ -152,9 +152,23 @@ This build launches three independent JVMs. The first runs an ordinary
 simulation to End. The second builds and saves the default sample. The third
 loads a copy and runs to End. The comparison requires identical model settings,
 initial household and benefit-unit membership, person and source IDs, seed
-assignments and member order. It checks all nine annual CSV files including
-benefit-receipt flags. It normalises column order and the recorded origin
-of initial people (`ProcessedInputData` versus `InputData`). It retains row order.
+assignments and member order.
+
+The UK 2026.12.24 check requires the same 17 named CSVs in both finished
+runs. It verifies the file list again when reading the saved comparison
+results. Two old nine-file results cannot qualify a sample.
+
+| Exports | Coverage required |
+| --- | --- |
+| Nine scheduled exports for people, benefit units, households and statistics | Each year in `time`, with `run` present. Check the initial population origin in `Person.csv` and require both receipt flags in each of `Person.csv` and `BenefitUnit.csv`. |
+| `inheritance_balances.csv` | Each simulation year in `year`. |
+| `inheritance_family_links.csv` | One audit row for the starting year. |
+| Wealth alignment flows, deaths, transfers, synthetic matches, orphan exits and reassignments | A header even when no event occurred. Each recorded `year` must fall within the simulation. |
+
+[SimPathsSampleCheck](../../src/main/java/simpaths/experiment/SimPathsSampleCheck.java)
+compares every heading and value, including all four benefit flags, and
+retains row order. It normalises column order and the recorded origin of
+initial people (`ProcessedInputData` versus `InputData`).
 An incomplete simulation, changed inventory or mismatch stops the build.
 Investigate differences before enabling reuse. In particular, the benefit
 flags in [SimPaths issue #530](https://github.com/simpaths/SimPaths/issues/530)

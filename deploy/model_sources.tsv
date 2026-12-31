@@ -16,7 +16,7 @@ src/main/java/simpaths/experiment/SimPathsPreparedDonors.java	-	659eeb28476307a1
 src/main/java/simpaths/experiment/SimPathsPreparedPopulation.java	-	272f45c361d8855822c414ca20e26a4417978218	Verify the survey and unprocessed database for reuse.
 src/main/java/simpaths/experiment/SimPathsQuickStart.java	-	b6dfadb2cfa8c5b7a1eb6251a0718aa47cff05c0	Legacy prepared training sample checks, outside the supported user-data route.
 src/main/java/simpaths/experiment/SimPathsQuotaCheck.java	-	8cf968c142be51e7d7f74048d7d35ca678422a93	Check the packaged storage limit against the configured allowance.
-src/main/java/simpaths/experiment/SimPathsSampleCheck.java	-	b80107dc850ac6d4ef3501ce6dec7ed2e67e06e8	Verify prepared population sample compatibility.
+src/main/java/simpaths/experiment/SimPathsSampleCheck.java	-	92e59c3bff7cd6e8a697445845533bb688bcf452	Verify prepared sample compatibility against all 17 UK exports, including sparse event ledgers.
 src/main/java/simpaths/experiment/SimPathsSetupService.java	-	85e80b2b599a19e4bc5b500773104b439394ea1f	Share converter registration and retain historical training setup.
 src/main/java/simpaths/experiment/SimPathsStart.java	3261f973596731098f5970af5d2dfa75cd0ae1fc	c21702fed3d95ee5e9ecbda8c7e81372a619568d	Attach web bootstrap, input policy, constraints and observer for the selected profile.
 src/main/java/simpaths/experiment/SimPathsStartupConfig.java	-	772f1f6893742ca2ffdb11173831cc786aba059e	Define web startup settings and validate submitted parameters.
@@ -27,7 +27,7 @@ src/main/java/simpaths/experiment/SimPathsVisualiser.java	-	ca89b3a4520607dfa12a
 src/main/java/simpaths/experiment/SimPathsVisualiserInputs.java	-	6d070ffc087fe209537bfb52ea6aa8297baa8269	Check and protect the completed run files and read effective settings.
 src/main/java/simpaths/experiment/SimPathsWebBootstrap.java	-	3dd5453e4853bee1840fbc9099d2c21bfa86e240	Configure the web launcher before starting the model.
 src/main/java/simpaths/experiment/SimPathsWebInputBudget.java	-	0ef8a08e94a220e331cc4dac57da3968eede678a	Bound the size of UK input uploads.
-src/main/java/simpaths/model/SimPathsModel.java	187e7e2bc2c5fb0692ff86f77f41f538c071b58c	2401b95ed562388a03b20844087b83722d09530f	Web preparation and persistence lifecycle, donor lookup, run-specific exports and diagnostics. See conflict review.
+src/main/java/simpaths/model/SimPathsModel.java	187e7e2bc2c5fb0692ff86f77f41f538c071b58c	908e506c2303b656bd662e2bc0ac43f992d3a2b4	Web preparation and persistence lifecycle, donor lookup, run-specific exports and optional SBAM diagnostics enabled by default. See conflict review.
 src/main/java/simpaths/model/taxes/DonorLookup.java	-	0e850521837f48e4063e402cadc98ff1a2f0dcf9	Prepared donor lookup and independent reconstruction. Keep under review for parity with upstream.
 src/main/java/simpaths/model/taxes/KeyFunction4.java	ad3a3c121bef4afb97096128c7814c5640d71edd	f48b81199fb2552e5cc54269e5939b532146831a	Expose the unchanged 2017 income reference year for inflation checks.
 src/main/java/simpaths/model/taxes/database/DonorInputValidation.java	-	b67c1b23784fce9805a5eb540a7ce3d017fa0d80	Validate UKMOD headers and encode CSV fields and database identifiers.

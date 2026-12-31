@@ -165,7 +165,7 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
 //	private boolean useSBAMMatching = false;
     private UnionMatchingMethod unionMatchingMethod = UnionMatchingMethod.ParametricNoRegion;
 
-    private boolean printSBAMMatchingMatrix = false;
+    private boolean printSBAMMatchingMatrix = true;
     private boolean projectMortality = true;
 
     @GUIparameter(section = "Alignments", name = "Align Population", description = "Align the population to official projections")

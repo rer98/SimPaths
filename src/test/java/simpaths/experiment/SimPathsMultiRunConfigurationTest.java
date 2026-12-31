@@ -17,6 +17,7 @@ import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import simpaths.model.SimPathsModel;
 import simpaths.model.enums.Country;
+import simpaths.model.enums.UnionMatchingMethod;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SimPathsMultiRunConfigurationTest {
@@ -33,6 +34,17 @@ class SimPathsMultiRunConfigurationTest {
 
     @AfterEach void restoreLauncherState() throws Exception {
         for (var entry : saved.entrySet()) entry.getKey().set(null, entry.getValue());
+    }
+
+    @Test void sbamOutputDefaultsOnAndRemainsIndependentOfMatchingMethod() {
+        var model = new SimPathsModel(Country.UK, 2021);
+        assertTrue(model.isPrintSBAMMatchingMatrix());
+        assertEquals(UnionMatchingMethod.ParametricNoRegion, model.getUnionMatchingMethod());
+        model.setUnionMatchingMethod(UnionMatchingMethod.SBAM);
+        assertTrue(model.isPrintSBAMMatchingMatrix());
+        model.setPrintSBAMMatchingMatrix(false);
+        assertFalse(model.isPrintSBAMMatchingMatrix());
+        assertEquals(UnionMatchingMethod.SBAM, model.getUnionMatchingMethod());
     }
 
     @Test void generatedSettingsKeepStandardSeedsAcrossIndependentRunSets() throws Exception {
@@ -54,6 +66,7 @@ class SimPathsMultiRunConfigurationTest {
         var collectorArgs = (Map<String, Object>) configuration.get("collector_args");
         assertFalse(modelArgs.containsKey("randomSeedIfFixed"));
         assertEquals(Boolean.TRUE, modelArgs.get("fixRandomSeed"));
+        assertEquals(Boolean.FALSE, modelArgs.get("printSBAMMatchingMatrix"));
         int repetitions = ((Number) configuration.get("maxNumberOfRuns")).intValue();
         var assignLauncher = SimPathsMultiRun.class.getDeclaredMethod("updateLocalParameters", SimPathsModel.class);
         assignLauncher.setAccessible(true);

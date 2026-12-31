@@ -5,6 +5,12 @@ Maintainer workflow for building, validating and publishing updated SimPaths web
 
 # Releasing an updated SimPaths web model
 
+For a review with the SimPaths maintainers, see
+`upstream-contributions/UPSTREAM_INTEGRATION_GUIDE.md` in
+[solveit_SimPathsWeb](https://github.com/rer98/solveit_SimPathsWeb).
+It maps the adaptations to the desktop or web behaviour they affect.
+The release procedures below run independently of that guide.
+
 Run these workflows from the SimPaths repository. They require the matching
 web-enabled JAS-mine-core and JAS-mine-web revisions; **solveit_SimPathsWeb is not
 required**. That repository retains historical research and evidence, with

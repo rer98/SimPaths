@@ -33,7 +33,7 @@ after the initial resolution.
 | SimPathsStart 1–2 | Kept upstream desktop training input selection and policy schedule generation. Converter registration moved to a helper with the same default. Web launch attaches a profile and applies input constraints. |
 | DonorTaxImputation 1 | The ordering comment came from upstream. The complete file matches upstream. |
 | Parameters 1–2 | The default UKMOD path and sheet selection match the release. A separate helper reads an explicitly selected candidate workbook. |
-| SimPathsModel 1–7 | The later GUI correction restored all 26 upstream annotations and corresponding fields. The collector matches upstream and has no GUI annotations. Matrix logging remains optional and disabled by default. |
+| SimPathsModel 1–7 | The later GUI correction restored all 26 upstream annotations and corresponding fields. The collector matches upstream and has no GUI annotations. The initial port suppressed SBAM output. The 30 December revision restores printing by default when SBAM runs. Hosted MultiRun still overrides the switch to false. |
 | SimPathsModel 8–9 | Hooks select prepared data for web builds. The diagnostic switch controls printing of adjusted partnership frequencies. The matching code below it is unchanged. |
 | SimPathsModel 10–11 | The user-data path reads a verified private sample when supplied and avoids saving over it. Native MultiRun still uses the upstream persistence flag. The later upstream save location is retained. |
 | SimPathsModel 12–13 | Kept upstream donor reconstruction for ordinary MultiRun and upstream removal of the old lifetime-income helper. SingleRun keeps its separate prepared lookup and fallback. |

@@ -194,6 +194,26 @@ Discard an unfinished export. Never build from a partial directory. Review
 other input formats and country-specific requirements before using this
 procedure for another model.
 
+### Check SingleRun storage on every release
+
+1. Keep the full reference run folder with saved options and CSVs. Check
+   the population year, end year, seed, active collectors, output frequency
+   and database export setting. Include the default and a smaller run.
+2. Follow the web repository's `docs/session-storage.md` and run
+   `scripts/check_singlerun_storage.py` against each reference. Include
+   additional ledgers, empty event files, input copies, peak working space
+   and chart publication. Investigate changes to the CSV schema or size
+   before selecting a calibration for the new image. A different country
+   needs its own evidence.
+3. Check the default preview, both Build routes, the 512 MiB reserve,
+   warnings below 1 GiB, recovery and unsupported settings. In an isolated
+   quota-backed session sample actual space through preparation, Build,
+   simulation, publication, Reset and a second Build with retained outputs.
+   Compare additional usage against the prediction for each Build.
+   Record versions, peaks, profile limits and cleanup with the release.
+4. Cover longer horizons and larger populations separately before widening
+   the measured range. Carry the minimum-space guard for unmeasured inputs.
+
 ### UK comparison on 25 December 2026
 
 - The release has 53 workbooks, 16 public UKMOD outputs and three CSVs.
@@ -610,9 +630,13 @@ API in one session with Reset. Keep the original ID counters and benefit
 draws. Compare first Build with first Build and second with second. Keep a
 separate comparison between Builds within each interface.
 
-The donor CSV matched. Both corresponding pairs agreed on saved options
-(an absent desktop `printSBAMMatchingMatrix` defaults to false), column
-names, row counts and all compared values outside the four receipt flags.
+The donor CSV matched. The historical comparison used `false` for the
+port-only `printSBAMMatchingMatrix` option, which the desktop omits.
+The port now defaults to `true` to preserve desktop SBAM printing.
+For new comparisons, check that option separately against the launch profile.
+Hosted MultiRun explicitly sets it to `false`. Both historical pairs agreed
+on the remaining saved options, column names, row counts and all compared
+values outside the four receipt flags.
 All 17 CSVs were checked, including the eight supplementary exports. Check
 run numbers separately where present and ignore row order while preserving
 duplicates. Match receipt flags by year and ID. Every key matched in each

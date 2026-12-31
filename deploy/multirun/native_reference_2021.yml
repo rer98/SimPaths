@@ -9,6 +9,8 @@ endYear: 2022
 popSize: 2000
 model_args:
   donorPoolAveraging: true
+  # Match the hosted comparison profile regardless of the desktop logging default.
+  printSBAMMatchingMatrix: false
 collector_args:
   exportToCSV: true
   exportToDatabase: false

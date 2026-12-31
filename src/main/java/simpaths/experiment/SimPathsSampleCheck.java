@@ -6,6 +6,7 @@ package simpaths.experiment;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.*;
+import java.math.BigDecimal;
 import java.nio.file.*;
 import java.security.*;
 import java.util.*;
@@ -20,6 +21,24 @@ import static simpaths.experiment.SimPathsPreparedDefaults.*;
 
 final class SimPathsSampleCheck {
     private static final ObjectMapper JSON = new ObjectMapper();
+    // UK 2026.12.24. The nine scheduled exports use time, the eight ledgers use year.
+    private static final Set<String> ANNUAL = Set.of(
+            "AlignmentStatistics.csv", "BenefitUnit.csv", "DemographicStatistics.csv",
+            "HealthStatistics.csv", "Household.csv", "LabourStatistics.csv", "Person.csv",
+            "WealthIncomeStatistics.csv", "WellbeingByGender.csv");
+    private static final String BALANCES = "inheritance_balances.csv";
+    private static final String FAMILY = "inheritance_family_links.csv";
+    // Require identifying columns even if no events took place. The digest covers every column.
+    private static final Map<String, String> LEDGERS = Map.of(
+            BALANCES, "total_net_wealth_2015_gbp",
+            FAMILY, "valid_parent_references",
+            "alignment_wealth_flows.csv", "event",
+            "inheritance_death_events.csv", "death_cause",
+            "inheritance_orphan_exits.csv", "exit_reason",
+            "inheritance_orphan_reassignments.csv", "orphan_id",
+            "inheritance_synthetic_matches.csv", "intended_n",
+            "inheritance_transfers.csv", "asset");
+
     record Result(Map<String,String> settings, String population, Map<String,String> exports) {}
     private SimPathsSampleCheck() {}
 
@@ -69,7 +88,7 @@ final class SimPathsSampleCheck {
             }
         }
         var initial = HexFormat.of().formatHex(digest.digest());
-        var exports = new TreeMap<String,String>();
+        Map<String,String> exports = Map.of();
         if (!save) {
             for (int steps = 0; !ended.get(); steps++) {
                 if (steps > 1_000_000) throw new IOException("Simulation did not finish");
@@ -77,48 +96,100 @@ final class SimPathsSampleCheck {
             }
             if (model.getYear() != config.endYear()+1) throw new IOException("Incomplete simulation");
             Path csv = Path.of(engine.getCurrentExperiment().getOutputFolder(), "csv");
-            try (var files = Files.list(csv)) {
-                for (var file : files.filter(f -> f.toString().endsWith(".csv")).toList())
-                    exports.put(file.getFileName().toString(), export(file, reload, year, config.endYear()));
-            }
-            if (exports.size() != 9 || !exports.keySet().containsAll(List.of("Person.csv","Household.csv","BenefitUnit.csv")))
-                throw new IOException("Review the expected UK CSV inventory");
+            exports = collectExports(csv, reload, year, config.endYear());
         }
         JSON.writeValue(Path.of(mode+".json").toFile(), new Result(settings, initial, exports));
     }
 
+    private static void checkInventory(Set<String> names) throws IOException {
+        var missing = new TreeSet<>(ANNUAL);
+        missing.addAll(LEDGERS.keySet());
+        var unexpected = new TreeSet<>(names);
+        unexpected.removeAll(missing);
+        missing.removeAll(names);
+        if (!missing.isEmpty() || !unexpected.isEmpty())
+            throw new IOException("UK CSV inventory mismatch. Missing " + missing + ", unexpected " + unexpected);
+    }
+
+    static Map<String,String> collectExports(Path directory, boolean reload, int first, int last) throws IOException {
+        var names = new TreeSet<String>();
+        try (var files = Files.list(directory)) {
+            files.map(path -> path.getFileName().toString())
+                    .filter(name -> name.toLowerCase(Locale.ROOT).endsWith(".csv")).forEach(names::add);
+        }
+        checkInventory(names);
+        var exports = new TreeMap<String,String>();
+        for (String name : names)
+            exports.put(name, export(directory.resolve(name), reload, first, last));
+        return exports;
+    }
+
+    private static void checkHeader(String name, List<String> header) throws IOException {
+        if (header == null || header.stream().anyMatch(String::isBlank)
+                || new HashSet<>(header).size() != header.size())
+            throw new IOException("Invalid header in " + name);
+        if (ANNUAL.contains(name)) {
+            if (!header.containsAll(List.of("run", "time")))
+                throw new IOException("Missing run or time in " + name);
+            if (name.equals("Person.csv") && !header.containsAll(List.of(
+                    "demEnterSample", "yBenUCReceivedFlag", "yBenNonUCReceivedFlag")))
+                throw new IOException("Missing sample origin or receipt flags in " + name);
+            if (name.equals("BenefitUnit.csv") && !header.containsAll(List.of(
+                    "yBenUCReceivedFlag", "yBenLegacyReceivedFlag")))
+                throw new IOException("Missing receipt flags in " + name);
+        } else if (!LEDGERS.containsKey(name) || !header.contains("year") || !header.contains(LEDGERS.get(name))
+                || header.contains("time") || header.contains("run")) {
+            throw new IOException("Unexpected ledger columns in " + name);
+        }
+    }
+
     // Keep row order and all values, including benefit flags. Normalise only
     // the documented origin of the initial people and the column order.
-    static String export(Path file, boolean reload, int first, int last) throws Exception {
-        var digest = MessageDigest.getInstance("SHA-256");
-        boolean people = file.getFileName().toString().equals("Person.csv");
+    static String export(Path file, boolean reload, int first, int last) throws IOException {
+        String name = file.getFileName().toString();
+        boolean people = name.equals("Person.csv"), annual = ANNUAL.contains(name);
+        boolean family = name.equals(FAMILY);
+        if (last < first) throw new IOException("Invalid simulation period");
         var years = new HashSet<Integer>();
         try (var csv = new CsvRecordReader(Files.newBufferedReader(file), ',');
-             var out = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+             var stream = new DigestOutputStream(OutputStream.nullOutputStream(), MessageDigest.getInstance("SHA-256"));
+             var out = new DataOutputStream(stream)) {
             var header = csv.readRecord();
-            if (header == null || new HashSet<>(header).size() != header.size()) throw new IOException("Invalid export");
+            checkHeader(name, header);
+            int entry = header.indexOf("demEnterSample"), time = header.indexOf(annual ? "time" : "year");
             var columns = new ArrayList<>(header);
             Collections.sort(columns);
             int[] indices = columns.stream().mapToInt(header::indexOf).toArray();
-            for (var name : columns) out.writeUTF(name);
-            int entry = header.indexOf("demEnterSample"), time = header.indexOf("time");
+            out.writeInt(columns.size());
+            for (var column : columns) out.writeUTF(column);
             int count = 0, initial = 0;
             for (var row = csv.readRecord(); row != null; row = csv.readRecord()) {
-                if (row.size() != header.size()) throw new IOException("Incomplete export");
                 count++;
+                if (row.size() != header.size()) throw new IOException("Incomplete record in " + name + " at row " + count);
+                int year;
+                try {
+                    year = new BigDecimal(row.get(time)).intValueExact();
+                } catch (NumberFormatException | ArithmeticException invalid) {
+                    throw new IOException("Invalid year in " + name + " at row " + count, invalid);
+                }
+                if (year < first || year > last || (family && year != first))
+                    throw new IOException("Unexpected year " + year + " in " + name);
+                years.add(year);
                 if (people) {
-                    int year = (int) Double.parseDouble(row.get(time));
-                    years.add(year);
                     if (year == first && row.get(entry).equals(reload ? "ProcessedInputData" : "InputData")) initial++;
                     if (reload && row.get(entry).equals("ProcessedInputData")) row.set(entry,"InputData");
                 }
                 for (int index : indices) out.writeUTF(row.get(index));
             }
-            if (count == 0 || (people && (initial == 0 || !years.containsAll(
-                    java.util.stream.IntStream.rangeClosed(first,last).boxed().toList()))))
-                throw new IOException("Unconfirmed sample origin or missing exports");
+            // Family links are audited once. Event logs may consist solely of a header.
+            if ((annual || name.equals(BALANCES)) && years.size() != last - first + 1)
+                throw new IOException("Missing annual observations in " + name);
+            if (family && count != 1) throw new IOException("Expected one initial family audit in " + name);
+            if (people && initial == 0) throw new IOException("Unconfirmed sample origin in " + name);
+            return HexFormat.of().formatHex(stream.getMessageDigest().digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
-        return HexFormat.of().formatHex(digest.digest());
     }
 
     static Map<String,String> verify(int year) throws IOException {
@@ -133,8 +204,13 @@ final class SimPathsSampleCheck {
                 || !ordinary.settings().equals(save.settings()) || !ordinary.settings().equals(reload.settings())
                 || !ordinary.population().equals(save.population()) || !ordinary.population().equals(reload.population()))
             throw new IOException("Initial people, order, seeds or settings differ. Keep sample reuse disabled.");
-        if (ordinary.exports().isEmpty() || !ordinary.exports().equals(reload.exports()))
-            throw new IOException("Simulation exports differ. Keep sample reuse disabled.");
+        // Recheck the saved receipts as well. Two matching old nine-file receipts must fail.
+        checkInventory(ordinary.exports().keySet());
+        checkInventory(reload.exports().keySet());
+        for (var entry : ordinary.exports().entrySet()) {
+            if (entry.getValue() == null || !entry.getValue().equals(reload.exports().get(entry.getKey())))
+                throw new IOException("Simulation exports differ in " + entry.getKey() + ". Keep sample reuse disabled.");
+        }
         return ordinary.settings();
     }
 }

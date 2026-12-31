@@ -370,24 +370,101 @@ class SimPathsPreparedDefaultsTest {
         assertFalse(defaults.matchesSample(model,input));
     }
 
+    private Path writeExports() throws IOException {
+        Path csv = Files.createDirectory(root.resolve("csv"));
+        for (String name : List.of("AlignmentStatistics", "DemographicStatistics",
+                "HealthStatistics", "Household", "LabourStatistics", "WealthIncomeStatistics", "WellbeingByGender"))
+            Files.writeString(csv.resolve(name+".csv"), "run,time,value\n1,2019.0,30\n1,2020.0,45\n");
+        Files.writeString(csv.resolve("BenefitUnit.csv"),
+                "run,time,yBenUCReceivedFlag,yBenLegacyReceivedFlag\n1,2019,true,false\n1,2020,false,true\n");
+        Files.writeString(csv.resolve("Person.csv"),
+                "run,time,demEnterSample,yBenUCReceivedFlag,yBenNonUCReceivedFlag\n"
+                + "1,2019,InputData,true,false\n1,2020,InputData,false,true\n");
+        Files.writeString(csv.resolve("inheritance_balances.csv"), "year,total_net_wealth_2015_gbp\n2019,10\n2020,12\n");
+        Files.writeString(csv.resolve("inheritance_family_links.csv"), "year,valid_parent_references\n2019,2\n");
+        Files.writeString(csv.resolve("alignment_wealth_flows.csv"), "year,event\n");
+        Files.writeString(csv.resolve("inheritance_death_events.csv"), "year,death_cause\n");
+        Files.writeString(csv.resolve("inheritance_orphan_exits.csv"), "year,exit_reason\n");
+        Files.writeString(csv.resolve("inheritance_orphan_reassignments.csv"), "year,orphan_id\n");
+        Files.writeString(csv.resolve("inheritance_synthetic_matches.csv"), "year,intended_n\n");
+        Files.writeString(csv.resolve("inheritance_transfers.csv"), "year,asset\n2020,housing\n");
+        return csv;
+    }
+
     @Test void releaseCheckKeepsSeedOrderCoverageAndBenefitFlags() throws Exception {
-        Path csv = root.resolve("Person.csv");
-        Files.writeString(csv,"time,demEnterSample,flag\n2019,InputData,true\n2020,InputData,false\n");
-        String ordinary = SimPathsSampleCheck.export(csv,false,2019,2020);
-        assertThrows(IOException.class,()->SimPathsSampleCheck.export(csv,true,2019,2020));
-        Files.writeString(csv,"flag,time,demEnterSample\ntrue,2019,ProcessedInputData\nfalse,2020,ProcessedInputData\n");
-        assertEquals(ordinary,SimPathsSampleCheck.export(csv,true,2019,2020));
-        assertThrows(IOException.class,()->SimPathsSampleCheck.export(csv,true,2019,2021));
-        Files.writeString(csv,Files.readString(csv).replace("false","true"));
-        String changed = SimPathsSampleCheck.export(csv,true,2019,2020);
-        assertNotEquals(ordinary,changed);
+        Path csv = writeExports(), person = csv.resolve("Person.csv");
+        var ordinary = SimPathsSampleCheck.collectExports(csv,false,2019,2020);
+        assertEquals(17,ordinary.size());
+        assertThrows(IOException.class,()->SimPathsSampleCheck.export(person,true,2019,2020));
+        Files.writeString(person,"yBenUCReceivedFlag,time,demEnterSample,run,yBenNonUCReceivedFlag\n"
+                + "true,2019,ProcessedInputData,1,false\nfalse,2020,ProcessedInputData,1,true\n");
+        var reload = SimPathsSampleCheck.collectExports(csv,true,2019,2020);
+        assertEquals(ordinary,reload);
+        assertThrows(IOException.class,()->SimPathsSampleCheck.export(person,true,2019,2021));
         var settings = parameters(model);
-        var baseline = new SimPathsSampleCheck.Result(settings,"initial",Map.of("Person",ordinary));
+        var baseline = new SimPathsSampleCheck.Result(settings,"initial",ordinary);
         var save = new SimPathsSampleCheck.Result(settings,"initial",Map.of());
-        var different = new SimPathsSampleCheck.Result(settings,"initial",Map.of("Person",changed));
-        var reordered = new SimPathsSampleCheck.Result(settings,"other",baseline.exports());
-        assertEquals(settings,SimPathsSampleCheck.compare(2019,baseline,save,baseline));
-        assertThrows(IOException.class,()->SimPathsSampleCheck.compare(2019,baseline,save,different));
+        var repeated = new SimPathsSampleCheck.Result(settings,"initial",reload);
+        var reordered = new SimPathsSampleCheck.Result(settings,"other",reload);
+        assertEquals(settings,SimPathsSampleCheck.compare(2019,baseline,save,repeated));
         assertThrows(IOException.class,()->SimPathsSampleCheck.compare(2019,baseline,save,reordered));
+
+        for (String name : List.of("Person.csv","BenefitUnit.csv","inheritance_transfers.csv","inheritance_balances.csv")) {
+            Path file = csv.resolve(name);
+            String original = Files.readString(file);
+            Files.writeString(file, original.replace("false","true").replace("housing","financial").replace(",12",",15"));
+            var changed = new SimPathsSampleCheck.Result(settings,"initial",
+                    SimPathsSampleCheck.collectExports(csv,true,2019,2020));
+            assertTrue(assertThrows(IOException.class,()->SimPathsSampleCheck.compare(2019,baseline,save,changed))
+                    .getMessage().contains(name));
+            Files.writeString(file,original);
+        }
+    }
+
+    @Test void requireExactInventoryDuringCollectionAndWhenReadingReceipts() throws Exception {
+        Path csv = writeExports();
+        var old = SimPathsSampleCheck.collectExports(csv,false,2019,2020);
+        old.keySet().removeIf(name -> name.startsWith("inheritance_") || name.startsWith("alignment_"));
+        assertEquals(9,old.size());
+        var partial = new SimPathsSampleCheck.Result(parameters(model),"initial",old);
+        var save = new SimPathsSampleCheck.Result(parameters(model),"initial",Map.of());
+        assertThrows(IOException.class,()->SimPathsSampleCheck.compare(2019,partial,save,partial));
+        Path event = csv.resolve("inheritance_orphan_exits.csv"), extra = csv.resolve("unrelated.csv");
+        Files.copy(event,extra);
+        assertThrows(IOException.class,()->SimPathsSampleCheck.collectExports(csv,false,2019,2020));
+        Files.delete(event);
+        var wrong = assertThrows(IOException.class,()->SimPathsSampleCheck.collectExports(csv,false,2019,2020));
+        assertTrue(wrong.getMessage().contains("inheritance_orphan_exits.csv"));
+        assertTrue(wrong.getMessage().contains("unrelated.csv"));
+        Files.delete(extra);
+        assertThrows(IOException.class,()->SimPathsSampleCheck.collectExports(csv,false,2019,2020));
+    }
+
+    @Test void distinguishAnnualSnapshotsInitialAuditAndSparseEvents() throws Exception {
+        Path csv = writeExports();
+        for (String name : List.of("Household.csv","inheritance_balances.csv","inheritance_family_links.csv")) {
+            Path file = csv.resolve(name);
+            var lines = Files.readAllLines(file);
+            Files.write(file,lines.subList(0,lines.size()-1));
+            assertThrows(IOException.class,()->SimPathsSampleCheck.export(file,false,2019,2020));
+        }
+        Path units = csv.resolve("BenefitUnit.csv");
+        Files.writeString(units,"run,time,yBenUCReceivedFlag\n1,2019,true\n1,2020,false\n");
+        assertThrows(IOException.class,()->SimPathsSampleCheck.export(units,false,2019,2020));
+        Path family = csv.resolve("inheritance_family_links.csv");
+        for (String rows : List.of("2020,5\n","2019,2\n2019,2\n")) {
+            Files.writeString(family,"year,valid_parent_references\n"+rows);
+            assertThrows(IOException.class,()->SimPathsSampleCheck.export(family,false,2019,2020));
+        }
+        Path event = csv.resolve("inheritance_transfers.csv");
+        for (String invalid : List.of("", "year\n", "year,year\n", "time,asset\n", "year,asset\n2020\n",
+                "year,asset\n2019.5,land\n","year,asset\n2021,land\n","year,asset\nNaN,land\n")) {
+            Files.writeString(event,invalid);
+            assertThrows(IOException.class,()->SimPathsSampleCheck.export(event,false,2019,2020));
+        }
+        Files.writeString(event,"year,asset\n2019,land\n2019,house\n");
+        var original = SimPathsSampleCheck.export(event,false,2019,2020);
+        Files.writeString(event,"year,asset\n2019,house\n2019,land\n");
+        assertNotEquals(original,SimPathsSampleCheck.export(event,false,2019,2020));
     }
 }

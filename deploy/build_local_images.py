@@ -37,6 +37,8 @@ def main(argv=None):
     parser.add_argument('--tag-suffix', default='', help='Optional unique candidate suffix; preserves existing interactive aliases')
     parser.add_argument('--visualiser-bundle', type=Path,
                         help='Matched SingleRun worker and dashboard for a tagged candidate')
+    parser.add_argument('--paired-build', type=Path,
+                        help='Use the tested SingleRun JAR identified by this paired build receipt')
     args = parser.parse_args(argv)
     extra = ()
     if args.visualiser_bundle:
@@ -54,7 +56,12 @@ def main(argv=None):
     packager = args.repo / f'deploy/web-{profile}/package_image.py'
     if not packager.is_file():
         parser.error(f'Missing packager for {profile} in {args.repo}')
-    if not (args.repo / 'singlerun.jar').is_file():
+    if args.paired_build:
+        receipt = args.paired_build.expanduser().absolute()
+        paired = runpy.run_path(str(args.repo / 'deploy/singlerun/paired_build.py'))
+        paired['verify'](args.repo, receipt)
+        extra += ('--paired-build', str(receipt))
+    elif not (args.repo / 'singlerun.jar').is_file():
         parser.error('Build SimPaths with Maven first: singlerun.jar is missing')
 
     shared = load_web_tool('local_images.py', args.frontend)

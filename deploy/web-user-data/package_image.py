@@ -11,8 +11,8 @@ import runpy
 context = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'singlerun/image_context.py'))
 
 
-def package(repo, output, visualiser_bundle=None):
-    context['package']('user-data', repo, output, visualiser_bundle)
+def package(repo, output, visualiser_bundle=None, paired_build=None):
+    context['package']('user-data', repo, output, visualiser_bundle, paired_build)
 
 
 if __name__ == '__main__':

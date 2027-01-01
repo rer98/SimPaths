@@ -31,15 +31,69 @@ For a user-data candidate with the SingleRun Visualiser, see
 [Package the worker and dashboard](singlerun/README.md#package-the-worker-and-dashboard).
 Ordinary builds omit the Visualiser. The candidate uses a separate tag.
 
+## Check the paired UK build
+
+For a full SingleRun release, agree what to include and defer, then select
+the reviewed SimPaths commit. Start in a clean SimPaths checkout with the
+[upstream source review](UPSTREAM_MODEL_UPGRADE.md#check-the-ported-model-against-the-release)
+completed. Use Python 3.11 or later, JDK 25, Git and Maven with the required
+dependencies and plugins already cached. The core repository must contain
+the commit selected in [paired_build.py](singlerun/paired_build.py). Its
+working branch can be different. The current selection includes the desktop
+controller correction from `bc4338b7`.
+
+Set `CORE_REPO` to the local JAS-mine-core repository, `MODEL_COMMIT` to the
+approved full SimPaths commit and `BUILD_DIR` to a new private directory
+outside both repositories. The build uses the committed source files and
+never installs a snapshot into Maven. Use `--maven-repo PATH` for a separate
+offline cache. The command prints the receipt path only after a successful
+build. Stop if any step fails.
+
+```bash
+PAIR=$(python3 -IB deploy/singlerun/paired_build.py build \
+  --core "${CORE_REPO:?Select the core repository}" \
+  --model-commit "${MODEL_COMMIT:?Select the reviewed model commit}" \
+  --output "${BUILD_DIR:?Choose a new build directory}") &&
+python3 -IB deploy/singlerun/paired_build.py verify "$PAIR"
+```
+
+Keep both JARs and `build.log` beside the receipt. Record its SHA-256 filename
+independently with the release evidence. Only use receipts from a trusted build.
+Set `PREVIOUS_JAR` and `PREVIOUS_SHA256` from the last deployment record to
+list the added, changed and removed files before simulation testing.
+
+```bash
+python3 -IB deploy/singlerun/paired_build.py compare "$PAIR" \
+  --previous "${PREVIOUS_JAR:?Locate the deployed JAR archive}" \
+  --previous-sha256 "${PREVIOUS_SHA256:?Use the recorded deployment hash}"
+```
+
+Review the actual changes, including compiler metadata and inner classes.
+The check covers both launcher entry points, all non-module classes, the
+two SimPaths desktop window overrides and the reviewed runtime libraries.
+It exercises core parameter history and the editor, then runs desktop and
+web probes against the packaged SingleRun JAR. The desktop check logs the
+immediate start-year edit separately because that listener runs before Save.
+The web check verifies rejection of a change to the prepared year and a
+single history entry after repeated end-year edits. Scientific comparisons,
+browser checks, image qualification and approval remain separate.
+
+On an upgrade, review the pinned core revision, [runtime paths and hashes](singlerun/paired/runtime.tsv),
+Objenesis test dependency, Java probes, workbook expectations and any
+new overlapping classes. Check changes against the approved dependency
+inventory before updating the pins. Never generate new expectations from
+an unreviewed candidate just to clear a failing check.
+
 ## Full image builds
 
-Build/install the matching JAS-mine-core and package SimPaths with Java 25 and
-Maven before packaging a code release. From the SimPaths repository, create a
-new build context outside the checkout, for example:
+Use the paired receipt when creating a release context. For a build with
+the Visualiser, use [the worker and dashboard instructions](singlerun/README.md#package-the-worker-and-dashboard).
+For a standalone context without the Visualiser, run the following.
 
 ```bash
 user_data_context=$(mktemp -d)/user-data
-python3 deploy/web-user-data/package_image.py --output "$user_data_context"
+python3 deploy/web-user-data/package_image.py --output "$user_data_context" \
+  --paired-build "${PAIR:?Select the verified UK build receipt}"
 docker build -t simpaths-interactive:uk-user-data "$user_data_context"
 ```
 
@@ -48,8 +102,15 @@ they contain large copies of the supplied data. Prefer the SimPaths entry point 
 repeated local builds, which handles context cleanup and free-space checks:
 
 ```bash
-python3 deploy/build_local_images.py --tag-suffix local-test
+python3 deploy/build_local_images.py --tag-suffix local-test \
+  --paired-build "${PAIR:?Select the verified UK build receipt}"
 ```
+
+With `--paired-build`, both tools verify the receipt against the current
+model and reviewed core, then use the tested SingleRun JAR from the build
+directory. The packager checks the copied JAR again. Local development
+commands without that option still use the checkout's `singlerun.jar`
+and provide no paired build evidence.
 
 The builder accepts only `--profile user-data` and defaults to it.
 The [UK SingleRun rehearsal](MAINTAINER_GUIDE.md#uk-singlerun-security-rehearsal)

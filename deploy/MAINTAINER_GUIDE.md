@@ -375,8 +375,12 @@ exercise uploads separately. Neither case needs a second model image.
 **The ordinary interactive image builder omits
 the Visualiser unless you supply a verified bundle.**
 
-1. Start with clean, matching SimPaths, JAS-mine-core and JAS-mine-web
-   revisions. Record the model and web revisions, JAR digest, approved
+1. Agree the intended changes, omissions and shared tests before qualification.
+   Start with clean, matching SimPaths, JAS-mine-core and JAS-mine-web
+   revisions. For a full Java build, [build and check the paired UK JARs](WEB_IMAGES.md#check-the-paired-uk-build).
+   Review the comparison with the previous deployment and keep the receipt
+   path in `PAIR` for the image builder. Record the model and web revisions,
+   receipt digest, JAR digest, approved
    public input inventory, Visualiser revision and bundle manifest digest.
    Check the year, policy files, preparation workbooks and output columns
    against the release being packaged. Exclude local uploads, generated
@@ -405,12 +409,13 @@ the Visualiser unless you supply a verified bundle.**
 
 ### Interactive images without the Visualiser
 
-After compiling core and SimPaths, use a
-fresh tag for local acceptance. Run this example from the SimPaths checkout.
+After the paired UK build, use a fresh tag for local acceptance.
+Run this example from the SimPaths checkout.
 
 ```bash
 suffix="candidate-$(date -u +%Y%m%d-%H%M%S)"
-python3 -B deploy/build_local_images.py --profile user-data --tag-suffix "$suffix"
+python3 -B deploy/build_local_images.py --profile user-data --tag-suffix "$suffix" \
+  --paired-build "${PAIR:?Select the verified UK build receipt}"
 ```
 
 Omitting `--profile` also selects user-data. An untagged build

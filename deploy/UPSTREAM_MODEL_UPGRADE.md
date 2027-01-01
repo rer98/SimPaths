@@ -342,6 +342,14 @@ remain useful for historical verification only. The check covers the POM,
 Java and resources under `src/main`. Check model inputs, the web core,
 packaging, compiled artifact provenance and runtime behaviour separately.
 
+For UK SingleRun, follow [Check the paired UK build](WEB_IMAGES.md#check-the-paired-uk-build).
+Run the source review first. Check the core selection and runtime inventory
+when changing releases. Test the desktop Save controller with the packaged
+SimPaths parameter window and test web updates against the same JAR. Preserve
+the receipt, comparison with the previous release and the agreed exclusions.
+The MultiRun launcher comparison covers packaging only. Coordinate its
+separate acceptance and rollout with the MultiRun maintainer.
+
 ## Record to complete during each upgrade
 
 Copy this table into the release notes for the country and version. Supplement

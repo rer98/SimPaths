@@ -1,0 +1,11 @@
+<!-- (C) Copyright 2027, by Ross Richardson
+Offline packaging check for the selected JAS-mine-core and UK SimPaths commits.
+@author ross richardson -->
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>local</groupId>
+  <artifactId>paired-source-check</artifactId>
+  <version>1</version>
+  <packaging>pom</packaging>
+  <modules><module>core</module><module>model</module></modules>
+</project>

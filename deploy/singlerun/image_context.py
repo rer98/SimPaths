@@ -18,12 +18,17 @@ STARTUP = {
 }
 
 
-def package(profile, repo, output, visualiser_bundle=None):
+def package(profile, repo, output, visualiser_bundle=None, paired_build=None):
     startup = STARTUP[profile]
     repo, output = repo.resolve(), output.resolve()
     if output.exists() or output.is_relative_to(repo) or repo.is_relative_to(output):
         raise ValueError('Use a new context directory outside the repository')
     jar = repo / 'singlerun.jar'
+    if paired_build:
+        if profile != 'user-data':
+            raise ValueError('Paired builds are for the UK user-data profile')
+        paired = runpy.run_path(str(Path(__file__).with_name('paired_build.py')))
+        jar, jar_digest = paired['verify'](repo, paired_build)
     with zipfile.ZipFile(jar) as archive:
         if not {f'simpaths/experiment/{startup}.class',
                 'simpaths/experiment/SimPathsInputCompaction.class',
@@ -72,7 +77,8 @@ def package(profile, repo, output, visualiser_bundle=None):
         selected.append(source / 'FILE_DESCRIPTIONS.md')
     deployment = repo / f'deploy/web-{profile}'
     copies = [(p, p.relative_to(repo)) for p in selected]
-    copies += [(repo / name, Path(name)) for name in ['singlerun.jar', 'webserver.properties', 'license.txt', 'COPYRIGHT.md']]
+    copies += [(repo / name, Path(name)) for name in ['webserver.properties', 'license.txt', 'COPYRIGHT.md']]
+    copies.append((jar, Path('singlerun.jar')))
     copies += [(deployment / name, Path(name)) for name in ['Dockerfile', 'README.md']]
     if visualiser_bundle:
         # Keep the dashboard out of the image and the worker out of the web directory.
@@ -91,7 +97,14 @@ def package(profile, repo, output, visualiser_bundle=None):
     for source, relative in copies:
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
+        if paired_build and relative == Path('singlerun.jar'):
+            pending = target.with_suffix('.pending')
+            shutil.copy2(source, pending)
+            if paired['sha'](pending) != jar_digest:
+                raise ValueError('SingleRun JAR changed during context creation')
+            pending.rename(target)
+        else:
+            shutil.copy2(source, target)
     if visualiser_bundle:
         fragment = (repo/'deploy/singlerun/Dockerfile.inc').read_text()
         with (output/'Dockerfile').open('a') as dockerfile:
@@ -107,5 +120,9 @@ def main(profile, description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--visualiser-bundle', type=Path, help='Include the verified private SingleRun worker')
+    if profile == 'user-data':
+        parser.add_argument('--paired-build', type=Path, help='Use the JAR from a verified paired build receipt')
     args = parser.parse_args()
-    package(profile, Path(__file__).resolve().parents[2], args.output.expanduser(), args.visualiser_bundle)
+    receipt = getattr(args, 'paired_build', None)
+    package(profile, Path(__file__).resolve().parents[2], args.output.expanduser(), args.visualiser_bundle,
+            receipt.expanduser().absolute() if receipt else None)

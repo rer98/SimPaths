@@ -15,8 +15,9 @@ Build one tagged UK user-data candidate for both uploads and **Use defaults**.
 Package the worker inside the model image and install the dashboard separately.
 Ordinary builds omit both.
 
-Use clean, reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web. Build the
-matching Java 25 jars as described in [WEB_IMAGES.md](../WEB_IMAGES.md).
+Use clean, reviewed checkouts of SimPaths, JAS-mine-core and JAS-mine-web.
+For a full release, [check the paired UK build](../WEB_IMAGES.md#check-the-paired-uk-build)
+and keep the verified receipt path in `PAIR` for both commands below.
 Use Python 3.11 or later for packaging and the official Linux x64 Node
 22.24.0 distribution on PATH, with its LICENSE beside the bin directory.
 
@@ -66,7 +67,8 @@ For a context-only rehearsal use a new path with room for the public inputs
 and worker.
 
 ```bash
-python3 -B deploy/web-user-data/package_image.py --output "$CONTEXT" --visualiser-bundle "$BUNDLE"
+python3 -B deploy/web-user-data/package_image.py --output "$CONTEXT" --visualiser-bundle "$BUNDLE" \
+  --paired-build "${PAIR:?Select the verified UK build receipt}"
 ```
 
 For a local Docker candidate, use the usual builder with a fresh suffix.
@@ -77,7 +79,8 @@ default on the context and Docker filesystems.
 ```bash
 suffix="visualiser-$(date -u +%Y%m%d-%H%M%S)"
 python3 -B deploy/build_local_images.py --profile user-data --frontend "$JASMINE_WEB" \
-  --visualiser-bundle "$BUNDLE" --tag-suffix "$suffix"
+  --visualiser-bundle "$BUNDLE" --tag-suffix "$suffix" \
+  --paired-build "${PAIR:?Select the verified UK build receipt}"
 image="simpaths-interactive:uk-user-data-$suffix"
 docker image inspect --format '{{.Id}} {{index .Config.Labels "org.simpaths.visualiser.bundle"}}' "$image"
 ```

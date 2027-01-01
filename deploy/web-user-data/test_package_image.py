@@ -111,6 +111,12 @@ class PackagingTests(unittest.TestCase):
                 for name in ('SimPathsDefaultPackage', 'SimPathsPreparedDefaults', 'SimPathsPreparedPopulation',
                              'SimPathsDonorInflation', 'SimPathsPreparedDonors', 'SimPathsPreparedDonors$Reuse', 'SimPathsSampleCheck'):
                     archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
+            for name in ('SimPathsEconomicWorkbook', 'SimPathsEconomicWorkbook$Invalid', 'SimPathsEconomicWorkbook$Observations'):
+                with self.assertRaisesRegex(ValueError, 'verified SingleRun defaults'):
+                    module.package(repo, output)
+                self.assertFalse(output.exists())
+                with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
+                    archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
             for name in ('microsim/web/server/SessionStorage.class', 'simpaths/experiment/SimPathsQuotaCheck.class'):
                 with self.assertRaisesRegex(ValueError, 'Docker quota check'):
                     module.package(repo, output)

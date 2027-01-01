@@ -166,9 +166,25 @@ and your settings.
 
 ## Parameter workbooks and later input changes
 
-The only optional startup workbook is `economic_time_series.xlsx`. On its
-`inflation` sheet, use numeric years and positive index values in the
-`Year` and `Value` columns, with one row per year and no formulas.
+The only optional startup workbook is `economic_time_series.xlsx`.
+Start with a copy of the supplied workbook and keep all ten economic
+worksheets and their headings. The model reads the starting values by
+heading and the annual series by column position.
+
+- Keep whole years in column A and values in column B. You can add notes
+  from column C onwards. Avoid repeating `Year` or `Value` in those headings.
+- Enter both cells as numbers. Use **Paste Values** for calculated results
+  and convert numbers stored as text to numbers. For example, an error at
+  `carer_hourly_wage!B14` points to cell B14 on the carer wage sheet.
+- To omit an observation, delete the entire row. Clearing its cells can
+  leave an empty row that the model still reads on `inflation`, `gdp` and
+  `wage_growth`. The model's rules for filling gaps still apply.
+- On `inflation`, keep `Year` in A1 and `Value` in B1, with one positive
+  index value per year. The donor checks still require coverage for the
+  relevant years.
+
+If a replacement fails the upload check, your previous upload and active
+workbook are preserved.
 
 With the supplied policies, changing inflation in 2026 requires new matching
 keys. Changing only 2027 inflation leaves them valid. The cutoff follows the

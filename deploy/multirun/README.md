@@ -514,6 +514,13 @@ The 24 December reader can misread names such as `baseline_txt_reform.txt`.
 Rename the file to `baseline_reform.txt` before uploading. Existing prepared
 receipts remain readable, and new submissions recheck the schedule.
 
+For the UK 24 December upgrade, the Java preparation helper uses the same
+[economic workbook layout](../web-user-data/README.md#parameter-workbooks-and-later-input-changes)
+as SingleRun. Test it with the selected model JAR. The current batch worker
+reports a general preparation error. Before rollout, check that the service
+can show a validated worksheet name and cell address without forwarding
+workbook contents or raw worker exceptions.
+
 The internal platform bridge is `dataset_service.prepare_owned()`. Its caller
 supplies an authenticated owner and opaque upload IDs; JAS-mine-web resolves the
 private files and checks approval, ownership and hashes. A dataset is registered

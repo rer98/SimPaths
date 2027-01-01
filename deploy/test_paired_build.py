@@ -135,6 +135,7 @@ class Handoff(unittest.TestCase):
         names = ["simpaths/experiment/SimPaths" + name + ".class" for name in (
             "UserDataStartup", "InputCompaction", "DefaultPackage", "PreparedDefaults",
             "DonorInflation", "PreparedPopulation", "PreparedDonors", "PreparedDonors$Reuse",
+            "EconomicWorkbook", "EconomicWorkbook$Invalid", "EconomicWorkbook$Observations",
             "SampleCheck", "QuotaCheck")]
         names += ["microsim/web/server/" + name + ".class" for name in (
             "DatabaseQueryAccess", "BackendAuth", "WorkbookBudget", "SessionStorage")]

@@ -308,11 +308,7 @@ class SimPathsUserDataStartupTest {
         assertEquals(books, spec.get("filenames"));
         var example = root.resolve("workbook.xlsx");
         for (String name : books) {
-            try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
-                    var out = Files.newOutputStream(example)) {
-                book.createSheet("inflation");
-                book.write(out);
-            }
+            Files.write(example, SimPathsEconomicWorkbookTest.workbook(book -> {}));
             assertTrue(spec.get("label").toString().contains(name));
             try (var stream = Files.newInputStream(example)) { startup.upload(name,stream); }
             assertEquals(-1L, Files.mismatch(example,startup.selectedFiles(startup.defaultsRequest()).get("model_parameters/"+name)));
@@ -344,10 +340,7 @@ class SimPathsUserDataStartupTest {
         var csv = Files.readAllBytes(input.resolve("InitialPopulations/training/training_population_initial_UK_2019.csv"));
         var txt = String.join("\t", simpaths.data.Parameters.DONOR_POLICY_VARIABLES).getBytes();
         var original = input.resolve("model_parameters").resolve(workbook);
-        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(original)) {
-            book.createSheet("inflation");
-            book.write(out);
-        }
+        Files.write(original, SimPathsEconomicWorkbookTest.workbook(book -> {}));
         var excel = Files.readAllBytes(original);
         var valid = Map.of(population, csv, policy, txt, workbook, excel);
         var wrong = Map.of(population, txt, policy, csv, workbook,
@@ -360,6 +353,30 @@ class SimPathsUserDataStartupTest {
             assertArrayEquals(valid.get(path), Files.readAllBytes(work.resolve("uploads").resolve(path)));
         }
         assertEquals(valid.keySet().stream().sorted().toList(),startup.describe().get("candidateFiles"));
+    }
+
+    @Test void rechecksTheSelectedWorkbookBeforeReviewAndPreparation() throws Exception {
+        var input = examples(2021);
+        var active = input.resolve(SimPathsUserDataStartup.ECONOMIC);
+        var work = root.resolve("stage");
+        var original = SimPathsEconomicWorkbookTest.workbook(book -> {});
+        Files.write(active, original);
+        var startup = new SimPathsUserDataStartup(input,work);
+        startup.initialiseExamples();
+        var request = startup.defaultsRequest();
+        startup.upload("economic_time_series.xlsx", new ByteArrayInputStream(original));
+        startup.reviewRequest(request);
+        Files.write(work.resolve("uploads/economic_time_series.xlsx"),
+                SimPathsEconomicWorkbookTest.workbook(book -> book.getSheet("gdp").createRow(7)));
+        var messages = new ArrayList<String>();
+        var review = assertThrows(IOException.class, () -> startup.reviewRequest(request));
+        var prepare = assertThrows(IOException.class, () -> startup.prepareRequest(request,messages::add));
+        assertTrue(review.getMessage().contains("gdp, row 8"));
+        assertEquals(review.getMessage(),prepare.getMessage());
+        assertTrue(messages.isEmpty());
+        assertArrayEquals(original,Files.readAllBytes(active));
+        startup.discardUploads();
+        startup.reviewRequest(request);
     }
 
     @Test void missingPopulationDoesNotOfferDefaultsOrSilentlyChooseAnotherYear() throws Exception {

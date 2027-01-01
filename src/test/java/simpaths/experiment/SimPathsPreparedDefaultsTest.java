@@ -60,7 +60,7 @@ class SimPathsPreparedDefaultsTest {
                 row.createCell(0).setCellValue(year);
                 row.createCell(1).setCellValue(year == changeYear ? 101.5 : 100);
             }
-            book.createSheet("wage_growth").createRow(1).createCell(1).setCellValue(wage);
+            SimPathsEconomicWorkbookTest.addOtherSeries(book, wage);
             book.write(out);
         }
         return path;
@@ -200,6 +200,22 @@ class SimPathsPreparedDefaultsTest {
         var extrapolated = List.of(List.of("b.txt","2020","2030",""));
         assertTrue(SimPathsDonorInflation.read(file,extrapolated).isEmpty());
         assertFalse(SimPathsDonorInflation.matches(Map.of(),file,extrapolated));
+    }
+
+    @Test void rechecksChangedWorkbookBeforeEitherPreparedCopy() throws Exception {
+        var image = forModel(home,jar,false);
+        Path file = input.resolve(SimPathsUserDataStartup.ECONOMIC);
+        try (var in=Files.newInputStream(file); var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(in)) {
+            book.getSheet("wage_growth").getRow(1).getCell(1).setCellFormula("1+1");
+            try (var out=Files.newOutputStream(file)) { book.write(out); }
+        }
+        var before = hash(file);
+        var defaultsFailure = assertThrows(IOException.class, () -> image.stage(input,sources));
+        var donorsFailure = assertThrows(IOException.class, () -> image.donors().stage(input,2019,rows,Long.MAX_VALUE));
+        for (var failure : List.of(defaultsFailure, donorsFailure))
+            assertTrue(failure.getMessage().contains("wage_growth!B2"),failure::getMessage);
+        assertEquals(before,hash(file));
+        for (String name : OUTPUTS) assertFalse(Files.exists(input.resolve(name)));
     }
 
     @Test void invalidInflationCannotReachInstallation() throws Exception {

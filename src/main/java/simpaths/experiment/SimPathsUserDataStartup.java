@@ -228,7 +228,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                 throw new IllegalArgumentException("Startup workbooks: choose " + String.join(" or ", PREPARATION_WORKBOOKS)
                         + ". Use Input Files for other model parameters and the policy schedule table for policies.");
             limit = WorkbookBudget.MAX_FILE_BYTES;
-            validate = file -> validateWorkbook(file, path);
+            validate = SimPathsEconomicWorkbook::validateAfterBudget;
         }
         StartupUploads.store(uploads, path, body, limit, 2L<<30, 1L<<30, validate);
         ready = false;
@@ -389,6 +389,8 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                 throw new IllegalArgumentException("UKMOD: " + e.getValue().getFileName() + " is missing from the selected source. Check the schedule.");
             throw new IllegalArgumentException("Missing parameter workbook: " + e.getKey());
         }
+        // Review the effective selection, including default workbooks and replacements retained on disk.
+        if (files.containsKey(ECONOMIC)) SimPathsEconomicWorkbook.validate(files.get(ECONOMIC));
         validatePopulationHeader(files.get("InitialPopulations/"+pop));
         var policies = new ArrayList<>(rows);
         policies.sort(Comparator.comparingInt(row -> Integer.parseInt(row.get(1))));
@@ -410,24 +412,6 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         } catch (IOException e) {
             throw new IllegalArgumentException("Cannot read the UKMOD header in " + name + ".", e);
         }
-    }
-
-    private static void validateWorkbook(Path file, String name) {
-        // WorkbookBudget has already checked the archive. Read sheet names without loading the data cells.
-        String required = "inflation";
-        try (var pkg = org.apache.poi.openxml4j.opc.OPCPackage.open(file.toFile(),
-                org.apache.poi.openxml4j.opc.PackageAccess.READ)) {
-            var sheets = (org.apache.poi.xssf.eventusermodel.XSSFReader.SheetIterator)
-                    new org.apache.poi.xssf.eventusermodel.XSSFReader(pkg).getSheetsData();
-            while (sheets.hasNext()) {
-                try (var sheet = sheets.next()) {
-                    if (required.equalsIgnoreCase(sheets.getSheetName())) return;
-                }
-            }
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Choose a readable Excel workbook for " + name + ".", e);
-        }
-        throw new IllegalArgumentException(name + " must contain the " + required + " worksheet.");
     }
 
     private static void validatePopulationHeader(Path path) {

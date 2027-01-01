@@ -7,7 +7,6 @@ package simpaths.experiment;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-import microsim.web.server.WorkbookBudget;
 import org.apache.poi.ss.usermodel.*;
 import simpaths.data.Parameters;
 import simpaths.model.taxes.KeyFunction4;
@@ -24,7 +23,8 @@ final class SimPathsDonorInflation {
     // Compare raw observations exactly. Even a small change can cross a matching
     // threshold. Keep the original file hash separately for provenance and samples.
     static Map<Integer, Double> read(Path file, List<List<String>> schedule) throws IOException {
-        WorkbookBudget.validate(file, SimPathsUserDataStartup.ECONOMIC);
+        // Both the isolated worker and the reuse checks read the actual staged copy here.
+        SimPathsEconomicWorkbook.validate(file);
         try (var stream = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS);
              var book = WorkbookFactory.create(stream)) {
             var sheet = book.getSheet("inflation");

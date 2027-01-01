@@ -586,6 +586,16 @@ workbook edits. Missing coverage or gaps disable this shortcut. Reject
 malformed inflation data and ambiguous headers. Rebuild older packages
 when moving to this receipt version. Keep saved population reuse off.
 
+For each new release, compare `SimPathsEconomicWorkbook` with the sheets
+and columns read by `Parameters.readEconomicTimeSeriesStartValues` and
+`loadTimeSeriesFactorMaps`. Run `SimPathsEconomicWorkbookTest` and check
+the [workbook instructions](web-user-data/README.md#parameter-workbooks-and-later-input-changes)
+against the supplied example. Exercise both packaged adapters with shifted
+and duplicated headings, cached formulas, numeric text, notes, stored
+blank rows and omitted years. Verify that a refused upload preserves the
+previous candidate and that a changed staged copy cannot reuse prepared
+data. Check the worksheet and cell reported to the user in each service.
+
 #### Repeating the comparison
 
 1. Use isolated directories. Prepare a fresh control with the early calls

@@ -1,5 +1,5 @@
 /* (C) Copyright 2026, by Ross Richardson
- * Check sidebar setup and parameter limits for user data and training profiles.
+ * Check sidebar setup and parameter limits for the UK web profile and the desktop.
  * @author ross richardson
  */
 package simpaths.experiment;
@@ -13,41 +13,39 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SimPathsSidebarTest {
-    @Test void userDataDoesNotConsultQuickStart() throws Exception {
+    @Test void userDataAcceptsVariablePopulationAndRequiresPreparedInputs() throws Exception {
         var field = SimPathsStart.class.getDeclaredField("webProfile");
         field.setAccessible(true);
         var previous = field.get(null);
-        try (var quick = mockStatic(SimPathsQuickStart.class);
-             var startup = mockStatic(SimPathsUserDataStartup.class)) {
-            var profile = new SimPathsStartupConfig(Country.UK, 2021, 2026, 50000, 606L, true, false, 111.6);
+        try (var startup = mockStatic(SimPathsUserDataStartup.class)) {
+            var profile = new SimPathsStartupConfig(Country.UK, 2021, 2026, 50000, 606L, true, 111.6);
             field.set(null, profile);
             var builder = new SimPathsStart();
             // The cold parameter request constructs the model before it asks for constraints.
             builder.buildExperiment(mock(SimulationEngine.class));
-            assertEquals(profile.constraints(false), builder.parameterConstraints());
+            startup.verify(() -> SimPathsUserDataStartup.attach(any(simpaths.model.SimPathsModel.class)));
+            assertEquals(profile.constraints(), builder.parameterConstraints());
             builder.validateWebBuildParameters(Map.of("popSize", 5000));
             startup.verify(SimPathsUserDataStartup::requireReady);
             assertThrows(IllegalArgumentException.class,
                     () -> builder.validateWebBuildParameters(Map.of("startYear", 2022)));
-            quick.verifyNoInteractions();
+            assertThrows(IllegalArgumentException.class,
+                    () -> builder.validateWebBuildParameters(Map.of("popSize", 50001)));
+            startup.verifyNoMoreInteractions();
         } finally {
             field.set(null, previous);
         }
     }
 
-    @Test void onlyPreparedTrainingUsesFixedPopulationRules() throws Exception {
+    @Test void desktopHasNoWebConstraints() throws Exception {
         var field = SimPathsStart.class.getDeclaredField("webProfile");
         field.setAccessible(true);
         var previous = field.get(null);
-        try (var quick = mockStatic(SimPathsQuickStart.class)) {
-            var builder = new SimPathsStart();
+        try {
             field.set(null, null);
+            var builder = new SimPathsStart();
             assertTrue(builder.parameterConstraints().isEmpty());
-            var training = SimPathsStartupConfig.quickStart(20000);
-            field.set(null, training);
-            assertEquals(training.constraints(false), builder.parameterConstraints());
-            quick.when(SimPathsQuickStart::isEnabled).thenReturn(true);
-            assertEquals(training.constraints(true), builder.parameterConstraints());
+            assertDoesNotThrow(() -> builder.validateWebBuildParameters(Map.of("popSize", 50001)));
         } finally {
             field.set(null, previous);
         }

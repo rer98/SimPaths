@@ -29,6 +29,8 @@ OBJENESIS = "org/objenesis/objenesis/3.3/objenesis-3.3.jar"
 OBJENESIS_SHA = "02dfd0b0439a5591e35b708ed2f5474eb0948f53abf74637e959b8e4ef69bfeb"
 ECONOMIC = "input/model_parameters/economic_time_series.xlsx"
 LAUNCHERS = {"singlerun.jar": "SimPathsStart", "multirun.jar": "SimPathsMultiRun"}
+RETIRED_LAUNCHERS = {"simpaths/experiment/" + name for name in
+                     ("SimPathsQuickStart", "SimPathsTrainingStartup", "SimPathsWebBootstrap")}
 OVERRIDES = {"microsim/gui/shell/parameter/" + name + ".class"
              for name in ("ParameterFrame", "ParameterInspector")}
 PROBES = {"desktop": ("ModelParameterProbe", "PASS desktop Save recorded the end year once"),
@@ -134,6 +136,8 @@ def check_launchers(root, libraries):
         require([line for line in main if line.startswith("Main-Class:")] ==
                 ["Main-Class: simpaths.experiment." + entry], f"Wrong launcher in {name}")
         actual = {k: v for k, v in contents.items() if is_class(k)}
+        retired = [path for path in actual if path.removesuffix(".class").split("$", 1)[0] in RETIRED_LAUNCHERS]
+        require(not retired, f"Retired SingleRun classes in {name}: {retired}")
         require(actual == expected, f"Packaged classes differ from inputs in {name}")
         del contents["META-INF/MANIFEST.MF"]
         require(previous is None or previous == contents, "Launcher resources differ")

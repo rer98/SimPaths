@@ -15,6 +15,11 @@ and configurable training session are retired. The supplied training files
 remain essential for the bundled example. The packager installs the user
 guide as `/app/README.md` for the browser and assistant.
 
+Build from the [dedicated context](#full-image-builds). The repository root
+has no Dockerfile and excludes the working tree from Docker contexts. This
+keeps local inputs out of builds. The UK JARs omit the three retired web
+launchers. The paired build checks both JARs for accidental reintroduction.
+
 The two entry points `build_local_images.py` and `update_model_readmes.py` keep
 SimPaths profile, tag and guide selection here. Reusable Docker build, cleanup,
 README verification and catalogue publication operations live in JAS-mine-web's

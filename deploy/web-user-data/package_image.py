@@ -16,4 +16,4 @@ def package(repo, output, visualiser_bundle=None, paired_build=None):
 
 
 if __name__ == '__main__':
-    context['main']('user-data', __doc__)
+    context['main'](__doc__)

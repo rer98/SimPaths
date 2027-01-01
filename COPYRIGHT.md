@@ -208,7 +208,6 @@ Upstream baseline used to identify new files: `b223738b9cdf1d814cc3c6f09b04bc493
 - `deploy/multirun/test_prepare_inputs.py`
 
 - `.dockerignore`
-- `Dockerfile`
 - `WEB_QUICK_START.md`
 - `deploy/_workflow.py`
 - `deploy/MAINTAINER_GUIDE.md`
@@ -298,11 +297,8 @@ Upstream baseline used to identify new files: `b223738b9cdf1d814cc3c6f09b04bc493
 - `deploy/web-quickstart/package_image.py`
 - `deploy/web-quickstart/test_prepare_profile.py`
 - `deploy/web-quickstart/test_package_image.py`
-- `src/main/java/simpaths/experiment/SimPathsQuickStart.java`
 - `src/main/java/simpaths/experiment/SimPathsSetupService.java`
 - `src/main/java/simpaths/experiment/SimPathsStartupConfig.java`
-- `src/main/java/simpaths/experiment/SimPathsWebBootstrap.java`
-- `src/test/java/simpaths/experiment/SimPathsQuickStartTest.java`
 - `src/test/java/simpaths/experiment/SimPathsSetupServiceTest.java`
 - `src/test/java/simpaths/model/SimPathsDatabaseResourcesTest.java`
 - `src/test/java/simpaths/model/SimPathsModelTest.java`

@@ -345,13 +345,13 @@ class SimPathsUserDataStartupTest {
     @Test void protectedInflationCannotBeOverriddenAtBuild() {
         var current = SimPathsStartupConfig.userData(2021, List.of(List.of("a.txt","2015","2026","")));
         double index = new simpaths.model.SimPathsModel(simpaths.model.enums.Country.UK,2021).getInflation();
-        var rule = current.constraints(false).get("inflation");
+        var rule = current.constraints().get("inflation");
         assertEquals(rule.minimum(),rule.maximum());
         current.validateBuildParameters(Map.of("inflation",index,"wageGrowth",123.0));
         current.validateBuildParameters(Map.of());
         assertThrows(IllegalArgumentException.class, () -> current.validateBuildParameters(Map.of("inflation",index+1)));
         var later = SimPathsStartupConfig.userData(2021, List.of(List.of("b.txt","2025","2015","")));
-        assertFalse(later.constraints(false).containsKey("inflation"));
+        assertFalse(later.constraints().containsKey("inflation"));
         later.validateBuildParameters(Map.of("inflation",index+1));
     }
     @Test void webFieldsFollowReleaseAndExcludeUnsupportedOptimisation() {
@@ -376,13 +376,12 @@ class SimPathsUserDataStartupTest {
         assertEquals(model.getEndYear(),profile.endYear());
         assertEquals(model.getRandomSeedIfFixed(),profile.seed());
         assertEquals(2021,profile.startYear());
-        assertFalse(profile.training());
+        assertTrue(profile.includeObserver());
     }
     @Test void userProfileDoesNotInheritTrainingEndYearCeiling() {
         var user = SimPathsStartupConfig.userData(2019);
         assertDoesNotThrow(() -> user.validateBuildParameters(Map.of("endYear",2040)));
         assertThrows(IllegalArgumentException.class, () -> user.validateBuildParameters(Map.of("endYear",2018)));
-        assertThrows(IllegalArgumentException.class, () -> SimPathsStartupConfig.quickStart().validateBuildParameters(Map.of("endYear",2040)));
         assertNotNull(SimPathsUserDataStartup.readOnlyReason("UKMOD/UKMODpolicySchedule.xlsx",new InputEditingPolicy.State(false,true)));
         assertNull(SimPathsUserDataStartup.readOnlyReason("economic_time_series.xlsx",new InputEditingPolicy.State(false,true)));
     }

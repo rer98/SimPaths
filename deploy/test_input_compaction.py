@@ -17,7 +17,8 @@ class PatchArchiveTests(unittest.TestCase):
         sources=self.root/'src/main/java/simpaths/experiment';sources.mkdir(parents=True)
         for name in builder.NAMES:(sources/(name+'.java')).write_text('fictional '+name)
         self.entries={'META-INF/MANIFEST.MF':b'Manifest-Version: 1.0\n',
-            'simpaths/experiment/SimPathsTrainingStartup.class':b'old preparation class',
+            'simpaths/experiment/SimPathsTrainingStartup.class':b'legacy class to preserve',
+            'simpaths/experiment/SimPathsUserDataPreparation.class':b'old preparation class',
             'simpaths/model/SimPathsModel.class':b'unchanged scientific model',
             'org/h2/Driver.class':b'unchanged database dependency','empty/':b''}
         with zipfile.ZipFile(self.original,'w',compression=zipfile.ZIP_DEFLATED) as jar:
@@ -38,9 +39,12 @@ class PatchArchiveTests(unittest.TestCase):
         with zipfile.ZipFile(self.output) as jar:
             for name,body in self.entries.items():
                 if not builder.allowed(name):self.assertEqual(jar.read(name),body)
-            self.assertEqual(jar.read('simpaths/experiment/SimPathsTrainingStartup.class'),b'new SimPathsTrainingStartup')
+            self.assertEqual(jar.read('simpaths/experiment/SimPathsUserDataPreparation.class'), b'new SimPathsUserDataPreparation')
+            self.assertEqual(jar.read('simpaths/experiment/SimPathsTrainingStartup.class'), b'legacy class to preserve')
 
     def test_small_patch_contains_only_preparation_classes(self):
+        self.assertEqual(set(builder.NAMES), {'SimPathsInputCompaction', 'SimPathsUserDataPreparation'})
+        self.assertFalse(builder.allowed('simpaths/experiment/SimPathsTrainingStartup$Worker.class'))
         self.build(full=False)
         with zipfile.ZipFile(self.output) as jar:self.assertEqual(set(jar.namelist()),{builder.PREFIX+n+'.class' for n in builder.NAMES})
         self.assertEqual(self.original.read_bytes(),self.before)

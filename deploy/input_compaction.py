@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ('SimPathsInputCompaction', 'SimPathsTrainingStartup', 'SimPathsUserDataPreparation')
+NAMES = ('SimPathsInputCompaction', 'SimPathsUserDataPreparation')
 PREFIX = 'simpaths/experiment/'
 
 

@@ -62,9 +62,16 @@ same income reference year, 2017, for the inflation reuse check.
   Repeat those tests when matching rules change. The desktop method can
   leave a partial lookup after failure. Keep failure and retry tests before
   considering a shared implementation.
-- The legacy training and Quick Start Java classes remain in the source
-  tree. The supported SingleRun route uses user data and **Use defaults**.
-  Do not introduce a training-image requirement when testing the upgrade.
+- On 1 January the UK upgrade removed the fixed and configurable training
+  launchers and their model hooks. Check that the user-data entry point
+  still handles **Use defaults**, uploads and mixed inputs. Keep the public
+  survey, policy files, converter registration and prepared donor lookup.
+  The upstream desktop training workflow remains independent.
+- Before switching MultiRun, follow the 1 January handover in
+  `solveit_SimPathsWeb/MULTIRUN_PLAN.md`. The 2019 prepared-image importer
+  depends on its historical model JAR. The current batch input adapter uses
+  `SimPathsUserDataStartup`. Rebuild the public example from reviewed sources
+  for the new release and check permissions and per-seed outputs.
 - The review found no second lost write in the conflict resolutions. It
   cannot establish equivalence for every upload, database or stochastic
   outcome. Preserve the upstream benefit flags and ID counters.

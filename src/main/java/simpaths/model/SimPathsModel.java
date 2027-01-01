@@ -59,12 +59,7 @@ import java.util.random.RandomGenerator;
  */
 public class SimPathsModel extends AbstractSimulationManager implements EventListener {
 
-    @Transient private transient Runnable quickStartBuildValidation;
     @Transient private transient boolean preparedDonorLookup;
-
-    public void setQuickStartBuildValidation(Runnable validation) {
-        quickStartBuildValidation = validation;
-    }
 
     // SingleRun selects a private, already verified sample only after effective
     // parameters are known. Never enable global population persistence for this.
@@ -509,11 +504,6 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
             preparedDonorLookup = false;
             preparedSamplePath = userDataPreparation.get();
         }
-        if (quickStartBuildValidation != null) {
-            if (!PersistPopulation) throw new IllegalArgumentException("Quick Start requires processed-population reuse");
-            quickStartBuildValidation.run();
-        }
-
 
         // time check
         String outputPath = "./output/" + getEngine().getCurrentExperiment().runId;
@@ -586,7 +576,7 @@ public class SimPathsModel extends AbstractSimulationManager implements EventLis
             taxDatabaseUpdate();
             TaxDonorDataParser.populateDonorTaxUnitTables(country, false); // Populate tax unit donor tables from person data
         }
-        if (preparedDonorLookup || userDataPreparation != null || quickStartBuildValidation != null) {
+        if (preparedDonorLookup || userDataPreparation != null) {
             DonorLookup.initialise(java.nio.file.Path.of(RunDatabasePath), preparedDonorLookup && !flagUpdateCountry);
         } else {
             populateTaxdbReferences();

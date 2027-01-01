@@ -74,7 +74,7 @@ final class SimPathsVisualiser implements AutoCloseable {
             if (Files.isRegularFile(runtime.resolve("read.py"), LinkOption.NOFOLLOW_LINKS))
                 SimulationServer.setRunResults(session.new Charts(runtime));
             boolean overlap = "true".equalsIgnoreCase(System.getenv("SIMPATHS_VISUALISER_CONCURRENT_BUILD"))
-                    && !SimPathsQuickStart.isEnabled() && Runtime.getRuntime().availableProcessors() >= 2
+                    && Runtime.getRuntime().availableProcessors() >= 2
                     && java.lang.management.ManagementFactory.getOperatingSystemMXBean()
                         instanceof com.sun.management.OperatingSystemMXBean os
                     && os.getTotalMemorySize() >= 5 * 1024 * MIB;

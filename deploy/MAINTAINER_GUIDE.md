@@ -20,7 +20,9 @@ UK SingleRun has one supported profile, `simpaths-uk-user-data`. Follow
 [UK SingleRun with prepared defaults and the Visualiser](#uk-singlerun-with-prepared-defaults-and-the-visualiser).
 This one image supports uploads, mixed inputs and **Use defaults**.
 The fixed Quick Starts and configurable training session are retired.
-Skip historical sections 3 and 4 for new releases.
+The UK upgrade JARs no longer include those launchers. Historical sections
+3 and 4 require their original matching source, tools, JAR and 2019 inputs.
+For a new build use the [dedicated user-data context](WEB_IMAGES.md#full-image-builds).
 
 For MultiRun, use the separate
 [configuration and hosting adapters](multirun/README.md),

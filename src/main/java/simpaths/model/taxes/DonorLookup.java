@@ -106,11 +106,11 @@ public final class DonorLookup {
 
     private DonorLookup() {}
 
-    public static void initialise(Path database, boolean quickStartPilot) {
-        if (!quickStartPilot && !Parameters.getTaxdbReferences().isEmpty()) return;
+    public static void initialise(Path database, boolean usePreparedLookup) {
+        if (!usePreparedLookup && !Parameters.getTaxdbReferences().isEmpty()) return;
 
         Source source = null;
-        if (quickStartPilot) {
+        if (usePreparedLookup) {
             try {
                 source = Source.from(database);
                 if (source.equals(installedSource)) return;

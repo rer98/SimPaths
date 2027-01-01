@@ -55,34 +55,19 @@ public class SimPathsStart implements ExperimentBuilder, microsim.web.server.Web
 
     @Override
     public String inputReadOnlyReason(String path, microsim.input.InputEditingPolicy.State state) {
-        if (webProfile == null) return null;
-        if (!webProfile.training()) return SimPathsUserDataStartup.readOnlyReason(path, state);
-        return switch (path) {
-            case "UKMOD/UKMODpolicySchedule.xlsx" ->
-                    "Read-only: this training deployment replaces this file with the supplied training schedule during Build.";
-            case "UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx" ->
-                    "Read-only: schedule edits are not supported in this training deployment because they can conflict with donor data and retained model state.";
-            default -> null;
-        };
-    }
-
-    private static boolean usesPreparedTraining() {
-        return webProfile != null && webProfile.training() && SimPathsQuickStart.isEnabled();
+        return webProfile == null ? null : SimPathsUserDataStartup.readOnlyReason(path, state);
     }
 
     @Override
     public Map<String, microsim.parameter.ParameterConstraints.Rule> parameterConstraints() {
-        return webProfile == null ? Map.of() : webProfile.constraints(usesPreparedTraining());
+        return webProfile == null ? Map.of() : webProfile.constraints();
     }
 
     @Override
     public void validateWebBuildParameters(Map<String, Object> parameters) {
-        if (usesPreparedTraining()) {
-            SimPathsQuickStart.validateRequest(parameters);
-        } else if (webProfile != null) {
+        if (webProfile != null) {
             webProfile.validateBuildParameters(parameters);
-            if (webProfile.training()) SimPathsSetupService.requirePreparedInputs();
-            else SimPathsUserDataStartup.requireReady();
+            SimPathsUserDataStartup.requireReady();
         }
     }
 
@@ -274,11 +259,9 @@ public class SimPathsStart implements ExperimentBuilder, microsim.web.server.Web
         if (webProfile != null) {
             model.setPopSize(webProfile.populationSize());
             model.setEndYear(webProfile.endYear());
-            if (webProfile.training()) model.setFixRandomSeed(true);
             model.setRandomSeedIfFixed(webProfile.seed());
+            SimPathsUserDataStartup.attach(model);
         }
-        if (usesPreparedTraining()) SimPathsQuickStart.attach(model);
-        if (webProfile != null && !webProfile.training()) SimPathsUserDataStartup.attach(model);
 		SimPathsCollector collector = new SimPathsCollector(model);
 		SimPathsObserver observer = new SimPathsObserver(model, collector);
 

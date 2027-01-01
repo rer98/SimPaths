@@ -42,6 +42,18 @@ class ClassChecks(unittest.TestCase):
     def test_both_launchers_use_model_overrides(self):
         self.assertEqual(pair.check_launchers(self.root, []), 3)
 
+    def test_retired_launchers_fail_even_if_present_in_the_model_input(self):
+        for retired in ("SimPathsQuickStart", "SimPathsTrainingStartup$Worker", "SimPathsWebBootstrap"):
+            with self.subTest(retired):
+                for path in [self.root/"model/target/model-test.jar",
+                             *(self.root/"model"/name for name in pair.LAUNCHERS)]:
+                    with ZipFile(path, "r") as jar:
+                        files = {key: jar.read(key) for key in jar.namelist()
+                                 if not key.startswith("simpaths/experiment/")}
+                    archive(path, {**files, "simpaths/experiment/" + retired + ".class": b"retired"})
+                with self.assertRaisesRegex(ValueError, "Retired SingleRun classes"):
+                    pair.check_launchers(self.root, [])
+
     def test_wrong_controller_override_entrypoint_or_resource(self):
         path = self.root/"model/singlerun.jar"
         with ZipFile(path) as jar:
@@ -72,6 +84,17 @@ class ClassChecks(unittest.TestCase):
             xml.write_text('<testsuite tests="3" errors="0" failures="0" skipped="1"/>')
         with self.assertRaisesRegex(ValueError, "skipped"):
             pair.core_tests(self.root)
+
+
+class ProfileTests(unittest.TestCase):
+    def test_no_repository_build_or_retired_profile(self):
+        self.assertFalse((pair.ROOT / "Dockerfile").exists())
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "context"
+            for profile in ("training", "quickstart"):
+                with self.assertRaisesRegex(ValueError, "only user-data"):
+                    image_context.package(profile, pair.ROOT, output)
+                self.assertFalse(output.exists())
 
 
 class Handoff(unittest.TestCase):

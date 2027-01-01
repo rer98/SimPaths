@@ -1,6 +1,6 @@
 """(C) Copyright 2026, by Ross Richardson
 
-Create UK SingleRun Docker contexts for training and user-supplied data.
+Create the UK SingleRun context for uploads and the bundled example.
 
 @author ross richardson
 """
@@ -12,31 +12,24 @@ import sys
 import zipfile
 
 
-STARTUP = {
-    'training': 'SimPathsTrainingStartup',
-    'user-data': 'SimPathsUserDataStartup',
-}
-
-
 def package(profile, repo, output, visualiser_bundle=None, paired_build=None):
-    startup = STARTUP[profile]
+    if profile != 'user-data':
+        raise ValueError('UK SingleRun supports only user-data, including Use defaults')
     repo, output = repo.resolve(), output.resolve()
     if output.exists() or output.is_relative_to(repo) or repo.is_relative_to(output):
         raise ValueError('Use a new context directory outside the repository')
     jar = repo / 'singlerun.jar'
     if paired_build:
-        if profile != 'user-data':
-            raise ValueError('Paired builds are for the UK user-data profile')
         paired = runpy.run_path(str(Path(__file__).with_name('paired_build.py')))
         jar, jar_digest = paired['verify'](repo, paired_build)
     with zipfile.ZipFile(jar) as archive:
-        if not {f'simpaths/experiment/{startup}.class',
+        if not {'simpaths/experiment/SimPathsUserDataStartup.class',
                 'simpaths/experiment/SimPathsInputCompaction.class',
                 'microsim/web/server/DatabaseQueryAccess.class',
                 'microsim/web/server/BackendAuth.class',
                 'microsim/web/server/WorkbookBudget.class'}.issubset(archive.namelist()):
             raise ValueError('Build the updated SimPaths jar first')
-        if profile == 'user-data' and not {
+        if not {
                 'simpaths/experiment/SimPathsDefaultPackage.class',
                 'simpaths/experiment/SimPathsPreparedDefaults.class',
                 'simpaths/experiment/SimPathsDonorInflation.class',
@@ -45,7 +38,7 @@ def package(profile, repo, output, visualiser_bundle=None, paired_build=None):
                 'simpaths/experiment/SimPathsPreparedDonors$Reuse.class',
                 'simpaths/experiment/SimPathsSampleCheck.class'}.issubset(archive.namelist()):
             raise ValueError('Rebuild SimPaths with verified SingleRun defaults')
-        if profile == 'user-data' and not {
+        if not {
                 'simpaths/experiment/SimPathsQuotaCheck.class',
                 'microsim/web/server/SessionStorage.class'}.issubset(archive.namelist()):
             raise ValueError('Rebuild the UK user-data JAR with the Docker quota check and matching JAS-mine-core')
@@ -73,9 +66,9 @@ def package(profile, repo, output, visualiser_bundle=None, paired_build=None):
     if not active.is_file():
         raise ValueError(f"Missing supplied training file: {active.name}")
     selected = [active, *examples.values()]
-    if profile == 'user-data' and (source / 'FILE_DESCRIPTIONS.md').is_file():
+    if (source / 'FILE_DESCRIPTIONS.md').is_file():
         selected.append(source / 'FILE_DESCRIPTIONS.md')
-    deployment = repo / f'deploy/web-{profile}'
+    deployment = repo / 'deploy/web-user-data'
     copies = [(p, p.relative_to(repo)) for p in selected]
     copies += [(repo / name, Path(name)) for name in ['webserver.properties', 'license.txt', 'COPYRIGHT.md']]
     copies.append((jar, Path('singlerun.jar')))
@@ -110,19 +103,15 @@ def package(profile, repo, output, visualiser_bundle=None, paired_build=None):
         with (output/'Dockerfile').open('a') as dockerfile:
             dockerfile.write('\n' + fragment + f'\nLABEL org.simpaths.visualiser.bundle="{manifest}"\n')
     print(f'Context ready: {output}')
-    if profile == 'training':
-        print('Image preparation needs additional Docker storage and at least 3 GiB Java heap.')
-    else:
-        print('Image preparation uses a 3 GiB JVM and a separate worker with a 4 GiB default heap. Allow space for staging and compaction.')
+    print('Image preparation uses a 3 GiB JVM and a separate worker with a 4 GiB default heap. Allow space for staging and compaction.')
 
 
-def main(profile, description):
+def main(description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--visualiser-bundle', type=Path, help='Include the verified private SingleRun worker')
-    if profile == 'user-data':
-        parser.add_argument('--paired-build', type=Path, help='Use the JAR from a verified paired build receipt')
+    parser.add_argument('--paired-build', type=Path, help='Use the JAR from a verified paired build receipt')
     args = parser.parse_args()
-    receipt = getattr(args, 'paired_build', None)
-    package(profile, Path(__file__).resolve().parents[2], args.output.expanduser(), args.visualiser_bundle,
+    receipt = args.paired_build
+    package('user-data', Path(__file__).resolve().parents[2], args.output.expanduser(), args.visualiser_bundle,
             receipt.expanduser().absolute() if receipt else None)

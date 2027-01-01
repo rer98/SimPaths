@@ -214,8 +214,7 @@ disabled unless the session allocation has been verified. To opt in, set
 `SIMPATHS_VISUALISER_CONCURRENT_BUILD=true` before starting Java. The JVM
 must report at least two processors and 5 GiB of memory. These checks are
 not a measurement of spare capacity. The option also requires a single
-pending preparation covering at most eight simulation years and a session
-outside Quick Start. This initial limit reflects the 2019–2026 trial.
+pending preparation covering at most eight simulation years. This initial limit reflects the 2019–2026 trial.
 Keep the option disabled for untested allocations and larger workloads.
 
 ## Resource limits and checks

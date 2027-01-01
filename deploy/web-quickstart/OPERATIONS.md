@@ -3,7 +3,11 @@ Operator instructions for preparing and packaging SimPaths Quick Start profiles.
 @author ross richardson
 -->
 
-# Quick Start preparation and packaging
+# Historical Quick Start preparation and packaging
+
+The commands below require the matching UK/2019 checkout and model JAR.
+The current UK build has removed these launchers. For new deployments use
+[SingleRun with uploads and bundled defaults](../WEB_IMAGES.md#full-image-builds).
 
 This directory owns the model-specific tooling for both the 20,000- and
 50,000-person UK/2019 training profiles. [README.md](README.md) is the user guide

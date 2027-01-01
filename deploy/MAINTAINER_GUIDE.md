@@ -28,6 +28,7 @@ For MultiRun, use the separate
 [configuration and hosting adapters](multirun/README.md),
 [retained model release workflow](multirun/RELEASES.md) and
 [native installation runbook](multirun/VM.md).
+For a model upgrade, first [review which parameters MultiRun exposes](#which-parameters-does-multirun-expose).
 
 The [deployment readiness checklist](DEPLOYMENT_CHECKLIST.md) records the passing
 evidence and remaining acceptance work for both services. The invited VPS preview
@@ -42,6 +43,77 @@ record the review of new views with the release evidence.
 When adopting a new upstream model, start with the
 [country and release upgrade checklist](UPSTREAM_MODEL_UPGRADE.md).
 It includes the next UK upgrade plan and a record to complete during each port.
+
+## Which parameters does MultiRun expose?
+
+**Developers maintain `MODEL_FIELDS` by hand in [multirun/schema.py](multirun/schema.py).**
+Neither the Java annotations nor the upgrade tools generate this list.
+It defines the model parameters researchers can supply in a configuration.
+
+1. For an approved numeric setting, edit the `MODEL_FIELDS = {...}` block
+   with the Java field name, type and default. For a boolean, edit the
+   name and default in the following `MODEL_FIELDS.update(...)` block.
+   Python combines these declarations when it imports the module.
+2. When adding or removing a field, also edit `MODEL_FIELD_ORDER` in
+   [multirun/browser_model.py](multirun/browser_model.py) in Java declaration
+   order. The form uses this order and derives its types and defaults from
+   the schema. A change to a display label alone belongs in `LABELS`.
+3. Run the checks below. They report discrepancies between the lists and
+   the Java declarations. They never rewrite either file or decide whether
+   a newly introduced Java field should be offered online.
+
+SingleRun reads the model's `@GUIparameter` annotations. MultiRun has its own
+selection. For example, the December UK port offers `savingRate` in MultiRun
+even though it has no GUI annotation. The annotated `savingReturns` is a
+different economic input and is absent from this MultiRun selection.
+
+| Question | Where to look |
+| --- | --- |
+| Which fields appear on the form? | [`BrowserModel.browser_form()`](multirun/browser_model.py) builds the form. `LABELS` supplies display text. Population and years are common settings. The first seed and repetitions belong to the experiment's seed plan. |
+| Which settings are fixed? | [`schema.py`](multirun/schema.py) lists model values imposed by the service in `FIXED_MODEL`. `COLLECTOR_FIELDS` lists output controls and `REQUIRED_OUTPUT` locks a subset. |
+| Why is a particular value locked for this dataset? | [`browser_model.py`](multirun/browser_model.py) reports locked fields, including the start year. [`prepared_dataset.py`](multirun/prepared_dataset.py) checks model values required by the prepared inputs. |
+| Can an upload or a sweep set the value? | [`configuration.py`](multirun/configuration.py) validates form and YAML settings and generates the native arguments. [`browser_sweep.py`](multirun/browser_sweep.py) uses `MODEL_FIELDS` for sweep choices. Hiding a control alone leaves the server rules unchanged. |
+
+### Review a proposed change
+
+For the UK upgrade, agree the research questions with Matteo and the supported
+model behaviour with David. For each field, decide whether it is fixed by the
+dataset, shared across the experiment or variable by configuration. Record
+whether it can be swept. A new model field currently becomes a sweep candidate
+automatically. A configuration-only choice needs an explicit restriction in
+both the form and validation.
+
+To print the model list in display order, run this from the SimPaths repository
+at the revision under review, using the [development environment](#1-checkouts-and-tools).
+The defaults shown precede any dataset restrictions.
+
+```bash
+python3 -B - <<'PY'
+from deploy.multirun.browser_model import LABELS, MODEL_FIELD_ORDER
+from deploy.multirun.schema import MODEL_FIELDS
+
+print("Java field\tDisplayed label\tType\tDefault")
+for name in MODEL_FIELD_ORDER:
+    field = MODEL_FIELDS[name]
+    print(name, LABELS[name], field.kind, field.default, sep="\t")
+PY
+```
+
+When adding or removing a parameter, review both lists, the native loader
+and any dataset restrictions. Use the matching JAS-mine-web checkout in
+`JASMINE_WEB_REPO`. Run these local checks for duplicate or missing fields,
+Java declaration order, types, defaults, YAML, sweeps and prepared inputs.
+
+```bash
+python3 -B -m unittest deploy.multirun.test_configuration \
+  deploy.multirun.test_browser_model deploy.multirun.test_browser_yaml \
+  deploy.multirun.test_browser_sweep deploy.multirun.test_prepared_dataset
+```
+
+For each new choice, compare the review screen, generated native arguments
+and value actually used in a run with the same inputs and seeds. Check that an
+unsupported value is rejected. Record the results in the
+[upgrade record](UPSTREAM_MODEL_UPGRADE.md#record-to-complete-during-each-upgrade).
 
 ## Updates after the first VM deployment
 

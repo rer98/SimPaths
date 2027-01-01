@@ -275,6 +275,9 @@ before evaluating the effects of experimental patches.
    MultiRun separately, including training inputs, user uploads, the
    [prepared defaults](web-user-data/DEFAULTS.md) and the Visualiser's input
    columns and labels. Record changes to database or receipt formats.
+   [Review MultiRun's parameter list](MAINTAINER_GUIDE.md#which-parameters-does-multirun-expose)
+   against the previous adapter and the target Java model. For the UK port,
+   agree additions, removals and sweep choices with Matteo and David.
    Before building, complete the mandatory [source comparison](#check-the-ported-model-against-the-release).
    Get explicit approval for each change to simulation behaviour.
 4. **Build clean artifacts.** Follow the [build guide](MAINTAINER_GUIDE.md).
@@ -361,6 +364,7 @@ reproducible commands and evidence locations, omitting credentials and private d
 | Scope | Country, affected services, operator, date, previous release, target tag and full commit |
 | Source and tools | Branches, commits, dependency versions, build commands, environment and deviations |
 | Model differences | Input layout, startup, GUI, preparation rules, Restart semantics, outputs and retained compatibility |
+| MultiRun parameters | Who reviewed the list and when, fields added, removed or deferred, defaults, allowed values, scope, sweep eligibility, dataset restrictions and evidence of the effect in a run |
 | Decisions | Patches retained, retired or proposed upstream, approvals and unresolved questions |
 | Artifacts | Public input hashes, JAR, lookup, image ID and digest, viewer bundle and MultiRun release ID |
 | Evidence | Exact test commands, baseline, comparisons, resource peaks, failed trials, fixes and rerun reports |

@@ -27,6 +27,11 @@ boot, external-service and privacy acceptance on the chosen host.
 operator default selection, preservation of accepted jobs and the versioned
 resource policies, repetition-scaled working storage and full-length measurement.
 
+**Reviewing the parameters researchers can vary?** Start with `MODEL_FIELDS`
+in [schema.py](schema.py) and `MODEL_FIELD_ORDER` in [browser_model.py](browser_model.py).
+The [maintainer guide](../MAINTAINER_GUIDE.md#which-parameters-does-multirun-expose)
+shows how to list the fields, identify locked values and check changes.
+
 ## Review the example
 
 From the SimPaths repository, use Python 3.11+ with

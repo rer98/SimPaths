@@ -171,7 +171,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
                 "candidateFiles", candidateNames(), "table", Map.of(
                         "id", "schedule", "title", "Policy schedule",
                         "exampleWhen", Map.of("field","ukmodSource", "value","examples", "also","mixed"),
-                        "description", "Choose a filename for each policy from the selected UKMOD source. Include a file for the model’s base price year (system year "
+                        "description", "Use each filename, policy start year and UKMOD system year only once. Include a file for the model’s base price year (system year "
                                 + Parameters.BASE_PRICE_YEAR + "). SimPaths uses the first policy for earlier years and the last policy until the simulation ends. "
                                 + "For example, to switch to the 2026 system in 2028, enter 2028 as the start year and 2026 as the system year.",
                         "columns", List.of(Map.of("label","Filename","type","text", "bundledFiles",bundledPolicyFiles),
@@ -251,22 +251,44 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
     List<List<String>> schedule(Map<String,Object> request) {
         if (!(request.get("schedule") instanceof List<?> supplied) || supplied.isEmpty() || supplied.size()>100)
             throw new IllegalArgumentException("Add at least one policy (maximum 100)");
-        var result = new ArrayList<List<String>>(); var years = new HashSet<Integer>();
+        var result = new ArrayList<List<String>>();
+        var names = new HashMap<String,Integer>();
+        var starts = new HashMap<Integer,Integer>();
+        var systems = new HashMap<Integer,Integer>();
+        int number = 0;
         for (Object object : supplied) {
+            number++;
             if (!(object instanceof List<?> cells) || cells.size()!=4) throw new IllegalArgumentException("Expected four policy columns");
             var row = cells.stream().map(v -> Objects.toString(v, "").trim()).toList();
             if (row.get(1).isBlank()) continue; // desktop: blank start year omits the policy
-            if (!row.getFirst().matches(POLICY_FILENAME)) throw new IllegalArgumentException("Select a valid UKMOD .txt filename");
+            String name = row.getFirst();
+            if (!name.matches(POLICY_FILENAME)) throw new IllegalArgumentException("Select a valid UKMOD .txt filename");
+            // SimPaths 2026.12.24 splits on the regex ".txt". An earlier match would select another file.
+            if (name.indexOf("txt", 1) != name.length() - 3)
+                throw new IllegalArgumentException("The model would misread the UKMOD filename in row " + number
+                        + ". Please rename the file to avoid ‘txt’ within its name. Keep the .txt extension.");
             try {
                 int start = Integer.parseInt(row.get(1)), system = Integer.parseInt(row.get(2));
-                if (start < 1900 || start > 2500 || system < 1900 || system > 2500 || !years.add(start))
-                    throw new IllegalArgumentException("Policy start years must be unique; policy years must be between 1900 and 2500");
+                if (start < 1900 || start > 2500 || system < 1900 || system > 2500)
+                    throw new IllegalArgumentException("Policy years must be between 1900 and 2500");
+                uniquePolicyValue(names, name, number, "filename. Use each filename only once per schedule.");
+                uniquePolicyValue(starts, start, number, "policy start year. Use each policy start year only once per schedule.");
+                uniquePolicyValue(systems, system, number,
+                        "UKMOD system year. Compare reforms in separate schedules and keep the original system year.");
             } catch (NumberFormatException e) { throw new IllegalArgumentException("Enter integer policy start and system years"); }
             if (row.get(3).length()>1000) throw new IllegalArgumentException("Policy description is too long");
             result.add(row);
         }
         if (result.isEmpty()) throw new IllegalArgumentException("At least one policy needs a start year");
+        if (!systems.containsKey(Parameters.BASE_PRICE_YEAR))
+            throw new IllegalArgumentException("Include an active policy with UKMOD system year " + Parameters.BASE_PRICE_YEAR
+                    + " for base prices. Its policy start year can be different.");
         return List.copyOf(result);
+    }
+    private static <T> void uniquePolicyValue(Map<T,Integer> seen, T value, int row, String explanation) {
+        Integer first = seen.putIfAbsent(value, row);
+        if (first != null)
+            throw new IllegalArgumentException("Policy rows " + first + " and " + row + " use the same " + explanation);
     }
     static boolean parameterPath(String path) {
         if (path.equalsIgnoreCase("scenario/scenario_CPI.xlsx")) return false;

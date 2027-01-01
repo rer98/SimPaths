@@ -41,7 +41,7 @@ after the initial resolution.
 | TaxDonorDataParser 1–5 | Kept the UK head column and policy selection. The web code validates headers and row widths, quotes imported identifiers and CSV fields, and closes resources. Invalid inputs can fail earlier than on desktop. |
 
 The [per-file review](model_sources.tsv) covers the whole of `src/main` and
-`pom.xml`. Seven existing Java files and the POM differ, 22 Java files were
+`pom.xml`. Seven existing Java files and the POM differ, 19 Java files were
 added and no upstream files in scope were removed. Resources match. Three
 modified files outside the conflict list deserve particular attention.
 `DataParser` supports replacement of a single survey in a disposable,
@@ -50,6 +50,14 @@ same income reference year, 2017, for the inflation reuse check.
 `SimPathsObserver` also has a web-only chart registration path.
 
 ## Differences to carry forward
+
+- Check each active UKMOD filename, policy start year and system year for
+  uniqueness. Keep blank start years omitted. A file generated for the base
+  price year (2015) may start later. Keep the interim checks for names that
+  the 24 December reader would truncate until the deployed reader is fixed.
+  The isolated worker compares the reviewed names and years with the model
+  reader before preparing or reusing tables. Rebuild and verify the packaged
+  example with the same JAR before qualifying **Use defaults**.
 
 - Retain the upstream append to the first run’s `input/options.txt` for
   repetitions sharing the input database. Check seed order against the

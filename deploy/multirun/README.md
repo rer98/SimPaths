@@ -500,6 +500,14 @@ The active policy schedule must also include a UKMOD output whose **policy syste
 year** matches the model's base price year (currently 2015), even if the simulation
 starts later. The container helper reads that requirement from the selected model
 JAR and rejects a missing base-year policy before starting database preparation.
+The policy start year may differ. For example, a 2015 system can start in 2020.
+Remove unused rows from the form. In a submitted schedule a blank start
+year omits that row. Use each filename, start year and
+system year once per schedule. Compare reforms for a single system year in
+separate schedules. Keep the actual system year used to generate each file.
+The 24 December reader can misread names such as `baseline_txt_reform.txt`.
+Rename the file to `baseline_reform.txt` before uploading. Existing prepared
+receipts remain readable, and new submissions recheck the schedule.
 
 The internal platform bridge is `dataset_service.prepare_owned()`. Its caller
 supplies an authenticated owner and opaque upload IDs; JAS-mine-web resolves the

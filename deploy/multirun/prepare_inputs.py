@@ -26,11 +26,13 @@ from .docker_verification import UnconfirmedVerification, docker
 from .prepared_dataset import INPUT_FORMAT, check_input_receipt
 
 ROOT = Path(__file__).resolve().parents[2]
+UKMOD_BASE_SYSTEM_YEAR = 2015  # Parameters.BASE_PRICE_YEAR in the UK release
 POPULATION_FILENAME = 'population_initial_UK_{year}.csv'
 RESERVED = {'DatabaseCountryYear.xlsx', 'EUROMODpolicySchedule.xlsx'}
 
 
-def selection(request):
+def selection(request, *, archived=False):
+    """Check new schedules strictly. Keep the original shape checks when inspecting older receipts."""
     if not isinstance(request, dict) or set(request) != {'year', 'schedule'}:
         raise ArtifactError('Supply exactly year and schedule')
     year = request['year']
@@ -39,8 +41,16 @@ def selection(request):
     supplied = request['schedule']
     if not isinstance(supplied, list) or not 1 <= len(supplied) <= 100:
         raise ArtifactError('Select 1–100 policy rows')
-    rows, years = [], set()
-    for row in supplied:
+    rows = []
+    filenames, starts, systems = {}, {}, {}
+
+    def check_unique(seen, value, number, field, advice=None):
+        first = seen.setdefault(value, number)
+        if first != number:
+            advice = advice or f'Use each {field} only once per schedule.'
+            raise ArtifactError(f'Policy rows {first} and {number} use the same {field}. {advice}')
+
+    for number, row in enumerate(supplied, 1):
         if not isinstance(row, list) or len(row) != 4 or any(not isinstance(x, str) for x in row):
             raise ArtifactError('Supply four text columns per policy')
         name, start, system, description = [x.strip() for x in row]
@@ -49,12 +59,24 @@ def selection(request):
         if (not re.fullmatch(r'[A-Za-z0-9_-]+\.txt', name) or len(name) > 164
                 or not re.fullmatch(r'[0-9]{4}', start) or not re.fullmatch(r'[0-9]{4}', system)
                 or not 1900 <= int(start) <= 2500 or not 1900 <= int(system) <= 2500
-                or int(start) in years or len(description) > 1000):
-            raise ArtifactError('Invalid or repeated policy year, filename or description')
-        years.add(int(start))
+                or len(description) > 1000):
+            raise ArtifactError('Invalid policy year, filename or description')
+        # Match the web adapter until the model reads only the final literal .txt suffix.
+        if not archived:
+            if name.find('txt', 1) != len(name) - 3:
+                raise ArtifactError(f'The model would misread the UKMOD filename in row {number}. '
+                                    'Please rename the file to avoid ‘txt’ within its name. Keep the .txt extension.')
+            check_unique(filenames, name, number, 'filename')
+        check_unique(starts, start, number, 'policy start year')
+        if not archived:
+            check_unique(systems, system, number, 'UKMOD system year',
+                         'Compare reforms in separate schedules and keep the original system year.')
         rows.append([name, start, system, description])
     if not rows:
         raise ArtifactError('At least one policy must have a start year')
+    if not archived and str(UKMOD_BASE_SYSTEM_YEAR) not in systems:
+        raise ArtifactError(f'Include an active policy with UKMOD system year {UKMOD_BASE_SYSTEM_YEAR} '
+                            'for base prices. Its policy start year can be different.')
     return dict(source='uploads', year=year, schedule=rows)
 
 

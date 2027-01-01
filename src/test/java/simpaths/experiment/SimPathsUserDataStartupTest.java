@@ -12,7 +12,7 @@ import microsim.input.InputEditingPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 class SimPathsUserDataStartupTest {
     @TempDir Path root;
-    Map<String,Object> request() { return Map.of("populationSource","uploads","ukmodSource","uploads","year","2019","schedule",List.of(List.of("policy_2019.txt","2019","2019","Uploaded scenario"))); }
+    Map<String,Object> request() { return Map.of("populationSource","uploads","ukmodSource","uploads","year","2019","schedule",List.of(List.of("policy_2019.txt","2019","2015","Uploaded scenario"))); }
     @Test void uploadedDataReviewNeverCopiesTrainingOrMutatesActiveFiles() throws Exception {
         Path input = root.resolve("input"); Files.createDirectories(input.resolve("UKMOD/UKMODoutput/training"));
         Files.writeString(input.resolve("UKMOD/UKMODpolicySchedule.xlsx"),"original user schedule");
@@ -51,7 +51,7 @@ class SimPathsUserDataStartupTest {
             try (var out = Files.newOutputStream(policies.resolve("DatabaseCountryYear.xlsx"))) { book.write(out); }
         }
         SimPathsUserDataStartup.writeSchedule(policies.resolve("UKMODpolicySchedule.xlsx"),
-                List.of(List.of("policy.txt","2020","2020","Example")));
+                List.of(List.of("policy.txt","2020","2015","Example")));
         Files.writeString(policies.resolve("policy.txt"), String.join("\t",simpaths.data.Parameters.DONOR_POLICY_VARIABLES)+"\n");
         var headers = java.util.stream.Stream.of(simpaths.data.Parameters.PERSON_VARIABLES_INITIAL,
                 simpaths.data.Parameters.BENEFIT_UNIT_VARIABLES_INITIAL,simpaths.data.Parameters.HOUSEHOLD_VARIABLES_INITIAL)
@@ -199,8 +199,74 @@ class SimPathsUserDataStartupTest {
         assertTrue(((Map<?,?>)columns.get(1)).get("help").toString().contains("Leave blank"));
         assertTrue(((Map<?,?>)columns.get(2)).get("help").toString().contains("inflation"));
         var delayed = List.of("uk_2026_std.txt","2028","2026","Delayed introduction");
-        assertEquals(List.of(delayed),startup.schedule(Map.of("schedule",List.of(
-                List.of("uk_2025_std.txt","","2025","Omitted"),delayed))));
+        var base = List.of("uk_2015_std.txt","2020","2015","Base");
+        assertEquals(List.of(base, delayed),startup.schedule(Map.of("schedule",List.of(
+                List.of("uk_2015_std.txt","","2015","Omitted"),base,delayed))));
+    }
+
+    @Test void rejectsAmbiguityAtReviewAndBeforePreparationWithoutChangingInputs() throws Exception {
+        var input = examples(2019);
+        var startup = new SimPathsUserDataStartup(input,root.resolve("stage"));
+        startup.initialiseExamples();
+        var request = new HashMap<>(startup.defaultsRequest());
+        var base = List.of("policy.txt","2020","2015","");
+        var reform = List.of("reform.txt","2022","2021","");
+        var blank = List.of("policy.txt","","2015","");
+        for (var problem : Map.of(
+                "filename", List.of("policy.txt","2023","2015","Reversion"),
+                "policy start year", List.of("other.txt","2020","2023",""),
+                "UKMOD system year", List.of("other.txt","2023","2015","")).entrySet()) {
+            request.put("schedule", List.of(blank,base,reform,problem.getValue()));
+            String expected = "rows 2 and 4 use the same " + problem.getKey();
+            var error = assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+            assertTrue(error.getMessage().contains(expected),error.getMessage());
+            assertEquals(error.getMessage(),assertThrows(IllegalArgumentException.class,
+                    () -> startup.prepareRequest(request, message -> fail(message))).getMessage());
+        }
+        request.put("schedule",List.of(blank,List.of("policy.txt","2015","2021","")));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request))
+                .getMessage().contains("system year 2015"));
+        assertFalse(Files.exists(input.resolve("input.mv.db")));
+    }
+
+    @Test void preventsOnlyFilenamesThatTheCurrentReaderWouldTruncate() throws Exception {
+        var startup = new SimPathsUserDataStartup(examples(2019),root.resolve("stage"));
+        for (String name : List.of("baseline_txt_reform.txt","atxt.txt","txttxt.txt")) {
+            var request = Map.<String,Object>of("schedule",List.of(List.of(name,"2020","2015","")));
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> startup.schedule(request))
+                    .getMessage().contains("row 1"));
+        }
+        for (String name : List.of("txt.txt","txtfile.txt","baseline_TXT_reform.txt","normal.txt")) {
+            var rows = List.of(List.of(name,"2020","2015",""));
+            assertEquals(rows,startup.schedule(Map.of("schedule",rows)));
+        }
+    }
+
+    @Test void workerComparesNativeNamesAndBothYearsBeforeInstallingInputs() throws Exception {
+        var book = root.resolve("schedule.xlsx");
+        var base = List.of("base.txt","2020","2015","");
+        var reform = List.of("baseline_reform.txt","2022","2021","Reform");
+        var expected = SimPathsUserDataPreparation.policyKeys(List.of(base,reform));
+        var previous = simpaths.data.Parameters.UKMODpolicyScheduleSystemYearMap;
+        SimPathsUserDataStartup.writeSchedule(book,List.of(reform,base));
+        SimPathsUserDataPreparation.verifyPolicySchedule(book,expected);
+        for (var changed : List.of(
+                List.of("other.txt","2022","2021",""),
+                List.of("baseline_reform.txt","2023","2021",""),
+                List.of("baseline_reform.txt","2022","2022",""))) {
+            SimPathsUserDataStartup.writeSchedule(book,List.of(base,changed));
+            assertThrows(IOException.class, () -> SimPathsUserDataPreparation.verifyPolicySchedule(book,expected));
+        }
+        // Even if review were bypassed, the unmodified reader collapses this name to baseline.
+        var ambiguous = List.of(base,List.of("baseline_txt_reform.txt","2022","2021",""));
+        SimPathsUserDataStartup.writeSchedule(book,ambiguous);
+        assertThrows(IOException.class, () -> SimPathsUserDataPreparation.verifyPolicySchedule(
+                book, SimPathsUserDataPreparation.policyKeys(ambiguous)));
+        var repeated = List.of(base,List.of("other.txt","2022","2015",""));
+        SimPathsUserDataStartup.writeSchedule(book,repeated);
+        assertThrows(IOException.class, () -> SimPathsUserDataPreparation.verifyPolicySchedule(
+                book, SimPathsUserDataPreparation.policyKeys(repeated)));
+        assertSame(previous,simpaths.data.Parameters.UKMODpolicyScheduleSystemYearMap);
     }
 
     @Test void restoresOnlySuppliedModelWorkbooksAndKeepsGuideSeparate() throws Exception {

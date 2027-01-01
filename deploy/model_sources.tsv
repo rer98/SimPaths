@@ -19,8 +19,8 @@ src/main/java/simpaths/experiment/SimPathsSampleCheck.java	-	92e59c3bff7cd6e8a69
 src/main/java/simpaths/experiment/SimPathsSetupService.java	-	45b4a3bd47e46c563f91542183724b6041c6f192	Share converter registration and verify prepared database tables for the selected country and year.
 src/main/java/simpaths/experiment/SimPathsStart.java	3261f973596731098f5970af5d2dfa75cd0ae1fc	e24e20be8b712bd851562c8eb6ae742f22a50847	Apply web input policy and constraints and attach user-data preparation only in SingleRun.
 src/main/java/simpaths/experiment/SimPathsStartupConfig.java	-	0367892973ab2e716d761ec879b1283f2a46c8d3	Take UK defaults from the model and validate SingleRun inputs and prepared inflation.
-src/main/java/simpaths/experiment/SimPathsUserDataPreparation.java	-	5ce4e37991edf5b2693facac79341fb32edde490	Prepare candidate inputs in isolation and preserve active inputs on failure.
-src/main/java/simpaths/experiment/SimPathsUserDataStartup.java	-	8469f2d89781f21404d8de7888fecce058d44a73	Handle UK defaults, uploads, schedule review and input protections.
+src/main/java/simpaths/experiment/SimPathsUserDataPreparation.java	-	72e392f128a6b89248b548fad843b10f6a04b369	Check the native UKMOD mapping against reviewed rows in the isolated worker and preserve active inputs on failure.
+src/main/java/simpaths/experiment/SimPathsUserDataStartup.java	-	25dc63aee436b7249db679a727980ec23ae0f518	Handle UK defaults and uploads. Check active policy filenames, both years and the base-price system before preparation.
 src/main/java/simpaths/experiment/SimPathsVisualiser.java	-	6d395e6720aa851f31dbdb5728e2f7bbb4c259df	Publish completed SingleRun charts and retain opt-in concurrent Builds with resource checks.
 src/main/java/simpaths/experiment/SimPathsVisualiserInputs.java	-	6d070ffc087fe209537bfb52ea6aa8297baa8269	Check and protect the completed run files and read effective settings.
 src/main/java/simpaths/experiment/SimPathsWebInputBudget.java	-	0ef8a08e94a220e331cc4dac57da3968eede678a	Bound the size of UK input uploads.

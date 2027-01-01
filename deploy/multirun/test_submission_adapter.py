@@ -52,7 +52,7 @@ class SubmissionAdapterTests(unittest.TestCase):
             path = upload_root/key
             path.write_bytes(b'source')
             self.uploads[name] = dict(id=key,path=path,**fingerprint(path))
-        self.selection = dict(year=2019,schedule=[['policy.txt','2019','2019','Baseline']])
+        self.selection = dict(year=2019,schedule=[['policy.txt','2019','2015','Baseline']])
         plan = self.model.preparation('approved',self.uploads,self.selection)
         params = dict(model=plan['parameters'],uploads={k:{a:v[a] for a in ('id','bytes','sha256')} for k,v in self.uploads.items()})
         self.lease = SimpleNamespace(execution_key='batch-'+str(uuid4()),configuration_id='prepare',
@@ -93,6 +93,16 @@ class SubmissionAdapterTests(unittest.TestCase):
         with self.assertRaises(ArtifactError):
             self.model.preparation('approved',self.uploads,{**self.selection,'image':'evil'})
 
+    def test_preparation_refuses_ambiguous_schedules_before_allocating_a_job(self):
+        base = self.selection['schedule'][0]
+        for reason, rows in (
+                ('same filename', [base, ['policy.txt','2023','2015','Return']]),
+                ('same UKMOD system year', [base, ['reform.txt','2023','2015','Reform']]),
+                ('misread', [base, ['baseline_txt_reform.txt','2023','2022','']]),
+                ('system year 2015', [['policy.txt','2015','2022','']])):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ArtifactError,reason):
+                self.model.preparation('approved', self.uploads, dict(year=2019,schedule=rows))
+
     def versioned_plan(self, policy=None):
         from .releases import ReleaseRegistry
         registry=ReleaseRegistry(self.root/'release-state')
@@ -109,7 +119,8 @@ class SubmissionAdapterTests(unittest.TestCase):
 
     def test_versioned_preparation_uses_retained_helper_and_publishes_its_runner(self):
         key,plan=self.versioned_plan()
-        with patch('deploy.multirun.submission_adapter.subprocess.run') as compiler:
+        with patch('deploy.multirun.submission_adapter.subprocess.run') as compiler, \
+             patch('deploy.multirun.submission_adapter.shutil.disk_usage',return_value=SimpleNamespace(free=100<<30)):
             self.adapter.container_command(self.lease,self.request)
         self.assertEqual(compiler.call_args.args[0][-1],str(self.releases[key]['helper']))
         # Generate fictional prepared files through the fixture, using the

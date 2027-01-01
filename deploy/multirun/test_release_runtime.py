@@ -96,7 +96,7 @@ class ReleaseRuntimeTests(unittest.TestCase):
 
     def preparation_review(self,release):
         response=self.client.post('/api/review-preparation',json=dict(release=release,upload_ids=self.uploads,
-            selection=dict(year=2019,schedule=[['policy.txt','2019','2019','Baseline']]),dataset_name='Inputs '+release[-8:]))
+            selection=dict(year=2019,schedule=[['policy.txt','2019','2015','Baseline']]),dataset_name='Inputs '+release[-8:]))
         self.assertEqual(response.status_code,200,response.text)
         return response.json()['review']
 
@@ -118,8 +118,11 @@ class ReleaseRuntimeTests(unittest.TestCase):
             common=dict(population=20000,start_year=2019,end_year=2020),repetitions=3,
             first_seed='606',run_sets=[dict(id='policy',name='Policy',model_args={})],baseline=None,auto_retry=True)
 
-    def experiment_review(self,dataset,release):
-        return self.client.post('/api/review-experiment',json=dict(dataset=dataset,form=self.form(release)))
+    def experiment_review(self,dataset,release,*,name=None):
+        form=self.form(release)
+        if name is not None:
+            form['name']=name
+        return self.client.post('/api/review-experiment',json=dict(dataset=dataset,form=form))
 
     def extension_form(self,release):
         form=self.form(release)
@@ -147,7 +150,10 @@ class ReleaseRuntimeTests(unittest.TestCase):
                     self.assertIn('model release',response.json()['error'])
                     # An otherwise valid normal review models an old signed
                     # extension ticket from before the final-submit check existed.
-                    normal=self.client.post('/api/review-experiment',json=dict(dataset=data,form=self.extension_form(self.second)))
+                    # A standalone review needs a name distinct from the existing experiment.
+                    standalone=self.extension_form(self.second)
+                    standalone['name']='Standalone addition review'
+                    normal=self.client.post('/api/review-experiment',json=dict(dataset=data,form=standalone))
                     self.assertEqual(normal.status_code,200,normal.text)
                     ticket=self.service.signer.loads(normal.json()['review'])
                     payload=ticket['payload'];payload['extension']=experiment
@@ -208,7 +214,7 @@ class ReleaseRuntimeTests(unittest.TestCase):
         extension_review=review.json()['review']
         added=self.submit(extension_review);self.assertEqual(added,experiment)
         request=dict(release=self.first,upload_ids=self.uploads,dataset_name='More original inputs',
-            selection=dict(year=2019,schedule=[['policy.txt','2019','2019','Baseline']]),experiment=experiment)
+            selection=dict(year=2019,schedule=[['policy.txt','2019','2015','Baseline']]),experiment=experiment)
         context=self.client.post('/api/review-preparation',json=request)
         self.assertEqual(context.status_code,200,context.text)
         self.access.approve_email('bob@example.org')
@@ -363,7 +369,7 @@ class ReleaseRuntimeTests(unittest.TestCase):
         # claim this owner's slot, without modifying its policy or history.
         self.fixture.complete(self.q.claim('old-model'))
         self.publish(self.q.claim('prepare-B'))
-        response=self.experiment_review(new_data,self.second)
+        response=self.experiment_review(new_data,self.second,name='Updated release policy')
         self.assertEqual(response.status_code,200,response.text)
         newer=self.submit(response.json()['review'])
         new_job=self.fixture.sql('SELECT * FROM jobs WHERE experiment_id=%s',(newer,))[0]
@@ -434,7 +440,10 @@ class ReleaseRuntimeTests(unittest.TestCase):
         self.publish(self.q.claim('prepare'))
         exp=self.submit(self.experiment_review(data,self.first).json()['review'])
         self.q.started(self.q.claim('running'))
-        response=self.experiment_review(data,self.first)
+        duplicate=self.experiment_review(data,self.first)
+        self.assertEqual(duplicate.status_code,400,duplicate.text)
+        self.assertEqual(duplicate.json()['code'],'duplicate_experiment_name')
+        response=self.experiment_review(data,self.first,name='Concurrent experiment')
         self.assertEqual(response.status_code,200,response.text)
         another=self.submit(response.json()['review'])
         self.assertNotEqual(another,exp)

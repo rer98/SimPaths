@@ -175,7 +175,7 @@ def allocation(receipt, *, population=None, repetitions=1, resource_policy=None,
     return resources
 
 
-def check_input_receipt(receipt):
+def check_input_receipt(receipt, *, archived=False):
     identity = receipt['identity']
     year = identity['start_year']
     if (identity['format'] != INPUT_FORMAT or identity['source'] != 'validated-selected-files'
@@ -199,7 +199,7 @@ def check_input_receipt(receipt):
         check_manifest(identity['sources'][kind])
     from .prepare_inputs import selection
     request = identity['selection']
-    if request != selection({k:v for k,v in request.items() if k!='source'}) or request['year'] != year:
+    if request != selection({k:v for k,v in request.items() if k!='source'}, archived=archived) or request['year'] != year:
         raise ArtifactError('Prepared selection changed')
     for name in ('input.mv.db', 'tax_donor_population_UK.csv', 'DatabaseCountryYear.xlsx',
                  'EUROMODpolicySchedule.xlsx'):

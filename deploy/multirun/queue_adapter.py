@@ -61,7 +61,8 @@ def read_prepared(prepared):
     if identity["format"] == prepared_dataset.FORMAT:
         return prepared_dataset.check_receipt(receipt)
     if identity["format"] == prepared_dataset.INPUT_FORMAT:
-        return prepared_dataset.check_input_receipt(receipt)
+        # Preserve historical inspection. Submission rechecks the schedule in validate_input_selection.
+        return prepared_dataset.check_input_receipt(receipt, archived=True)
     if identity["format"] == UK_RECEIPT_VERSION:
         year = TRAINING_YEAR
         required = {SCHEDULE, ECONOMIC, f"InitialPopulations/population_initial_UK_{year}.csv"}

@@ -19,6 +19,40 @@ import simpaths.model.taxes.database.TaxDonorDataParser;
 
 public final class SimPathsUserDataPreparation {
     private SimPathsUserDataPreparation() {}
+    private static final String REVIEWED_POLICIES = "reviewed-policies.tsv";
+
+    // The schedule is keyed by start year. Row order and descriptions do not select donor records.
+    static List<String> policyKeys(List<List<String>> rows) {
+        return rows.stream().map(row -> Integer.parseInt(row.get(1)) + "\t" + Integer.parseInt(row.get(2))
+                + "\t" + row.getFirst()).sorted().toList();
+    }
+
+    // Only in the isolated preparation JVM. Never load a draft into the active simulation.
+    static void verifyPolicySchedule(Path workbook, List<String> expected) throws IOException {
+        var previous = Parameters.UKMODpolicyScheduleSystemYearMap;
+        Parameters.UKMODpolicyScheduleSystemYearMap = new TreeMap<>();
+        try {
+            var names = Parameters.readUKMODpolicySchedule(Country.UK, workbook.toString());
+            var policies = Parameters.UKMODpolicyScheduleSystemYearMap;
+            var actual = new ArrayList<String>();
+            var systems = new HashSet<Integer>();
+            for (var entry : policies.entrySet()) {
+                var start = entry.getKey();
+                var policy = entry.getValue();
+                if (!systems.add(policy.getValue()))
+                    throw new IOException("UKMOD policy schedule repeats a system year");
+                if (!policy.getKey().equals(names.get(start)))
+                    throw new IOException("UKMOD policy readers disagree about the selected file");
+                actual.add(start + "\t" + policy.getValue() + "\t" + policy.getKey() + ".txt");
+            }
+            Collections.sort(actual);
+            if (names.size() != policies.size() || !actual.equals(expected))
+                throw new IOException("UKMOD policy files or years differ from the reviewed schedule");
+        } finally {
+            Parameters.UKMODpolicyScheduleSystemYearMap = previous;
+        }
+    }
+
     /** Operator-only worker heap; never populated from an uploaded file or web request. */
     static String preparationHeapOption(String configured) {
         if (configured == null) return "-Xmx4096m";
@@ -111,6 +145,8 @@ public final class SimPathsUserDataPreparation {
                 worker.environment().clear();
                 worker.environment().put("LANG", "C.UTF-8");
                 worker.environment().put("TMPDIR", attempt.resolve("tmp").toString());
+                // Keep the reviewed keys outside input so the evidence is never installed.
+                Files.write(attempt.resolve(REVIEWED_POLICIES), policyKeys(schedule));
                 process = worker.start();
                 Process child = process;
                 shutdown = new Thread(child::destroyForcibly, "stop-input-preparation");
@@ -223,6 +259,8 @@ public final class SimPathsUserDataPreparation {
             SimPathsSetupService.registerConverters();
             Parameters.setTaxDonorInputFileName("tax_donor_population_UK");
             Parameters.setPopulationInitialisationInputFileName("population_initial_UK");
+            stage = "checking the reviewed UKMOD filenames and years";
+            verifyPolicySchedule(Path.of("input/UKMOD/UKMODpolicySchedule.xlsx"), Files.readAllLines(Path.of(REVIEWED_POLICIES)));
             stage = "checking the inflation worksheet in economic_time_series.xlsx";
             progress.println("WEB_PREP:Checking the inflation worksheet in economic_time_series.xlsx");
             SimPathsDonorInflation.read(Path.of("input", SimPathsUserDataStartup.ECONOMIC), List.of());

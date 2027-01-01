@@ -40,6 +40,12 @@ class BrowserModelTests(unittest.TestCase):
                                    dict(id='comparison',name='Comparison',model_args=dict(savingRate=.06))],
             baseline='baseline',auto_retry=True)
 
+    def test_ukmod_help_distinguishes_system_and_start_years(self):
+        help_text = self.model.browser_form()['preparation']['help']
+        self.assertIn('2015 in “Tax system year”',help_text)
+        self.assertIn('“Applies from” year can be different',help_text)
+        self.assertNotIn('starting in 2015',help_text)
+
     def test_form_keeps_seed_sequence_and_explicit_settings(self):
         request=self.model.browser_configuration(self.receipt['revision'],self.form)
         old=list(sys.path)
@@ -96,7 +102,7 @@ class BrowserModelTests(unittest.TestCase):
         names=self.model.browser_form()['releases'][0]['workbooks']
         self.assertEqual(names,['scenario_CPI.xlsx','social_care_parameters.xlsx'])
         selected,_=selected_sources(defaults,{'population_initial_UK_2019.csv':None,'policy.txt':None},
-            dict(year=2019,schedule=[['policy.txt','2019','2019','']]))
+            dict(year=2019,schedule=[['policy.txt','2019','2015','']]))
         self.assertTrue(set(names)<=selected.keys())
         self.assertIn('population.xlsx',selected)  # Preparation inventory is not a publication list.
         for name in names:
@@ -162,7 +168,8 @@ class BrowserModelTests(unittest.TestCase):
     def test_legacy_training_schedule_matches_the_shipped_workbook(self):
         from .artifacts import fingerprint
         receipt=deepcopy(self.receipt)
-        workbook=Path(__file__).resolve().parents[2]/'input/EUROMODoutput/training/EUROMODpolicySchedule.xlsx'
+        # The 24 December release moved this workbook without changing its contents.
+        workbook=Path(__file__).resolve().parents[2]/'input/UKMOD/UKMODoutput/training/UKMODpolicySchedule.xlsx'
         receipt['identity']['prepared']['EUROMODpolicySchedule.xlsx']=fingerprint(workbook)
         with patch('deploy.multirun.browser_model.read_prepared',return_value=receipt):
             rows=self.model.describe_dataset(self.resolved)['inputs']['schedule']

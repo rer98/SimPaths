@@ -43,7 +43,7 @@ class InputPreparationTests(unittest.TestCase):
             p=self.root/name
             p.write_bytes(b'source')
             self.uploads[name]=p
-        self.request=dict(year=2019,schedule=[['policy.txt','2019','2019','Baseline']])
+        self.request=dict(year=2019,schedule=[['policy.txt','2019','2015','Baseline']])
         self.output=self.root/'prepared'
 
     def worker(self, staged, request, image, output, frontend, timeout):
@@ -85,6 +85,49 @@ class InputPreparationTests(unittest.TestCase):
                 selected_sources(self.defaults,uploads,request)
         with self.assertRaisesRegex(ArtifactError,'UKMOD'):
             selected_sources(self.defaults,{'population_initial_UK_2019.csv':self.jar},request)
+
+    def test_policy_identity_and_base_use_active_rows_only(self):
+        base = ['base.txt','2020','2015','Base prices']
+        reform = ['reform.txt','2022','2021','Reform']
+        omitted = ['base.txt','','2015','']
+        rows = [omitted,base,reform]
+        self.assertEqual(selection(dict(year=2021,schedule=rows))['schedule'],[base,reform])
+        for field, extra in (
+                ('filename', ['base.txt','2023','2015','Reversion']),
+                ('policy start year', ['other.txt','2020','2023','']),
+                ('UKMOD system year', ['other.txt','2023','2015',''])):
+            with self.subTest(field=field), self.assertRaisesRegex(ArtifactError,'rows 2 and 4 use the same '+field):
+                selection(dict(year=2021,schedule=rows+[extra]))
+        with self.assertRaisesRegex(ArtifactError,'system year 2015'):
+            selection(dict(year=2021,schedule=[omitted,['reform.txt','2015','2021','']]))
+
+    def test_legacy_schedule_is_readable_but_cannot_start_a_new_experiment(self):
+        from .queue_adapter import read_prepared
+        from .prepared_dataset import validate_input_selection
+        receipt = self.prepare()
+        identity = receipt['identity']
+        rows = identity['selection']['schedule']
+        rows.append(['policy.txt','2023','2015','Reversion'])
+        receipt.update(sha256=digest(identity),revision='inputs-'+digest(identity))
+        archive = self.root/'archive'
+        archive.mkdir()
+        (archive/'receipt.json').write_text(json.dumps(receipt))
+        self.assertEqual(read_prepared(archive),receipt)
+        with self.assertRaisesRegex(ArtifactError,'same filename'):
+            validate_input_selection({},receipt)
+        rows[1][1] = rows[0][1]
+        receipt.update(sha256=digest(identity),revision='inputs-'+digest(identity))
+        (archive/'receipt.json').write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ArtifactError,'same policy start year'):
+            read_prepared(archive)
+
+    def test_policy_filenames_match_the_uk_reader(self):
+        for name in ('baseline_txt_reform.txt','atxt.txt','txttxt.txt'):
+            with self.subTest(name=name), self.assertRaisesRegex(ArtifactError,'row 1'):
+                selection(dict(year=2021,schedule=[[name,'2020','2015','']]))
+        for name in ('txt.txt','txtfile.txt','baseline_TXT_reform.txt','normal.txt'):
+            rows = [[name,'2020','2015','']]
+            self.assertEqual(selection(dict(year=2021,schedule=rows))['schedule'],rows)
 
     def test_selected_files_and_schedule_reject_unsupported_inputs(self):
         for name in ('input.mv.db','../evil.csv','DatabaseCountryYear.xlsx','unknown.xlsx','wrong.csv'):

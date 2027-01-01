@@ -816,7 +816,7 @@ binds only to loopback. Do not expose it using a tunnel or reverse proxy.
    same jobs remain visible. Cancellation and retry controls apply to one
    configuration, not every configuration in the experiment.
 5. For the upload path, choose **Create input dataset**, enter a name, then upload a population CSV and
-   UKMOD files, check the policy schedule (including a policy starting in 2015),
+   UKMOD files, check the policy schedule (including an active policy with UKMOD system year 2015),
    then review and click **Create input dataset**. It queues preparation immediately.
    Select the named dataset in **New experiment** while it is still preparing;
    submitted configurations wait for validated inputs before becoming runnable.

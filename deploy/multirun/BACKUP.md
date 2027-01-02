@@ -536,11 +536,15 @@ durable. It preserves small delivery/checksum records and pending failed uploads
 It needs a configured remote destination and is never enabled automatically.
 See [remote-only retention and its laptop proof](REMOTE_BACKUP_RETENTION.md).
 
+The runner checks retention before it decides whether a backup is due. This
+allows interrupted cleanup to resume and older copies to expire even while
+a retry is waiting. A second check runs only after a backup attempt, including
+a failed attempt or a resumed transfer.
+
 Even a one-copy **retain** policy needs room for the previous completed archive and
 its replacement simultaneously, plus capture scratch and the free-space floor.
-The runner applies retention before capture and again after the capture/transfer
-attempt. Two retained copies therefore need space for a third archive while the
-next recovery point is created. Archive sizes vary: count-only rotation is not a
+Two retained copies therefore need space for a third archive while the next
+recovery point is created. Archive sizes vary, so count-only rotation cannot
 guarantee that a growing replacement fits the remaining filesystem. A failed
 capture does not replace the existing verified recovery points. Inspect the
 backup filesystem and incident, and review capacity if the retained set plus a

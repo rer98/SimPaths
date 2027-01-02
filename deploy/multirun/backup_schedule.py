@@ -750,7 +750,8 @@ def run(config, *, now=None, capture=capture_backup, encrypt=seal, transport=Non
                         or report(status,now=failed,config=config)['overdue']):
                     record_failure(status,job['stage'],failed,error=error)
                 atomic_json(root/'status.json',status)
-        if ready:
+            # Only an attempted job needs a second pass. Keep it after failures
+            # too, since an attempt can span a retention deadline.
             maintain_local(root,config,status,clock(),transport,clock=clock)
         incident=status['incident']
         if incident and config['alerts']['enabled']:

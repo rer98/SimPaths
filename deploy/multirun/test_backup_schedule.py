@@ -71,6 +71,42 @@ recipient = "operator@example.invalid"
         overdue=schedule.report(schedule.load_status(self.storage),now=self.now+timedelta(days=2),config=self.options)
         self.assertTrue(overdue['overdue']); self.assertFalse(overdue['passed'])
 
+    def test_idle_check_prunes_newly_eligible_history_once_without_recapture(self):
+        self.options['backup']['interval_hours']=12
+        first=self.execute()
+        old=self.storage/'jobs'/first['latest']['job_id']
+        with patch.object(schedule,'retention',wraps=schedule.retention) as retention:
+            second=self.execute(now=self.now+timedelta(hours=13))
+            self.assertEqual(retention.call_count,2)
+            self.assertTrue(old.exists())  # Still inside the one-day age floor.
+            retention.reset_mock()
+            idle=self.execute(now=self.now+timedelta(hours=24))
+            retention.assert_called_once()
+        self.assertTrue(idle['passed'])
+        self.assertEqual(idle['latest'],second['latest'])
+        self.assertFalse(old.exists())
+        self.assertEqual(self.calls,2)
+
+    def test_retry_delay_runs_retention_once_and_attempts_still_run_both_passes(self):
+        self.options['remote']={'configured':True}
+        remote=MemorySFTP(self.root); remote.fail=True
+        with patch.object(schedule,'retention',wraps=schedule.retention) as retention:
+            failure=self.execute(transport=remote)
+            self.assertEqual(retention.call_count,2)
+            self.assertEqual(failure['pending_stage'],'copying')
+            retention.reset_mock()
+            waiting=self.execute(transport=remote,now=self.now+timedelta(minutes=5))
+            retention.assert_called_once()
+            self.assertEqual(waiting['retry_at'],failure['retry_at'])
+            self.assertEqual(waiting['failure'],failure['failure'])
+            retention.reset_mock()
+            remote.fail=False
+            recovered=self.execute(transport=remote,now=self.now+timedelta(minutes=31))
+            self.assertEqual(retention.call_count,2)
+        self.assertTrue(recovered['passed'])
+        self.assertEqual(self.calls,1)
+        self.assertTrue(self.messages[-1][1]['recovered'])
+
     def test_remote_outage_retries_existing_encrypted_snapshot_without_recapture_and_sends_resolution(self):
         self.options['remote']={'configured':True}
         remote=MemorySFTP(self.root); remote.fail=True

@@ -130,11 +130,21 @@ Controls do not contact Docker, PostgreSQL or SMTP or create missing service sta
 Sampling intervals accept 5–300 seconds. Use five seconds for a bounded burst
 investigation, then measure its cost before keeping it enabled.
 
-Older model releases use a separately compiled, checksum-verified small observer
-JAR. No compilation occurs during a user's launch. The scientific JAR, inputs,
-seeds, main, heap and container allowances remain unchanged. An unsupported or
-unavailable observer falls back to the ordinary command and records that mode.
-Verify actual launch mode, rather than assuming the switch proves activation.
+For the next full MultiRun release after matched timing comparisons, include the
+observer source and container adapter together. Run `prepare-java` above for each
+supported model JAR before enabling Java review. This builds a small observer
+separately and checks the source, model and observer hashes. No compilation occurs
+during a user's launch. The scientific JAR, inputs, seeds, main, heap and container
+allowances remain unchanged.
+
+With Java review enabled, a verified prepared observer takes precedence over a
+wrapper embedded in the model JAR. Without one, simulations may use an older
+embedded wrapper. If neither is available the ordinary command runs. Verify
+`java_mode` and match `java_observer_fingerprint` in the launch record to the
+prepared JAR's SHA-256 before attributing a run to this build. The switch alone
+cannot establish which observer ran. Leave settings and binaries fixed during
+matched comparisons.
+
 The detailed wrapper covers MultiRun simulation and queued input-preparation JVMs.
 Interactive SingleRun supplies external group measurements; its long-lived
 application JVM does not gain internal profiling from this change.
@@ -162,9 +172,17 @@ still supplies memory/CPU/GC and start/end evidence.
 
 There is no forced GC, heap dump, stack tracing or raw-output parsing. GC counter
 time is not application pause duration. Observed population and sampled peaks are
-not exact lifetime maxima. A 64-entry queue feeds two rotating files, each at most
-1 MiB; full queues drop evidence instead of waiting for space on the model thread.
-Annual MXBean snapshots still cost model-thread CPU, to be measured by cost trials.
+not exact lifetime maxima. The model and a periodic sampler serialize snapshot
+capture into a 64-entry queue. A separate daemon handles all writes and rotation
+of two files of at most 1 MiB each, outside the capture lock. Full queues drop
+samples and report the cumulative count on subsequent records. Annual MXBean
+snapshots still cost model-thread CPU, to be measured by cost trials.
+
+At shutdown the hook asks the same writer to drain and waits up to two seconds.
+It never takes over a stalled append. A write failure or interrupted drain can
+leave partial or missing evidence. Check sequence gaps, drops and the final
+`finished` record before interpreting coverage. Use the scientific job result
+to determine simulation success.
 
 ### 3. The complete path to usable results
 

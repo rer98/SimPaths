@@ -30,15 +30,18 @@ class SimPathsContainerAdapter(SimPathsLocalAdapter):
         """Optional launcher wrapper; old immutable releases remain usable."""
         model_path=self.prepared/'model.jar'
         classpath='/inputs/model.jar'
-        with zipfile.ZipFile(model_path) as model:
-            included='simpaths/experiment/SimPathsPerformanceRun.class' in model.namelist()
-        if not included:
-            if state is None:return None
+        # A prepared, source-verified observer can supersede an older wrapper
+        # inside an immutable scientific release. Never rebuild at launch.
+        observer=None
+        if state is not None:
             from .java_review import installed
             observer=installed(state,model_path,model_hash=self.receipt['identity']['model']['sha256'])
-            if observer is None:return None
+        if observer is not None:
             (request/'performance-observer.jar').write_bytes(observer)
             classpath='/request/performance-observer.jar:/inputs/model.jar'
+        else:
+            with zipfile.ZipFile(model_path) as model:
+                if 'simpaths/experiment/SimPathsPerformanceRun.class' not in model.namelist():return None
         runner=(request/'run.sh').read_text()
         original='-cp /inputs/model.jar simpaths.experiment.SimPathsMultiRun'
         if runner.count(original)!=1:return None

@@ -18,7 +18,6 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import microsim.engine.SimulationEngine;
 import microsim.engine.SimulationManager;
 import microsim.event.SystemEventType;
@@ -28,13 +27,13 @@ import simpaths.model.SimPathsModel;
 public final class SimPathsPerformanceRun {
     private static final long START = System.nanoTime();
     private static final ArrayBlockingQueue<String> EVENTS = new ArrayBlockingQueue<>(64);
-    private static volatile Context context = new Context("setup", 0, 0, -1, 0);
+    private static final String STOP = "";
+    private static Context context = new Context("setup", 0, 0, -1, 0);
     private static volatile SimulationEngine watched;
     private static long sequence;
-    private static final AtomicLong DROPPED = new AtomicLong();
+    private static long dropped;
     private static volatile boolean failed;
     private static volatile boolean finishing;
-    private static Thread sampler;
     private static Path destination;
     private static final long MAX_BYTES = 1024 * 1024;
     private record Context(String phase, int repetition, int year, int population, long observed) {}
@@ -54,16 +53,14 @@ public final class SimPathsPerformanceRun {
                     watched=engine;
                     engine.getEngineListeners().add(0,event -> {
                         if (event==SystemEventType.End) {
-                            context=new Context("between_repetitions",engine.getCurrentRunNumber(),0,-1,elapsed());
-                            boundary();
+                            boundary(new Context("between_repetitions",engine.getCurrentRunNumber(),0,-1,elapsed()));
                             watched=null;
                         }
                     });
                 }
-                context=new Context(line.startsWith("Starting")?"annual":"output",
+                boundary(new Context(line.startsWith("Starting")?"annual":"output",
                     engine.getCurrentRunNumber(),model.getYear(),
-                    model.getPersons()==null?-1:model.getPersons().size(),elapsed());
-                boundary();
+                    model.getPersons()==null?-1:model.getPersons().size(),elapsed()));
                 return;
             }
         } catch (Exception error) { failed=true; }
@@ -75,17 +72,26 @@ public final class SimPathsPerformanceRun {
             +",\"population_observed_ms\":"+c.observed();
     }
 
-    private static synchronized void boundary() {
-        // Queue order is capture order, including timer and annual snapshots.
-        // No disk write runs on the model thread; a full queue drops evidence.
+    private static String snapshot(Context current) {
+        return "\"observed_epoch_ms\":"+System.currentTimeMillis()+",\"elapsed_ms\":"+elapsed()+","+
+            fields(current)+metrics();
+    }
+
+    // Serialize only capture and enqueue. The timer reuses the last model observation.
+    private static synchronized void boundary(Context update) {
         if (failed || finishing) return;
         try {
-            if (!EVENTS.offer("\"observed_epoch_ms\":"+System.currentTimeMillis()+",\"elapsed_ms\":"+elapsed()+","+
-                    fields(context)+metrics())) DROPPED.incrementAndGet();
+            if (update!=null) context=update;
+            if (!EVENTS.offer(snapshot(context))) dropped++;
         } catch (Exception error) { failed=true; }
     }
 
-    private static synchronized void write(String fields) {
+    // The sole writer waits for any capture already in progress before draining.
+    private static synchronized String lastSnapshot() {
+        return snapshot(new Context("finished",context.repetition(),0,-1,elapsed()));
+    }
+
+    private static void write(String fields) {
         if (failed) return;
         try {
             if (Files.exists(destination,LinkOption.NOFOLLOW_LINKS) &&
@@ -114,7 +120,40 @@ public final class SimPathsPerformanceRun {
                 +",\"heap_max_bytes\":"+(heap.getMax()<0?"null":heap.getMax())
                 +",\"nonheap_used_bytes\":"+ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage().getUsed()
                 +",\"gc_ms\":"+(gcKnown?gcMs:"null")+",\"gc_count\":"+(gcKnown?gcCount:"null")
-                +",\"process_cpu_ns\":"+(cpu<0?"null":cpu)+",\"dropped\":"+DROPPED.get();
+                +",\"process_cpu_ns\":"+(cpu<0?"null":cpu)+",\"dropped\":"+dropped;
+    }
+
+    private static void writeEvents() {
+        try {
+            while (!failed && !finishing) {
+                String event=EVENTS.take();
+                if (event!=STOP) write(event);
+            }
+            if (failed) return;
+            String last=lastSnapshot();
+            String event;
+            while (!failed && (event=EVENTS.poll())!=null) {
+                if (event!=STOP) write(event);
+            }
+            write(last);
+        } catch (InterruptedException stopped) {
+            failed=true;
+            Thread.currentThread().interrupt();
+        } catch (Exception error) { failed=true; }
+    }
+
+    private static void finish(Thread writer) {
+        finishing=true;
+        // Wake a waiting writer. A full queue already guarantees a wakeup.
+        // Never interrupt an append or do file I/O on the shutdown thread.
+        EVENTS.offer(STOP);
+        try {
+            writer.join(2000);
+            if (writer.isAlive()) failed=true;
+        } catch (InterruptedException stopped) {
+            failed=true;
+            Thread.currentThread().interrupt();
+        }
     }
 
     public static void main(String[] args) throws Throwable {
@@ -127,33 +166,21 @@ public final class SimPathsPerformanceRun {
             System.setOut(new PrintStream(original,true,StandardCharsets.UTF_8) {
                 @Override public void println(String line) { original.println(line); progress(line); }
             });
-            boundary();
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                finishing=true;
-                sampler.interrupt();
-                try { sampler.join(2000); }
-                catch (InterruptedException stopped) { Thread.currentThread().interrupt(); return; }
-                // A stuck observer must not hold up an otherwise finished job.
-                // Its absent final marker will make coverage explicitly partial.
-                if (sampler.isAlive()) return;
-                context=new Context("finished",context.repetition(),0,-1,elapsed());
-                while (!EVENTS.isEmpty()) { String event=EVENTS.poll(); if (event!=null) write(event); }
-                try {
-                    write("\"observed_epoch_ms\":"+System.currentTimeMillis()+",\"elapsed_ms\":"+elapsed()+","+fields(context)+metrics());
-                } catch (Exception error) { failed=true; }
-            },"performance-finish"));
-            sampler=new Thread(() -> {
-                long next=System.nanoTime()+interval*1_000_000_000;
+            boundary(null);
+            Thread writer=new Thread(SimPathsPerformanceRun::writeEvents,"performance-numeric-writer");
+            writer.setDaemon(true);
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> finish(writer),"performance-finish"));
+            writer.start();
+            Thread sampler=new Thread(() -> {
                 try {
                     while (!failed && !finishing) {
-                        long remaining=Math.max(0,next-System.nanoTime());
-                        String event=EVENTS.poll(remaining,TimeUnit.NANOSECONDS);
-                        if (event!=null) write(event);
-                        if (System.nanoTime()>=next) {
-                            boundary(); next=System.nanoTime()+interval*1_000_000_000;
-                        }
+                        TimeUnit.SECONDS.sleep(interval);
+                        boundary(null);
                     }
-                } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                } catch (InterruptedException stopped) {
+                    failed=true;
+                    Thread.currentThread().interrupt();
+                }
             },"performance-numeric-sampler");
             sampler.setDaemon(true); sampler.start();
         } catch (Exception error) { failed=true; }

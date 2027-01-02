@@ -11,6 +11,7 @@ src/main/java/simpaths/experiment/SimPathsEconomicWorkbook.java	-	248a4e5556ecf7
 src/main/java/simpaths/experiment/SimPathsInputCompaction.java	-	ba4b86bdc5b87f38c048fb7ae3219ca479bfa061	Compact private input databases for packaging.
 src/main/java/simpaths/experiment/SimPathsObserver.java	48feff6469b019da80dda71434025dd45dabfbab	723fd358ad81108790a46ee4c943156d80b7d684	Register charts on the web without a Swing desktop window.
 src/main/java/simpaths/experiment/SimPathsPerformanceRun.java	-	c1479594845eb6754f3e8b17ef19f760753e04b0	Optional monitoring wrapper for performance trials.
+src/main/java/simpaths/experiment/SimPathsPolicyOrder.java	-	5d2714ef129ff03a1d97b3552e730521acb614bc	Compare UKMOD person IDs by physical line in policy start order for online preparation.
 src/main/java/simpaths/experiment/SimPathsPreparationStorage.java	-	2473feb38bcd31ccd743d49de57b8c7943e397ce	Identify storage exhaustion and pass only reviewed preparation advice to web sessions.
 src/main/java/simpaths/experiment/SimPathsPreparedDefaults.java	-	74d4019323f7c7ee881a2db9bbf8225d742a6105	Verify the packaged example and lookup before staging copies.
 src/main/java/simpaths/experiment/SimPathsPreparedDonors.java	-	659eeb28476307a1e9126a6849e9ba56fa8372e5	Compare donor inputs, survey and inflation before choosing what to reuse.
@@ -20,8 +21,8 @@ src/main/java/simpaths/experiment/SimPathsSampleCheck.java	-	92e59c3bff7cd6e8a69
 src/main/java/simpaths/experiment/SimPathsSetupService.java	-	45b4a3bd47e46c563f91542183724b6041c6f192	Share converter registration and verify prepared database tables for the selected country and year.
 src/main/java/simpaths/experiment/SimPathsStart.java	3261f973596731098f5970af5d2dfa75cd0ae1fc	e24e20be8b712bd851562c8eb6ae742f22a50847	Apply web input policy and constraints and attach user-data preparation only in SingleRun.
 src/main/java/simpaths/experiment/SimPathsStartupConfig.java	-	0367892973ab2e716d761ec879b1283f2a46c8d3	Take UK defaults from the model and validate SingleRun inputs and prepared inflation.
-src/main/java/simpaths/experiment/SimPathsUserDataPreparation.java	-	54c96594266de7336d5203f7834c8581bad78dab	Check the native UKMOD mapping against reviewed rows in the isolated worker and preserve active inputs on failure.
-src/main/java/simpaths/experiment/SimPathsUserDataStartup.java	-	593f0f1be53283b77cc2be4368d5ba8d952f67c9	Check UK uploads, retained economic workbooks and schedules. Distinguish user advice from internal startup errors.
+src/main/java/simpaths/experiment/SimPathsUserDataPreparation.java	-	0deaabd9c10197fb5a5a7f5763f64d5764dac5bd	Recheck person order in private copies before reuse or installation and verify the native policy mapping during preparation.
+src/main/java/simpaths/experiment/SimPathsUserDataStartup.java	-	aa25fc41144d81496c3bb85d487240cdd5d04b76	Check selected UKMOD person order, schedules, retained economic workbooks and UK uploads during review.
 src/main/java/simpaths/experiment/SimPathsVisualiser.java	-	6d395e6720aa851f31dbdb5728e2f7bbb4c259df	Publish completed SingleRun charts and retain opt-in concurrent Builds with resource checks.
 src/main/java/simpaths/experiment/SimPathsVisualiserInputs.java	-	6d070ffc087fe209537bfb52ea6aa8297baa8269	Check and protect the completed run files and read effective settings.
 src/main/java/simpaths/experiment/SimPathsWebInputBudget.java	-	0ef8a08e94a220e331cc4dac57da3968eede678a	Bound the size of UK input uploads.

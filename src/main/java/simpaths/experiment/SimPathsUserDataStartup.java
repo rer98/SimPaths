@@ -452,6 +452,7 @@ public final class SimPathsUserDataStartup implements WebStartupProvider {
         var rows = schedule(request);
         var sources = policySources(request, rows);
         var files = selectedFiles(request, rows, sources);
+        SimPathsPolicyOrder.check(rows, files::get);
         var review = new LinkedHashMap<String,Object>(Map.of("warnings", List.of("Click Continue to prepare the selected UK population and tax/benefit donor data. After successful validation, this will replace the active input database, generated donor CSV, selected inputs and policy schedule.",
                 Boolean.TRUE.equals(request.get("useSuppliedWorkbooks"))
                         ? "Preparation will restore the original parameter workbooks, with any newly uploaded replacements."

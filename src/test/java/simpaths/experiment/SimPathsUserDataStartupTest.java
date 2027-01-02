@@ -88,13 +88,68 @@ class SimPathsUserDataStartupTest {
         assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(selection));
     }
 
+    @Test void reviewAndPrivateCopiesCheckPersonOrderBeforeReplacingAnything() throws Exception {
+        Path input = examples(2019), stage = root.resolve("stage");
+        Path active = Files.writeString(input.resolve("input.mv.db"), "saved");
+        Path schedule = Files.writeString(input.resolve("UKMOD/UKMODpolicySchedule.xlsx"), "original");
+        String names = String.join("\t",simpaths.data.Parameters.DONOR_POLICY_VARIABLES);
+        String values = "9\t".repeat(simpaths.data.Parameters.DONOR_POLICY_VARIABLES.length - 1) + "9";
+        Files.writeString(input.resolve("UKMOD/UKMODoutput/training/policy.txt"),
+                "idperson\t"+names+"\r\n372701\t"+values+"\r\n372702\t"+values);
+        var startup = new SimPathsUserDataStartup(input,stage);
+        startup.initialiseExamples();
+        var request = new HashMap<>(startup.defaultsRequest());
+        request.put("ukmodSource","mixed");
+        request.put("policySources", Map.of("policy.txt","examples","reform.txt","uploads"));
+        request.put("schedule",List.of(List.of("reform.txt","2028","2026","Later"),
+                List.of("policy.txt","2015","2015","Original")));
+        String upload = "EUROMODoutput/reform.txt";
+        String later = names+"\tidperson\n"+values+"\t0372701\n"+values+"\t";
+        startup.upload(upload,new ByteArrayInputStream((later+"372702").getBytes()));
+        startup.reviewRequest(request);
+        startup.upload(upload,new ByteArrayInputStream((later+"372701").getBytes()));
+        String error = "UKMOD file reform.txt, line 3: Person order differs from the first scheduled file. "
+                + "Check that all UKMOD files use the same people in the same order.";
+        assertEquals(error,assertThrows(StartupErrors.Input.class, () -> startup.reviewRequest(request)).getMessage());
+        if (Files.getFileStore(root).getUsableSpace() > (2L<<30) + (64L<<20)) {
+            assertEquals(error,assertThrows(StartupErrors.Input.class, () -> startup.prepareRequest(request,s -> fail(s))).getMessage());
+            try (var files = Files.list(stage)) {
+                assertFalse(files.anyMatch(p -> p.getFileName().toString().startsWith("prepare-")));
+            }
+        }
+        assertEquals("saved",Files.readString(active));
+        assertEquals("original",Files.readString(schedule));
+        startup.upload(upload,new ByteArrayInputStream((names+"\n"+values+"\n"+values+"\n").getBytes()));
+        startup.reviewRequest(request);
+    }
+
+    @Test void policyOrderHandlesPhysicalLinesMissingIdsAndDifferentCounts() throws Exception {
+        var rows = List.of(List.of("a.txt","2015"),List.of("b.txt","2016"),List.of("c.txt","2017"));
+        Path dir = Files.createDirectories(root.resolve("UKMOD/UKMODoutput"));
+        Files.writeString(dir.resolve("a.txt"),"idperson\tvalue\r1\t0\r2\t0\r");
+        Files.writeString(dir.resolve("b.txt"),"value\n0\n0\n");
+        Path last = dir.resolve("c.txt");
+        Files.writeString(last,"value\tIDPERSON\n"+"0".repeat(32750)+"\t1\r\n0\t2");
+        SimPathsPolicyOrder.check(rows,root::resolve);
+        for (var entry : Map.of("idperson\tidperson\n1\t1\n2\t2",1,
+                "idperson\n2\n1",2,"idperson\n1\n",3,"value\n0\n0\n0",4,
+                "value\tidperson\n0\t1\n0",3,"idperson\n1\nsecret",3,"idperson\n1\n\n",3).entrySet()) {
+            Files.writeString(last,entry.getKey());
+            var ex = assertThrows(StartupErrors.Input.class, () -> SimPathsPolicyOrder.check(rows,root::resolve));
+            assertTrue(ex.getMessage().startsWith("UKMOD file c.txt, line "+entry.getValue()+":"),ex.getMessage());
+            assertFalse(ex.getMessage().contains("secret"));
+            assertNull(ex.getCause());
+        }
+    }
+
     @Test void mixedPoliciesRequireAnExplicitSourceForEachActiveFilenameAndNeverFallBack() throws Exception {
         Path input = examples(2019), stage = root.resolve("stage");
         var startup = new SimPathsUserDataStartup(input, stage);
         startup.initialiseExamples();
         var training = input.resolve("UKMOD/UKMODoutput/training/policy.txt");
+        Files.writeString(training,"idperson\t"+Files.readString(training));
         for (var name : List.of("policy.txt", "reform.txt")) {
-            startup.upload("EUROMODoutput/"+name, new ByteArrayInputStream((Files.readString(training)+"sample").getBytes()));
+            startup.upload("EUROMODoutput/"+name, new ByteArrayInputStream(Files.readAllBytes(training)));
         }
         var request = new HashMap<>(startup.defaultsRequest());
         request.put("ukmodSource", "mixed");

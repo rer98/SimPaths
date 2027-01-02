@@ -102,6 +102,7 @@ public final class SimPathsUserDataPreparation {
                 Path target = candidate.resolve(entry.getKey()); Files.createDirectories(target.getParent());
                 Files.copy(entry.getValue(), target);
             }
+            SimPathsPolicyOrder.check(schedule, candidate::resolve);
             SimPathsUserDataStartup.writeSchedule(candidate.resolve("UKMOD/UKMODpolicySchedule.xlsx"), schedule);
             if (defaults != null) {
                 progress.accept("Checking prepared UK defaults against the selected inputs...");

@@ -59,6 +59,13 @@ same income reference year, 2017, for the inflation reuse check.
   reader before preparing or reusing tables. Rebuild and verify the packaged
   example with the same JAR before qualifying **Use defaults**.
 
+- Check UKMOD person order at online review and again on the staged files
+  before reusing inputs. The earliest active policy supplies the reference
+  IDs. Where a later file omits `idperson`, check the row count and retain
+  the model requirement that each row represents the same person. A count
+  alone cannot confirm identity. Test a row swap and an outputs-only file
+  in each packaged service. Include `SimPathsPolicyOrder` in the full build.
+
 - Retain the upstream append to the first run’s `input/options.txt` for
   repetitions sharing the input database. Check seed order against the
   native folder suffixes. Each run must keep its own eight wealth and

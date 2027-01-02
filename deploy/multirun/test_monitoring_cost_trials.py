@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 import zipfile
 
@@ -23,6 +23,20 @@ from . import test_research_calibration as calibration_fixture
 
 
 class ScientificTrialTests(unittest.TestCase):
+    def stage_command(self, adapter, lease, request, free_mib=12288):
+        # The tiny fixture exercises the full 12 GiB admission boundary on any laptop.
+        from . import queue_adapter
+        with patch.object(queue_adapter, 'shutil', wraps=queue_adapter.shutil) as disk:
+            disk.disk_usage.return_value = SimpleNamespace(free=free_mib*MIB)
+            return adapter.container_command(lease, request)
+
+    def test_workspace_below_scientific_allowance_is_rejected(self):
+        from jasmine_web.batch.docker_executor import InsufficientWorkspaceSpace
+        adapter, lease = self.adapter_lease()
+        with self.assertRaises(InsufficientWorkspaceSpace):
+            self.stage_command(adapter, lease, self.f.request, free_mib=12287)
+        self.assertFalse((self.f.request/'run.sh').exists())
+
     def setUp(self):
         self.f = calibration_fixture.ResearchCalibrationTests()
         self.f.setUp()
@@ -42,7 +56,7 @@ class ScientificTrialTests(unittest.TestCase):
         for year in (2021, 2035):
             adapter, lease = self.adapter_lease(year)
             request = self.f.root/str(year);request.mkdir()
-            command = adapter.container_command(lease, request)
+            command = self.stage_command(adapter, lease, request)
             self.assertEqual(command.argv, ('/bin/sh', '/request/run.sh', '4096m'))
             self.assertEqual(command.image, self.f.image)
             self.assertEqual(fingerprint(request/'run.sh'), fingerprint(adapter.runner))
@@ -121,7 +135,7 @@ class ScientificTrialTests(unittest.TestCase):
         for mode in ('off', 'external', 'full'):
             adapter, lease = self.adapter_lease()
             request = self.f.root/mode/'request';request.mkdir(parents=True)
-            ordinary = adapter.container_command(lease, request)
+            ordinary = self.stage_command(adapter, lease, request)
             set_control(state, mode != 'off', sample_seconds=15)
             set_control(state, mode == 'full', java=True, sample_seconds=15)
             selected = trace.prepare_launch(lease, adapter, request, ordinary)

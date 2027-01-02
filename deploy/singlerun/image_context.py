@@ -42,6 +42,13 @@ def package(profile, repo, output, visualiser_bundle=None, paired_build=None):
                 'simpaths/experiment/SimPathsSampleCheck.class'}.issubset(archive.namelist()):
             raise ValueError('Rebuild SimPaths with verified SingleRun defaults')
         if not {
+                'microsim/web/server/StartupErrors.class',
+                'microsim/web/server/StartupErrors$Input.class',
+                'microsim/web/server/StartupErrors$FileProblem.class',
+                'microsim/web/server/StartupErrors$Conflict.class',
+                'microsim/web/server/StartupErrors$Notice.class'}.issubset(archive.namelist()):
+            raise ValueError('Rebuild the UK user-data JAR with the SingleRun startup error handlers')
+        if not {
                 'simpaths/experiment/SimPathsQuotaCheck.class',
                 'microsim/web/server/SessionStorage.class'}.issubset(archive.namelist()):
             raise ValueError('Rebuild the UK user-data JAR with the Docker quota check and matching JAS-mine-core')

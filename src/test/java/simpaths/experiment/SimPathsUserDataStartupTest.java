@@ -3,6 +3,8 @@
  * @author ross richardson
  */
 package simpaths.experiment;
+
+import microsim.web.server.StartupErrors;
 import java.nio.file.*;
 import java.io.*;
 import java.util.*;
@@ -218,7 +220,7 @@ class SimPathsUserDataStartupTest {
                 "UKMOD system year", List.of("other.txt","2023","2015","")).entrySet()) {
             request.put("schedule", List.of(blank,base,reform,problem.getValue()));
             String expected = "rows 2 and 4 use the same " + problem.getKey();
-            var error = assertThrows(IllegalArgumentException.class, () -> startup.reviewRequest(request));
+            var error = assertThrows(StartupErrors.Input.class, () -> startup.reviewRequest(request));
             assertTrue(error.getMessage().contains(expected),error.getMessage());
             assertEquals(error.getMessage(),assertThrows(IllegalArgumentException.class,
                     () -> startup.prepareRequest(request, message -> fail(message))).getMessage());
@@ -317,7 +319,7 @@ class SimPathsUserDataStartupTest {
             Files.copy(example,input.resolve(name));
             assertFalse(spec.get("label").toString().contains(name));
             try (var stream = Files.newInputStream(example)) {
-                var error = assertThrows(IllegalArgumentException.class, () -> startup.upload(name,stream));
+                var error = assertThrows(StartupErrors.Input.class, () -> startup.upload(name,stream));
                 assertTrue(error.getMessage().contains("Input Files"));
             }
             assertNull(SimPathsUserDataStartup.readOnlyReason(name,new InputEditingPolicy.State(false,false)));
@@ -331,7 +333,7 @@ class SimPathsUserDataStartupTest {
         var startup = new SimPathsUserDataStartup(input, work);
         for (var pair : Map.of("InitialPopulations/uk_2019.txt", "Starting population",
                 "EUROMODoutput/population_initial_UK_2019.csv", "UKMOD", "uk_2019.txt", "Startup workbooks").entrySet()) {
-            var error = assertThrows(IllegalArgumentException.class, () -> startup.upload(pair.getKey(),InputStream.nullInputStream()));
+            var error = assertThrows(StartupErrors.Input.class, () -> startup.upload(pair.getKey(),InputStream.nullInputStream()));
             assertTrue(error.getMessage().startsWith(pair.getValue()));
         }
         String population = SimPathsPreparedPopulation.survey(2019);
@@ -347,7 +349,7 @@ class SimPathsUserDataStartupTest {
                 Files.readAllBytes(input.resolve("UKMOD/UKMODoutput/training/DatabaseCountryYear.xlsx")));
         for (String path : valid.keySet()) {
             startup.upload(path, new ByteArrayInputStream(valid.get(path)));
-            var error = assertThrows(IllegalArgumentException.class,
+            var error = assertThrows(StartupErrors.Input.class,
                     () -> startup.upload(path, new ByteArrayInputStream(wrong.get(path))));
             assertTrue(error.getMessage().contains(Map.of(population,"CSV",policy,"UKMOD",workbook,"inflation").get(path)));
             assertArrayEquals(valid.get(path), Files.readAllBytes(work.resolve("uploads").resolve(path)));
@@ -369,8 +371,8 @@ class SimPathsUserDataStartupTest {
         Files.write(work.resolve("uploads/economic_time_series.xlsx"),
                 SimPathsEconomicWorkbookTest.workbook(book -> book.getSheet("gdp").createRow(7)));
         var messages = new ArrayList<String>();
-        var review = assertThrows(IOException.class, () -> startup.reviewRequest(request));
-        var prepare = assertThrows(IOException.class, () -> startup.prepareRequest(request,messages::add));
+        var review = assertThrows(StartupErrors.FileProblem.class, () -> startup.reviewRequest(request));
+        var prepare = assertThrows(StartupErrors.FileProblem.class, () -> startup.prepareRequest(request,messages::add));
         assertTrue(review.getMessage().contains("gdp, row 8"));
         assertEquals(review.getMessage(),prepare.getMessage());
         assertTrue(messages.isEmpty());

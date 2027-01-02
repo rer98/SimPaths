@@ -138,7 +138,9 @@ class Handoff(unittest.TestCase):
             "EconomicWorkbook", "EconomicWorkbook$Invalid", "EconomicWorkbook$Observations",
             "SampleCheck", "QuotaCheck")]
         names += ["microsim/web/server/" + name + ".class" for name in (
-            "DatabaseQueryAccess", "BackendAuth", "WorkbookBudget", "SessionStorage")]
+            "DatabaseQueryAccess", "BackendAuth", "WorkbookBudget", "SessionStorage",
+            "StartupErrors", "StartupErrors$Input", "StartupErrors$FileProblem",
+            "StartupErrors$Conflict", "StartupErrors$Notice")]
         for jar in pair.LAUNCHERS:
             archive(self.output/jar, {name: b"fixture" for name in names})
         (self.output/"build.log").write_text("verified")

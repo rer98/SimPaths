@@ -23,8 +23,10 @@ ROOT = HERE.parents[1]
 FIXTURES = HERE / "paired"
 REVIEW = runpy.run_path(str(HERE.parent / "check_model_sources.py"))
 # Includes the desktop ParameterEditor correction in bc4338b7.
-CORE = "326f9d4048ba68fd98ab971ebd292fe1824d1492"
-CORE_TESTS = ("microsim.gui.shell.ParameterEditorTest", "microsim.data.GUIParameterHistoryTest")
+CORE = "28d937fa59b631aef5701e93aeb3c53d9a02bfe2"
+CORE_TESTS = ("microsim.gui.shell.ParameterEditorTest", "microsim.data.GUIParameterHistoryTest",
+              "microsim.web.StartupResponsesTest", "microsim.web.server.WebStartupSessionTest",
+              "microsim.web.server.StartupUploadsTest")
 OBJENESIS = "org/objenesis/objenesis/3.3/objenesis-3.3.jar"
 OBJENESIS_SHA = "02dfd0b0439a5591e35b708ed2f5474eb0948f53abf74637e959b8e4ef69bfeb"
 ECONOMIC = "input/model_parameters/economic_time_series.xlsx"

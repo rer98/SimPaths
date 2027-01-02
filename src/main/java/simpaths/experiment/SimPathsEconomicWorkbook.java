@@ -4,6 +4,7 @@
  */
 package simpaths.experiment;
 
+import microsim.web.server.StartupErrors;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
@@ -26,7 +27,7 @@ final class SimPathsEconomicWorkbook {
     private SimPathsEconomicWorkbook() {}
 
     // Only fixed sheet names, generated coordinates and instructions may reach a user.
-    static final class Invalid extends IllegalArgumentException {
+    static final class Invalid extends StartupErrors.Input {
         private Invalid(String detail) { super(detail); }
     }
 
@@ -34,7 +35,7 @@ final class SimPathsEconomicWorkbook {
         WorkbookBudget.validate(path, SimPathsUserDataStartup.ECONOMIC);
         try { validateAfterBudget(path); }
         catch (Invalid problem) {
-            throw new IOException("economic_time_series.xlsx — " + problem.getMessage(), problem);
+            throw new StartupErrors.FileProblem("economic_time_series.xlsx — " + problem.getMessage(), problem);
         }
     }
 

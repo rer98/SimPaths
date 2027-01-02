@@ -4,6 +4,7 @@
  */
 package simpaths.experiment;
 
+import microsim.web.server.StartupErrors;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -60,7 +61,7 @@ final class SimPathsPreparationStorage {
 
     static void requireWorkerSuccess(int exitCode) throws IOException {
         if (exitCode == EXHAUSTED_EXIT) throw new Exhausted(null);
-        if (exitCode != 0) throw new IOException("Input preparation failed. Check the population columns, donor consistency "
+        if (exitCode != 0) throw new StartupErrors.FileProblem("Input preparation failed. Check the population columns, donor consistency "
                 + "and policy schedule, then review and retry. Active inputs were preserved.");
     }
 
@@ -70,7 +71,7 @@ final class SimPathsPreparationStorage {
         return 1;
     }
 
-    static final class Exhausted extends IOException {
+    static final class Exhausted extends StartupErrors.FileProblem {
         private static final long serialVersionUID = 1L;
         Exhausted(Throwable cause) { super(MESSAGE, cause); }
         Exhausted(Throwable cause, boolean rollbackFailed) {

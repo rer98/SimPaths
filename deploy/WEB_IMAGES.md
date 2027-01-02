@@ -76,8 +76,11 @@ python3 -IB deploy/singlerun/paired_build.py compare "$PAIR" \
 Review the actual changes, including compiler metadata and inner classes.
 The check covers both launcher entry points, all non-module classes, the
 two SimPaths desktop window overrides and the reviewed runtime libraries.
-It exercises core parameter history and the editor, then runs desktop and
-web probes against the packaged SingleRun JAR. The desktop check logs the
+It tests core parameter history, the editor and startup error handling,
+then runs desktop and web probes against the packaged SingleRun JAR.
+Check that validation advice survives an upload, failed review and preparation.
+Unexpected failures should show a support reference and keep exception
+text out of the response, status and console. The desktop check logs the
 immediate start-year edit separately because that listener runs before Save.
 The web check verifies rejection of a change to the prepared year and a
 single history entry after repeated end-year edits. Scientific comparisons,

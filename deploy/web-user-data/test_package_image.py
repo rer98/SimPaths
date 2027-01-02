@@ -117,6 +117,13 @@ class PackagingTests(unittest.TestCase):
                 self.assertFalse(output.exists())
                 with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
                     archive.writestr(f'simpaths/experiment/{name}.class', b'fixture')
+            for name in ('StartupErrors', 'StartupErrors$Input', 'StartupErrors$FileProblem',
+                         'StartupErrors$Conflict', 'StartupErrors$Notice'):
+                with self.assertRaisesRegex(ValueError, 'startup error handlers'):
+                    module.package(repo, output)
+                self.assertFalse(output.exists())
+                with zipfile.ZipFile(repo/'singlerun.jar', 'a') as archive:
+                    archive.writestr(f'microsim/web/server/{name}.class', b'fixture')
             for name in ('microsim/web/server/SessionStorage.class', 'simpaths/experiment/SimPathsQuotaCheck.class'):
                 with self.assertRaisesRegex(ValueError, 'Docker quota check'):
                     module.package(repo, output)

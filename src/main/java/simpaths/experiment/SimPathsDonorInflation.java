@@ -4,6 +4,7 @@
  */
 package simpaths.experiment;
 
+import microsim.web.server.StartupErrors;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -31,7 +32,7 @@ final class SimPathsDonorInflation {
             if (sheet == null || sheet.getRow(0) == null
                     || !"Year".equalsIgnoreCase(String.valueOf(sheet.getRow(0).getCell(0)).trim())
                     || !"Value".equalsIgnoreCase(String.valueOf(sheet.getRow(0).getCell(1)).trim()))
-                throw new IOException("Expected Year and Value in the inflation worksheet.");
+                throw new StartupErrors.FileProblem("Expected Year and Value in the inflation worksheet.");
             // Build searches the entire header by name, whereas the donor
             // loader reads the first two columns. Both must read the same data.
             var formatter = new DataFormatter();
@@ -39,7 +40,7 @@ final class SimPathsDonorInflation {
                 if (cell.getColumnIndex() < 2) continue;
                 String label = formatter.formatCellValue(cell).trim();
                 if ("Year".equalsIgnoreCase(label) || "Value".equalsIgnoreCase(label))
-                    throw new IOException("Duplicate Year or Value column in the inflation worksheet.");
+                    throw new StartupErrors.FileProblem("Duplicate Year or Value column in the inflation worksheet.");
             }
             var series = new TreeMap<Integer, Double>();
             for (Row row : sheet) {
@@ -49,14 +50,14 @@ final class SimPathsDonorInflation {
                 if (y == null && v == null) continue;
                 // ExcelAssistant reads numeric cells directly and ignores formulas.
                 if (y == null || v == null || y.getCellType() != CellType.NUMERIC || v.getCellType() != CellType.NUMERIC)
-                    throw new IOException("Use numeric years and inflation indices without formulas.");
+                    throw new StartupErrors.FileProblem("Use numeric years and inflation indices without formulas.");
                 double year = y.getNumericCellValue(), value = v.getNumericCellValue();
                 if (year != (int) year || year < 1 || year > 9999 || !Double.isFinite(value) || value <= 0
                         || series.put((int) year, value) != null)
-                    throw new IOException("Use distinct integer years and positive finite inflation indices.");
+                    throw new StartupErrors.FileProblem("Use distinct integer years and positive finite inflation indices.");
             }
             if (!series.containsKey(Parameters.BASE_PRICE_YEAR) || !series.containsKey(KeyFunction4.INCOME_REF_YEAR))
-                throw new IOException("Missing base or matching reference year in inflation worksheet.");
+                throw new StartupErrors.FileProblem("Missing base or matching reference year in inflation worksheet.");
             int last = through(schedule);
             // Keep the native extrapolation path for policies beyond the supplied
             // series. Never authorise selective reuse from incomplete coverage.
@@ -66,7 +67,7 @@ final class SimPathsDonorInflation {
             if (relevant.size() != last - relevant.firstKey() + 1) return Map.of();
             return Map.copyOf(relevant);
         } catch (RuntimeException invalid) {
-            throw new IOException("Cannot read the inflation worksheet in economic_time_series.xlsx.", invalid);
+            throw new StartupErrors.FileProblem("Cannot read the inflation worksheet in economic_time_series.xlsx.", invalid);
         }
     }
 

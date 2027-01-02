@@ -4,6 +4,7 @@
  */
 package simpaths.experiment;
 
+import microsim.web.server.StartupErrors;
 import java.io.*;
 import java.nio.file.*;
 import java.sql.DriverManager;
@@ -82,13 +83,13 @@ public final class SimPathsUserDataPreparation {
         for (var file : sources.values()) sourceBytes += Files.size(file);
         long copyBudget = Files.getFileStore(workspace).getUsableSpace() - sourceBytes - (2L<<30);
         if (copyBudget < 0)
-            throw new IOException("Preparation needs space for candidate inputs plus at least 2 GiB working reserve");
+            throw new StartupErrors.FileProblem("Preparation needs space for candidate inputs plus at least 2 GiB working reserve");
         var storage = microsim.web.server.SessionStorage.fromEnvironment().status();
         if (Boolean.TRUE.equals(storage.get("enabled"))) {
             long remaining = ((Number)storage.get("remainingBytes")).longValue();
             copyBudget = Math.min(copyBudget, remaining - sourceBytes - (2L<<30));
             if (copyBudget < 0)
-                throw new IOException("Insufficient session allowance for candidate inputs and preparation reserve");
+                throw new StartupErrors.FileProblem("Insufficient session allowance for candidate inputs and preparation reserve");
         }
         Path attempt = Files.createTempDirectory(workspace, "prepare-");
         boolean cleanup = true;
@@ -160,7 +161,7 @@ public final class SimPathsUserDataPreparation {
                     } catch (IOException ignored) { }
                 });
                 if (!child.waitFor(60, TimeUnit.MINUTES)) {
-                    child.destroyForcibly(); throw new IOException("Preparation exceeded one hour; reduce the input size or check the dataset");
+                    child.destroyForcibly(); throw new StartupErrors.FileProblem("Preparation exceeded one hour; reduce the input size or check the dataset");
                 }
                 reader.join(5000);
                 SimPathsPreparationStorage.requireWorkerSuccess(child.exitValue());
@@ -179,6 +180,8 @@ public final class SimPathsUserDataPreparation {
                     progress.accept("Input installation rollback failed; preparation files retained for operator recovery. Do not Build.");
                     if (SimPathsPreparationStorage.exhausted(e))
                         throw new SimPathsPreparationStorage.Exhausted(e, true);
+                    throw new StartupErrors.FileProblem("Input installation could not be rolled back. "
+                            + "Do not Build. Contact the server operator.", e);
                 }
                 throw e;
             }

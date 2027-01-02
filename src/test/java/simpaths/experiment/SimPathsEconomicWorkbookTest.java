@@ -4,6 +4,8 @@
  */
 package simpaths.experiment;
 
+import microsim.web.server.StartupErrors;
+
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -59,7 +61,7 @@ class SimPathsEconomicWorkbookTest {
     private static String reject(SimPathsUserDataStartup startup, Consumer<XSSFWorkbook> edit, String location)
             throws Exception {
         byte[] bytes = workbook(edit);
-        var ex = assertThrows(IllegalArgumentException.class, () -> startup.upload(NAME,new ByteArrayInputStream(bytes)));
+        var ex = assertThrows(StartupErrors.Input.class, () -> startup.upload(NAME,new ByteArrayInputStream(bytes)));
         assertTrue(ex.getMessage().contains(location), ex::getMessage);
         assertFalse(ex.getMessage().contains("PRIVATE"));
         return ex.getMessage();

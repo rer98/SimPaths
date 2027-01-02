@@ -4,6 +4,8 @@
  */
 package simpaths.experiment;
 
+import microsim.web.server.StartupErrors;
+
 import java.io.*;
 import java.nio.file.*;
 import java.sql.SQLException;
@@ -75,11 +77,11 @@ class SimPathsPreparationStorageTest {
 
     @Test void parentMapsOnlyDedicatedExitCodeToStorageAndPreservesRecoveryInstructions() {
         assertDoesNotThrow(() -> SimPathsPreparationStorage.requireWorkerSuccess(0));
-        var error = assertThrows(IOException.class, () ->
+        var error = assertThrows(StartupErrors.FileProblem.class, () ->
                 SimPathsPreparationStorage.requireWorkerSuccess(SimPathsPreparationStorage.EXHAUSTED_EXIT));
         assertEquals(SimPathsPreparationStorage.MESSAGE, error.getMessage());
         for (int code : new int[]{1, 137}) {
-            var other = assertThrows(IOException.class, () -> SimPathsPreparationStorage.requireWorkerSuccess(code));
+            var other = assertThrows(StartupErrors.FileProblem.class, () -> SimPathsPreparationStorage.requireWorkerSuccess(code));
             assertFalse(SimPathsPreparationStorage.exhausted(other));
             assertNotEquals(SimPathsPreparationStorage.MESSAGE, other.getMessage());
         }
